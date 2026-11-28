@@ -792,7 +792,7 @@
         // Order per spec: Subtitles, Audio Track, Select Source, Playback
         var items = [];
         items.push({ label: U.t('Subtitles'), run: function () { pushMenu(subConfigMenu()); } });
-        if (getAudioTracks().length > 1 || (P.liveSound && P.liveSound())) {   // (a live channel: its sound's choice too)
+        if (getAudioTracks().length > 1 || (P.liveSound && P.liveSound()) || (P.canDelay && P.canDelay())) {   // (a live channel: its sound's choice too; one track: Audio delay)
             items.push({ label: U.t('Audio track'), run: function () { pushMenu(audioMenu()); } });
         }
         if (hasYtLanguages()) {   // (a YouTube video with dubs: each is a stream of its own)
@@ -1120,6 +1120,8 @@
                 .filter(function (x) { return x && x !== 'und'; }).join('  ·  ') || '—']);
         }
         lines.push([U.t('Subtitles'), subtitleSummary()]);
+        var sec = P.secondSummary ? P.secondSummary() : '';
+        if (sec) { lines.push([U.t('Second subtitle'), sec]); }   // (at the top, while one shows: #37's built-in one too)
         if (hasQualities()) { lines.push([U.t('Quality'), qualityLabel() + '  ' + U.t('({n} available)', { n: qualityCount() })]); }
         else if (qualityUnread()) { lines.push([U.t('Quality'), U.t('Auto (this stream’s qualities couldn’t be read)')]); }
         if (P.useAV) {
@@ -1191,7 +1193,7 @@
         if (_menuOpen && _menuStack[0] && _menuStack[0].color === key) { closeMenu(); return; }
         var m = null;
         if (key === 'RED') {
-            if (getAudioTracks().length > 1 || (P.liveSound && P.liveSound())) { m = audioMenu(); }
+            if (getAudioTracks().length > 1 || (P.liveSound && P.liveSound()) || (P.canDelay && P.canDelay())) { m = audioMenu(); }   // (one track, an MKV: its Audio delay)
             else if (hasYtLanguages()) { m = ytLanguageMenu(); }
             else { U.toast(U.t('Only one audio track'), 1800); return; }
         } else if (key === 'GREEN') {
@@ -1211,6 +1213,9 @@
         var m = topMenu();
         if (action === 'UP' || action === 'DOWN') { m.idx = wrap(m.idx + (action === 'UP' ? -1 : 1), m.items.length); renderMenu(); return; }   // (round past either end)
         if (action === 'OK') { var it = m.items[m.idx]; if (it && it.run) { it.run(); } return; }
+        // (a row that changes in place, ◀ ▶: Audio delay; LEFT anywhere else goes back)
+        var cur = m.items[m.idx];
+        if ((action === 'LEFT' || action === 'RIGHT') && cur && cur.lr) { cur.lr(action === 'RIGHT' ? 1 : -1); renderMenu(); return; }
         if (action === 'LEFT' || action === 'BACK') { popMenu(); return; }
         if (action === 'STOP') { closeMenu(); return; }
     }
@@ -1308,11 +1313,55 @@
         if (action === 'BACK') { closeChannels(); }
     }
 
-    // Number keys: on a live channel, its number in the row (one or two digits, a second and a
-    // half for the second); anything else, the subtitles (1 / 2 / 3 timing earlier / as the file
-    // / later, 4 / 5 / 6 Lower / Bottom / Raised, 7 / 8 / 9 Medium / Large / Extra Large).
-    var _chDigits = '', _chTimer = null, CH_WAIT_MS = 1500;
+    // Number keys: on an IPTV channel (full screen), a channel of its playlist by its number (the
+    // playlist's own, else its place: IPTV.channelByNumber), up to 4 digits, in a box at the top
+    // right with the channel's name as you type; 1.5 s after the last one, or OK at once; BACK
+    // cancels. 0 first, or PRE-CH: back to the last channel (again: back to this one). Another live
+    // channel (an addon's row): its place in the row, two digits, as before. Anything else, the
+    // subtitles (1 / 2 / 3 timing earlier / as the file / later, 4 / 5 / 6 Lower / Bottom / Raised,
+    // 7 / 8 / 9 Medium / Large / Extra Large).
+    var _chDigits = '', _chTimer = null, CH_WAIT_MS = 1500, CH_MAX = 4, _chBox = null;
+    function iptvNumbers() { return !!(S.isLive && S.ctx && S.ctx.zapList && typeof IPTV !== 'undefined' && IPTV.channelByNumber && IPTV.channel && IPTV.channel(S.ctx.id)); }
+    function chBox(text) {
+        if (!_chBox) { _chBox = U.el('div', null); _chBox.id = 'ch-entry'; document.body.appendChild(_chBox); }
+        _chBox.textContent = text || '';
+        _chBox.className = text ? '' : 'hidden';
+    }
+    function chReset() { _chDigits = ''; if (_chTimer) { clearTimeout(_chTimer); _chTimer = null; } chBox(''); }
+    function tuneRow(r) {   // (a playlist's row at a channel: tuned, and CH+ / CH− through that row now)
+        var ctx = S.ctx;
+        if (!r || !ctx || !ctx.zapList) { return; }
+        if (r.list[r.idx] && r.list[r.idx].id === ctx.id) { return; }   // (on it already)
+        var keys = ctx.zapList(r.list, r.idx);
+        if (keys && S.ctx === ctx) { ctx.zap = keys.zap; ctx.zapTo = keys.zapTo; }
+    }
+    function chGo() {
+        var k = +_chDigits, id = S.ctx && S.ctx.id;
+        chReset();
+        if (!(k > 0) || !id) { return; }
+        var r = IPTV.channelByNumber(k, id);
+        if (!r) { U.toast(U.t('No channel {n}', { n: k }), 2000); return; }
+        tuneRow(r);
+    }
+    function lastChannel() {
+        var last = P.lastLive ? P.lastLive() : '';
+        if (!last || !iptvNumbers()) { U.toast(U.t('No last channel yet'), 1800); return; }
+        var r = IPTV.rowOf(last, S.ctx.id);
+        if (!r) { U.toast(U.t('No last channel yet'), 1800); return; }
+        U.toast(r.name, 1600);
+        tuneRow(r);
+    }
     function numberKey(n) {
+        if (iptvNumbers()) {
+            if (!_chDigits && n === 0) { lastChannel(); return; }
+            _chDigits += n;
+            if (_chTimer) { clearTimeout(_chTimer); _chTimer = null; }
+            var r = IPTV.channelByNumber(+_chDigits, S.ctx.id);
+            chBox(_chDigits + (_chDigits.length < CH_MAX ? '_' : '') + (r ? '  ·  ' + r.name : ''));
+            if (_chDigits.length >= CH_MAX) { _chTimer = setTimeout(chGo, 400); return; }
+            _chTimer = setTimeout(chGo, CH_WAIT_MS);
+            return;
+        }
         if (S.ctx && S.ctx.zapTo) {
             _chDigits += n;
             if (_chTimer) { clearTimeout(_chTimer); _chTimer = null; }
@@ -1327,8 +1376,14 @@
     }
     function handleKey(action) {
         if (!S.active) { return true; }
+        // A channel number being typed (IPTV, full screen): OK goes there now, BACK cancels.
+        if (_chBox && _chDigits && iptvNumbers()) {
+            if (action === 'OK') { chGo(); return true; }
+            if (action === 'BACK') { chReset(); return true; }
+        }
         // Dedicated transport keys ALWAYS control playback, even with an overlay open (#9).
         switch (action) {
+            case 'PRECH': if (iptvNumbers()) { chReset(); lastChannel(); } return true;
             case 'PLAY': play_(); if (_barOpen) { renderBar(); barIdle(); } showOSD(false); return true;
             case 'PAUSE': pause_(); if (_barOpen) { renderBar(); barIdle(); } showOSD(false); return true;
             case 'PLAYPAUSE': togglePlay(); return true;

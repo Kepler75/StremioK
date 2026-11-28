@@ -38,7 +38,8 @@
     // addons, and Home builds them only when it's drawn)
     function hasIptvTv() {
         var l = typeof IPTV !== 'undefined' && IPTV.channels ? IPTV.channels() : [];
-        for (var i = 0; i < l.length; i++) { if (!l[i].guideOnly && l[i].type === 'tv') { return true; } }
+        var any = Stremio.getPrefs().liveTabs === 'iptv';   // (Sports and Radio inside IPTV: theirs count)
+        for (var i = 0; i < l.length; i++) { if (!l[i].guideOnly && (l[i].type === 'tv' || any)) { return true; } }
         return false;
     }
 
@@ -116,9 +117,10 @@
         var m = c.addon && c.addon.manifest;
         return !!c.yt || !!(m && m.id === 'org.stremiok.youtube') || /^(youtube|channel)$/i.test('' + c.type);
     }
-    function copyCat(c, metas, more) {   // (name, type, titles: and yt when it's one)
+    function copyCat(c, metas, more) {   // (name, type, titles: and yt when it's one; src: its catalog, See all)
         var o = { name: c.name, type: c.type, metas: metas };
         if (c.yt) { o.yt = true; }
+        if (c.src) { o.src = c.src; }
         if (more) { Object.keys(more).forEach(function (k) { o[k] = more[k]; }); }
         return o;
     }
@@ -158,13 +160,25 @@
         }
         return '';
     }
+    // Settings › Home › Sports and Radio: inside IPTV — their catalogs on the IPTV tab, after TV's
+    // (TV, then Sports, then Radio), and no Sports or Radio tab.
+    var LIVE_ORDER = { tv: 0, sport: 1, radio: 2 };
+    function liveInIptv() { return Stremio.getPrefs().liveTabs === 'iptv'; }
     function catsForTab(key) {
+        if (liveInIptv() && (key === 'sport' || key === 'radio')) { return []; }
+        if (liveInIptv() && key === 'tv') {
+            var all = (_homeCatalogs || []).filter(function (c) { return LIVE_ORDER[tabOf(c)] !== undefined; });
+            return all.map(function (c, i) { return { c: c, i: i }; }).sort(function (a, b) { return (LIVE_ORDER[tabOf(a.c)] - LIVE_ORDER[tabOf(b.c)]) || (a.i - b.i); }).map(function (x) { return x.c; });
+        }
         return (_homeCatalogs || []).filter(function (c) { return tabOf(c) === key; });
     }
+    // The tab the channel browser draws: 'all' for IPTV with Sports and Radio inside it.
+    function browserKind(tab) { return tab === 'tv' && liveInIptv() ? 'all' : tab; }
+    function browserTab(tab) { return (tab === 'tv' || tab === 'sport' || tab === 'radio') && !!V.iptvBrowserOn && V.iptvBrowserOn(tab); }
     // The IPTV tab's catalogs from your addons (not your playlists': their channels are iptv:…),
     // for the channel browser (js/view-iptv.js), which lists them after your playlists' groups.
-    V.addonLiveCatalogs = function () {
-        return catsForTab('tv').filter(function (c) { return c.metas && c.metas.length && !IPTV.owns(c.metas[0] && c.metas[0].id); });
+    V.addonLiveCatalogs = function (kind) {
+        return catsForTab(kind === 'all' || !kind ? 'tv' : kind).filter(function (c) { return c.metas && c.metas.length && !IPTV.owns(c.metas[0] && c.metas[0].id); });
     };
     var _homeCatalogs = null;   // [{name,type,metas}] — fetched once per session, filtered per tab
     var _homeTab = null;        // active tab key
@@ -1280,6 +1294,35 @@
     // prevFocus: a Home card to put focus back on after the rebuild (the card a title
     // was opened from). Otherwise the card currently focused on Home is kept, so rows
     // refreshed in the background don't move focus.
+    // Watching › Library (Settings › Home › Library under Continue Watching, on by default): your
+    // Stremio and Nuvio Libraries (their addons' catalogs: js/stremio-sync.js, js/nuvio-sync.js),
+    // films and series in one row, each title once; added when read (the tab doesn't wait for it),
+    // right under Continue Watching. None of those addons, or nothing in them: no row.
+    var LIBRARY_ADDONS = /^org\.stremiok\.(stremio|nuvio)-library$/, LIBRARY_TITLE = U.t('Library');
+    // (a title added to or removed from a Library: Watching drawn again if it's on screen — its
+    // Library row read anew — not only next time you come to it)
+    V.libraryChanged = function () {
+        if (_homeTab !== 'continue' || _current() !== scr('home')) { return; }
+        function again() { setTimeout(function () { if (_homeTab === 'continue' && _current() === scr('home') && !isModalOpen()) { renderHome(); } }, 30); }
+        if (isModalOpen() && V.alsoOnModalClose) { V.alsoOnModalClose(again); } else { again(); }   // (toggled from a title's menu: once it's closed)
+    };
+    function libraryRow(rows) {
+        if (!Stremio.getPrefs().homeLibrary) { return; }
+        var mark = U.el('div', 'library-slot');
+        rows.insertBefore(mark, rows.children[1] || null);   // (its place: after Continue Watching's grid)
+        Stremio.listCatalogs().then(function (all) {
+            var cats = all.filter(function (c) { return c.addon && c.addon.manifest && LIBRARY_ADDONS.test(c.addon.manifest.id || ''); });
+            if (!cats.length) { return []; }
+            return Promise.all(cats.map(function (c) { return Stremio.getCatalog(c).then(function (l) { return (l || []).map(function (m) { return { m: m, type: c.type }; }); }, function () { return []; }); }));
+        }).then(function (lists) {
+            if (!mark.parentNode || !lists || !lists.length) { return; }
+            var seen = {}, items = [];
+            [].concat.apply([], lists).forEach(function (x) { if (x.m && x.m.id && !seen[x.m.id]) { seen[x.m.id] = 1; items.push(x); } });
+            if (!items.length) { if (mark.parentNode) { mark.parentNode.removeChild(mark); } return; }
+            var row = buildRow(LIBRARY_TITLE, items.slice(0, rowCards()).map(function (x) { return posterCard(x.m, x.type); }));
+            var par = mark.parentNode; par.insertBefore(row, mark); par.removeChild(mark);
+        }, function () {});
+    }
     var CW_TITLE = U.t('Continue Watching');   // (holding OK: the corner's "Hold OK for more" says so)
     var UPCOMING_TITLE = U.t('Upcoming');
     function renderHome(prevFocus) {
@@ -1324,7 +1367,7 @@
         // Rows for the active tab, from the once-per-session catalog cache. Catalog tabs
         // keep their built rows, so switching back doesn't rebuild every card; Continue
         // Watching is small and changes after every playback, so it's always rebuilt.
-        var rows = (_homeTab !== 'continue' && _homeTab !== 'local' && _homeTab !== 'calendar' && _homeTab !== 'guide' && !(_homeTab === 'tv' && V.iptvBrowserOn && V.iptvBrowserOn())) ? _tabRows[_homeTab] : null;
+        var rows = (_homeTab !== 'continue' && _homeTab !== 'local' && _homeTab !== 'calendar' && _homeTab !== 'guide' && !browserTab(_homeTab)) ? _tabRows[_homeTab] : null;
         if (_homeTab !== 'calendar' && _calCancel) { _calCancel.cancel(); _calCancel = null; }   // (its titles' details still coming: not wanted)
         if (rows) {
             s.appendChild(rows);
@@ -1338,8 +1381,8 @@
                 calendarRows(rows);
             } else if (_homeTab === 'guide') {
                 V.guideGrid(rows);
-            } else if (_homeTab === 'tv' && V.iptvBrowserOn && V.iptvBrowserOn()) {
-                V.iptvBrowser(rows);   // (Settings › Home › IPTV tab: the channel browser, js/view-iptv.js; not kept: drawn each time)
+            } else if (browserTab(_homeTab)) {
+                V.iptvBrowser(rows, browserKind(_homeTab));   // (Settings › Home › IPTV tab: the channel browser, js/view-iptv.js; not kept: drawn each time)
             } else if (_homeTab === 'continue') {
                 var entries = continueEntries();
                 if (entries.length) {
@@ -1350,12 +1393,14 @@
                     entries.forEach(function (e) { var w = notOutYet(e); if (w) { soon.push({ e: e, w: w === true ? Infinity : w }); } else { now.push(e); } });
                     soon.sort(function (x, y) { return x.w - y.w; });
                     if (now.length) { rows.appendChild(buildGrid(CW_TITLE, now.map(function (e) { return continueCard(e, art); }))); }
+                    libraryRow(rows);   // (your Library, under it: added once read)
                     if (soon.length) {
                         rows.appendChild(buildGrid(UPCOMING_TITLE, soon.map(function (x) { var c = continueCard(x.e, art); c.__upcoming = true; return c; })));
                     }
                     refreshShowInfo(entries);
                 } else {
                     rows.appendChild(U.el('div', 'row-empty', U.t('Nothing in Continue Watching yet.')));
+                    libraryRow(rows);
                 }
             } else {
                 var cats = catsForTab(_homeTab);
@@ -1373,7 +1418,7 @@
         var landed = false;
         var sameItem = (!firstCard && inMenu) ? menuItem(s, cur.textContent) : null;   // the menu item focus was on
         var rowsEl = s.querySelector('.rows'), fc = Focus.current();
-        if ((_homeTab === 'guide' || (_homeTab === 'tv' && V.iptvBrowserOn && V.iptvBrowserOn())) && fc && rowsEl && rowsEl.contains(fc)) { landed = true; }   // (the Guide drawn from what it had put focus back on its program; the channel browser on its channel)
+        if ((_homeTab === 'guide' || browserTab(_homeTab)) && fc && rowsEl && rowsEl.contains(fc)) { landed = true; }   // (the Guide drawn from what it had put focus back on its program; the channel browser on its channel)
         else if (again || sameItem) { Focus.setScope(s, again || sameItem); } else { landed = focusHome(s, !firstCard && inMenu); }
         if (_homeCatalogs === null || homeStale() || _reloadOnly) { loadHomeCatalogs(); }
         // No title to focus yet: try again when the rows arrive (Continue Watching and a
@@ -1398,6 +1443,12 @@
     // logos and program stills: the details strip shows those).
     var NO_HERO = { tv: 1, guide: 1, radio: 1, sport: 1, local: 1 };
     var _homeBg = { tab: '', src: '' };   // (the last one, for when Home draws that tab again)
+    // (Look › Glass, a TV that can't blur: the rows' shelf frosted with the backdrop, U.glassFrost)
+    function homeFrost(bg, src) {
+        if (!U.glassFrost || !U.lookName || U.lookName() !== 'glass') { return; }
+        var info = bg.parentNode && bg.parentNode.querySelector('.home-info.hero'), rows = info && info.nextElementSibling;
+        U.glassFrost(bg, src, rows && /(^|\s)rows(\s|$)/.test(rows.className || '') ? rows : null, true);
+    }
     function homeBackdrop(tab) {
         var bg = U.el('div', 'home-bg');
         bg.appendChild(U.el('div', 'hb'));
@@ -1405,6 +1456,7 @@
         bg.appendChild(U.el('div', 'hb-shade'));
         if (_homeBg.src && _homeBg.tab === tab) { bg.children[0].style.backgroundImage = 'url("' + _homeBg.src + '")'; bg.children[0].className = 'hb on'; bg.__src = _homeBg.src; }
         bg.__tab = tab;
+        if (_homeBg.src && _homeBg.tab === tab) { setTimeout(function () { homeFrost(bg, _homeBg.src); }, 0); }   // (once the rows are in)
         return bg;
     }
     // Continue Watching and the Calendar keep only a little of a title: for an IMDb one, its logo
@@ -1431,6 +1483,7 @@
             if (src) { next.style.backgroundImage = 'url("' + src + '")'; next.className = 'hb on'; }
             if (on) { on.className = 'hb'; }
             _homeBg = { tab: bg.__tab, src: src || '' };
+            homeFrost(bg, src);
         }
         if (!list.length) { show(''); return; }
         (function next(i) {
@@ -1453,7 +1506,8 @@
         var bits = [];
         if (m.releaseInfo) { bits.push(m.releaseInfo); } else if (m.year) { bits.push('' + m.year); }
         if (m.runtime) { bits.push(m.runtime); }
-        if (m.imdbRating) { bits.push('★ ' + m.imdbRating); }
+        var badge = !!(m.imdbRating && U.lookName && /^(cinema|stage|glass)$/.test(U.lookName()));   // (Cinema, Stage: an IMDb badge instead of the ★)
+        if (m.imdbRating && !badge) { bits.push('★ ' + m.imdbRating); }
         if (m.genres && m.genres.length) { bits.push(m.genres.slice(0, 3).join(', ')); }
         if (m.name || m.title) { box.classList.add('on'); } else { box.classList.remove('on'); }   // shaded only while describing a title
         var t = box.children[0], name = m.name || m.title || '';
@@ -1482,6 +1536,11 @@
         }
         if (ep) { bits.unshift(ep); }
         box.children[1].textContent = bits.join('   ·   ');
+        if (badge && !(g && g.now)) {
+            var bd = U.el('span', 'imdb-badge');
+            bd.appendChild(U.el('span', 'imdb-mark', 'IMDb')); bd.appendChild(U.el('span', 'imdb-val', '' + m.imdbRating));
+            box.children[1].appendChild(bd);
+        }
         box.children[2].textContent = desc;
         // a program's picture from the TV guide (the Guide tab's focused one, a channel's now)
         var picSrc = m.picture || (g && g.now && g.now.picture) || '', pic = box.querySelector('.home-info-pic');
@@ -1516,10 +1575,67 @@
         var row = node.parentNode && node.parentNode.parentNode;
         if (row && row.__more) {   // (a long row: its next cards, as focus nears the end)
             var left = 0, n = node;
-            while (left < ROW_NEAR && n.nextElementSibling) { n = n.nextElementSibling; left++; }
+            while (left < ROW_NEAR && n.nextElementSibling && !n.nextElementSibling.__seeAll) { n = n.nextElementSibling; left++; }   // (titles only: not See all)
             if (left < ROW_NEAR) { row.__more(); }
         }
     });
+
+    // Looks › Cinema and Stage: "4 / 10" on the focused poster's row. Stage: the poster's details
+    // (name, year · genres · IMDb · length, synopsis, cast) in a panel right after it in its row —
+    // not a .card, not focusable (rows count cards as titles) — gone when focus moves on, the row
+    // scrolled so poster and panel both show. Only sideways rows: not Watching's grid.
+    function rowOfCard(node) {
+        var sc = node && node.parentNode;
+        if (!sc || !/row-scroller/.test(sc.className || '') || !scr('home').contains(sc)) { return null; }
+        return { sc: sc, row: sc.parentNode };
+    }
+    function rowCount(row, node, sc) {
+        var cards = sc.querySelectorAll('.card'), at = Array.prototype.indexOf.call(cards, node), n = row.__total || cards.length;
+        var el = row.__count;
+        if (!el) { el = row.__count = U.el('div', 'row-count'); row.appendChild(el); }
+        el.textContent = (at + 1) + ' / ' + n;
+        return at;
+    }
+    var _stage = null;
+    function stageGone() { if (_stage && _stage.parentNode) { _stage.parentNode.removeChild(_stage); } _stage = null; }
+    function stagePanel(node, sc) {
+        stageGone();
+        var m = node.__meta, p = U.el('div', 'stage-panel' + (/landscape/.test(node.className) ? ' landscape' : ''));
+        p.appendChild(U.el('div', 'sp-title', m.name || m.title || ''));
+        var genres = m.genres || m.genre || [];
+        var line = U.el('div', 'sp-meta', [m.releaseInfo || m.year || '', genres.slice ? genres.slice(0, 3).join(', ') : '', m.runtime || ''].filter(Boolean).join('   ·   '));
+        if (m.imdbRating) {
+            var bd = U.el('span', 'imdb-badge');
+            bd.appendChild(U.el('span', 'imdb-mark', 'IMDb')); bd.appendChild(U.el('span', 'imdb-val', '' + m.imdbRating));
+            line.appendChild(bd);
+        }
+        p.appendChild(line);
+        if (m.description) { p.appendChild(U.el('div', 'sp-desc', String(m.description))); }
+        var cast = (m.cast || []).slice ? (m.cast || []).slice(0, 4).map(function (x) { return typeof x === 'string' ? x : (x && x.name) || ''; }).filter(Boolean) : [];
+        if (cast.length) { p.appendChild(U.el('div', 'sp-cast', cast.join(', '))); }
+        var kids = sc.children, at = Array.prototype.indexOf.call(kids, node);
+        sc.insertBefore(p, kids[at + 1] || null);
+        _stage = p;
+        // (after Focus has scrolled: the row moved on as far as the panel reaches past the right
+        // edge, never so far the poster leaves the left one — each zoom measured, not assumed)
+        setTimeout(function () {
+            if (_stage !== p || !p.parentNode) { return; }
+            try {
+                var z = U.zoom ? U.zoom() : 1, sr = sc.getBoundingClientRect(), pr = p.getBoundingClientRect(), nr = node.getBoundingClientRect();
+                var over = pr.right - (sr.right - 40 * z), room = nr.left - (sr.left + 40 * z);
+                if (over > 0) { sc.scrollLeft += Math.min(over, Math.max(0, room)) / z; }
+                else if (room < 0) { sc.scrollLeft += room / z; }
+            } catch (e) {}
+        }, 0);
+    }
+    function stageFocus(node) {
+        var look = U.lookName ? U.lookName() : '';
+        var isCard = node && node.__meta && /(^|\s)card(\s|$)/.test(node.className || ''), r = isCard ? rowOfCard(node) : null;
+        if (!r) { stageGone(); return; }
+        rowCount(r.row, node, r.sc);
+        if (look === 'stage') { stagePanel(node, r.sc); } else { stageGone(); }
+    }
+    Focus.onFocus(function (node) { var lk = U.lookName ? U.lookName() : ''; if (lk === 'stage' || lk === 'cinema' || lk === 'glass') { stageFocus(node); } else if (_stage) { stageGone(); } });
 
     // Identify a Home card by its row title + content id, to find it again after a rebuild.
     function cardKey(node) {
@@ -1609,7 +1725,7 @@
         }
         function onHome() { return _current() === s && !isModalOpen() && !Player.isActive(); }
         Stremio.catalogsForHome().then(function (cats) {
-            var acc = cats.map(function (cat) { return copyCat({ name: cat.name, type: cat.type, yt: isYouTubeCat(cat) }, [], cat.def && cat.def._favs ? { all: true } : null); });   // (all: IPTV's ★ Favorites, every one)
+            var acc = cats.map(function (cat) { return copyCat({ name: cat.name, type: cat.type, yt: isYouTubeCat(cat), src: cat }, [], cat.def && cat.def._favs ? { all: true } : null); });   // (all: IPTV's ★ Favorites, every one)
             var arrived = cats.map(function () { return false; }), shown = 0, partialTimer = null;
             // First load: publish each row as soon as it arrives, in its own place (a slower one above
             // it held by a "Loading…" placeholder, so nothing jumps when it comes), and redraw when
@@ -1729,17 +1845,18 @@
             for (; at < end; at++) {
                 var card = posterCard(c.metas[at], c.type);
                 if (nav) { card.__navDOWN = nav; }   // (the rows below it, as its neighbors)
-                scroller.appendChild(card);
+                var kids = scroller.children, last = kids[kids.length - 1];
+                if (last && last.__seeAll) { scroller.insertBefore(card, last); } else { scroller.appendChild(card); }   // (See all stays last)
             }
             if (at >= c.metas.length) { row.__more = null; }
         }
         row.__more = function () { add(ROW_MORE); };
         row.__rest = function () { return c.metas.slice(at); };
         row.__cardOf = function (m) {
-            var want = c.metas.indexOf(m), kids = scroller.children;
+            var want = c.metas.indexOf(m);
             if (want === -1) { return null; }
             add(want + 1 - at);
-            return kids[want] || null;
+            return scroller.querySelectorAll('.card')[want] || null;   // (titles only: not Stage's panel or See all; read once they're built)
         };
     }
 
@@ -1752,11 +1869,13 @@
         var built = [];
         for (var i = from; i < to; i++) {
             var c = cats[i];
-            if (Stremio.getPrefs().watchedCards === 'hide' && !c.loading) {   // (Settings › Appearance › Watched titles: Hide)
-                c = copyCat(c, c.metas.filter(function (m) { return !V.watchedHidden(m, c.type); }));
+            if ((Stremio.getPrefs().watchedCards === 'hide' || (typeof Profiles !== 'undefined' && Profiles.kids && Profiles.kids())) && !c.loading) {   // (Settings › Appearance › Watched titles: Hide; a Kids profile's limit)
+                c = copyCat(c, c.metas.filter(function (m) { return !V.watchedHidden(m, c.type) && !V.ageHidden(m, c.type); }));
                 if (!c.metas.length) { continue; }
             }
             var row = buildRow(c.name, c.metas.slice(0, ROW_FIRST).map(function (m) { return posterCard(m, c.type); }));
+            row.__total = c.metas.length;   // (its titles, for Cinema's and Stage's "4 / 10")
+            if (c.src && !c.loading && c.metas.length) { seeAllCard(row, c); }
             if (c.metas.length > ROW_FIRST) { lateCards(row, c); }
             if (c.loading) { row.className += ' row-loading'; placeholders(row); }   // (its place kept: grey cards, nothing to focus)
             rows.appendChild(row);
@@ -1772,6 +1891,17 @@
             var cards = row.querySelectorAll('.card');
             for (var k = 0; k < cards.length; k++) { cards[k].__navDOWN = more; }
         });
+    }
+
+    // See all (an addon catalog's row): a card at its end that opens it in Discover, every title,
+    // page by page (V.openCatalog); one Discover can't show (a catalog it leaves out): a toast.
+    function seeAllCard(row, c) {
+        var land = Stremio.getPrefs().posterShape === 'landscape';
+        var card = U.el('div', 'seeall-card focusable' + (land ? ' landscape' : ''));   // (not a .card: rows count those as titles)
+        card.appendChild(U.el('div', 'seeall-text', U.t('See all') + '  ›'));
+        card.__seeAll = true;
+        card.__onselect = function () { if (!(V.openCatalog && V.openCatalog(c.src))) { U.toast(U.t('This row can’t be opened in Discover'), 2500); } };
+        row.querySelector('.row-scroller').appendChild(card);
     }
 
     // Continue Watching: a grid like Discover's (it can hold a lot), scrolling down.

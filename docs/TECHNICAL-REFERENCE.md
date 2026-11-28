@@ -295,7 +295,7 @@ data](PRIVACY.md); for working on the code, the [developer guide](DEVELOPER-GUID
   plays), an addon's (in their order; a source's own first), a USB drive's file, a YouTube
   caption; only when none has it is the second choice looked for, in the same order. A
   choice you made for a title wins over both. The second subtitle is the first addon subtitle in
-  its language, and isn't shown when it's the language already at the bottom; *Off* in the
+  its language (none: the MKV's own text track, its text read by the file relay: /live/<id>/cues), and isn't shown when it's the language already at the bottom; *Off* in the
   subtitle languages turns both off for that title.
 - **Formats:** SRT, WebVTT, ASS / SSA, SAMI, MicroDVD (23.976 fps unless stated), MPL2,
   TMPlayer, by content.
@@ -312,7 +312,8 @@ data](PRIVACY.md); for working on the code, the [developer guide](DEVELOPER-GUID
 - **Built-in tracks' names:** matched by language, skipping any the TV leaves out; plain
   subtitles beat SDH.
 - **Subtitle files on a USB drive:** read in their own encoding: UTF-8, UTF-16, or old Windows
-  ones told apart by their letters (Western, Central European, Cyrillic). Those next to a playing USB video are there as
+  ones told apart by their letters (Western, Central European, Cyrillic, Greek, Turkish, Hebrew,
+  Arabic); an addon's file read with lost letters is read again that way (TextDecoder). Those next to a playing USB video are there as
   soon as playback starts (one that's your choice or language shows at once; the addons' join
   later without replacing it). For streams, a drive's subtitles come from its saved index (its
   files aren't read again), with a drive plugged in only; one already on the drive isn't offered
@@ -989,8 +990,8 @@ Each endpoint's parameters are described at the top of `service/index.js`.
 - A drive must be mounted (listed in `/proc/mounts`). Its free space is read with `df`, run
   directly with the drive as its argument, never through a shell, and without holding up the
   service.
-- `/fssub` reads subtitle files up to 5 MB, in their own encoding (UTF-8, UTF-16, Windows-1250,
-  -1251 or -1252), as text for the page to read. `/fshash` reads a video's size and its first and last
+- `/fssub` reads subtitle files up to 5 MB, in their own encoding (UTF-8, UTF-16, Windows-1250
+  to -1256), as text for the page to read. `/fshash` reads a video's size and its first and last
   64 KB. `/fsfile` serves a file with ranges, for the 2017 TV's player, which can't read past
   2 GB of a file straight from the drive.
 - Bounded: 12 file lookups at a time for the whole service, 4 listings at once, and one drive

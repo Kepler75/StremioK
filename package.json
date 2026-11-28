@@ -1,6 +1,6 @@
 {
   "name": "stremiok",
-  "version": "2.4.14",
+  "version": "2.4.15",
   "description": "StremioK streaming client for Tizen 3.0+ Samsung TVs (TizenBrew app module).",
   "packageType": "app",
   "appName": "StremioK",
@@ -29,6 +29,7 @@
     "MediaTrackNext",
     "ChannelUp",
     "ChannelDown",
+    "PreviousChannel",
     "Guide",
     "Info",
     "ColorF0Red",

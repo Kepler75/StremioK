@@ -362,8 +362,41 @@
                 } });
             });
         }
+        // Audio delay (an MKV, through StremioK's service: player-core's setAudioDelay), after the tracks
+        if (P.canDelay && P.canDelay()) {
+            // (◀ ▶ change it in steps, the file opened again once they stop — one reopen, not one a
+            // step; OK: the list of values)
+            var dItem = { label: U.t('Audio delay'), detail: delayName(P.audioDelay()) + '   ◀ ▶', run: function () { P.pushMenu(delayMenu()); } };
+            dItem.lr = function (dir) {
+                if (_delayPend === null) { _delayPend = P.audioDelay(); }
+                _delayPend = Math.max(-P.DELAY_MAX, Math.min(P.DELAY_MAX, _delayPend + dir * P.DELAY_STEP));
+                dItem.detail = delayName(_delayPend) + '   ◀ ▶';
+                if (_delayTimer) { clearTimeout(_delayTimer); }
+                _delayTimer = setTimeout(function () {
+                    var v = _delayPend; _delayPend = null; _delayTimer = null;
+                    if (v !== P.audioDelay() && P.setAudioDelay(v)) { U.toast(U.t('Audio delay: {what}', { what: delayName(v) }), 2500); }
+                }, DELAY_SETTLE_MS);
+            };
+            items.push(dItem);
+        }
         if (stuck) { return { title: U.t('Audio track'), items: items, idx: idx, wide: true, node: U.el('div', 'sm-detail', cantSwitchText()) }; }
         return { title: U.t('Audio track'), items: items, idx: idx };
+    }
+    var _delayPend = null, _delayTimer = null, DELAY_SETTLE_MS = 1200;   // (◀ ▶ on Audio delay: the value being picked, applied once they stop)
+    function delayName(ms) { return ms ? U.t('{ms} ms', { ms: (ms > 0 ? '+' : '−') + Math.abs(ms) }) + '  ' + (ms > 0 ? U.t('(sound later)') : U.t('(sound earlier)')) : U.t('Off'); }
+    function delayMenu() {
+        var now = P.audioDelay(), items = [], idx = 0;
+        for (var ms = -P.DELAY_MAX; ms <= P.DELAY_MAX; ms += P.DELAY_STEP) {
+            (function (v) {
+                if (v === now) { idx = items.length; }
+                items.push({ label: delayName(v), sel: v === now, run: function () {
+                    P.closeMenu();
+                    if (v === now) { return; }
+                    if (P.setAudioDelay(v)) { U.toast(U.t('Audio delay: {what}', { what: delayName(v) }), 2500); }
+                } });
+            })(ms);
+        }
+        return { title: U.t('Audio delay'), items: items, idx: idx, node: U.el('div', 'sm-detail', U.t('Sound out of step with the picture: later if it comes too early (lips move after you hear them), earlier if too late. Kept for this title; the file plays through StremioK’s service.')) };
     }
     // A live channel with no sound on the track picked (the player's checkLiveAV): its first
     // track again, where another was picked. false: nothing to go back to.

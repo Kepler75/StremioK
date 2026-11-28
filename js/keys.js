@@ -18,6 +18,7 @@ var Keys = (function () {
         458: 'GUIDE',   // the remote's GUIDE: StremioK's Guide tab, not the TV's own (App.guideKey)
         10232: 'PREV', 10233: 'NEXT',   // ⏮ / ⏭ (MediaTrackPrevious / MediaTrackNext)
         403: 'RED', 404: 'GREEN', 405: 'YELLOW', 406: 'BLUE',   // the colored keys (the player's audio, subtitles, sources, stream info)
+        10190: 'PRECH',   // PRE-CH, the last channel (PreviousChannel; its code read from the TV too: register)
         48: 'NUM0', 49: 'NUM1', 50: 'NUM2', 51: 'NUM3', 52: 'NUM4', 53: 'NUM5', 54: 'NUM6', 55: 'NUM7', 56: 'NUM8', 57: 'NUM9'   // the number keys
     };
 
@@ -27,6 +28,7 @@ var Keys = (function () {
         'MediaRewind', 'MediaFastForward',
         'MediaTrackPrevious', 'MediaTrackNext',
         'ChannelUp', 'ChannelDown',   // CH+/CH− switch live channels in the player
+        'PreviousChannel',   // PRE-CH: back to the last channel
         'Guide', 'Info',
         'ColorF0Red', 'ColorF1Green', 'ColorF2Yellow', 'ColorF3Blue',
         '0', '1', '2', '3', '4', '5', '6', '7', '8', '9'   // (Home's tabs, the player's subtitles, a channel's number)
@@ -38,6 +40,7 @@ var Keys = (function () {
                 REGISTER.forEach(function (name) {
                     try { tizen.tvinputdevice.registerKey(name); } catch (e) {}
                 });
+                try { var pc = tizen.tvinputdevice.getKey('PreviousChannel'); if (pc && pc.code) { CODE[pc.code] = 'PRECH'; } } catch (e2) {}   // (its code on this TV)
             }
         } catch (e) {}
     }
@@ -58,6 +61,8 @@ var Keys = (function () {
     var _lastDirDone = 0;
 
     function dispatch(action, ev) {
+        // (the screen dimmed after a while unused: this key only brings it back — U.idleKey)
+        if (typeof U !== 'undefined' && U.idleKey && U.idleKey()) { if (ev && ev.preventDefault) { ev.preventDefault(); } return; }
         if (!_handler) { return; }
         var handled = _handler(action, ev);
         if (handled !== false && ev.preventDefault) { ev.preventDefault(); }

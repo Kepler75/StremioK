@@ -128,8 +128,10 @@
     };
     function langMatches(pref, lang) {
         var names = LANG_ALIASES[pref] || LANG_ALIASES[VARIANTS[pref] ? VARIANTS[pref].base : ''] || [pref];   // (a variant, "spa-419": any of its language's)
-        // "es-419" -> ["es"], "Spanish (Latin America)" -> ["spanish", "latin", "america"]
-        var words = ('' + (lang || '')).toLowerCase().split(/[^a-zà-ÿ]+/);
+        // "es-419" -> ["es"], "Spanish (Latin America)" -> ["spanish", "latin", "america"]; a BCP 47
+        // tag's language is its first part only: "ca-es" is Catalan (in Spain), not Spanish
+        var text = ('' + (lang || '')).toLowerCase().trim(), tag = /^([a-z]{2,3})(?:[-_][a-z0-9]{2,8})+$/.exec(text);
+        var words = tag ? [tag[1]] : text.split(/[^a-zà-ÿ]+/);
         for (var i = 0; i < words.length; i++) { if (words[i] && names.indexOf(words[i]) !== -1) { return true; } }
         return false;
     }

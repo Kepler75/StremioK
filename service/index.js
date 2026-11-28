@@ -501,6 +501,15 @@ function filterMaster(text, h) {
 // one track, nothing to switch. A master with no track marked original is left as it is.
 // lang (from the app's Audio language menu, "es", "pt-BR"…): that dub instead, where the
 // video has it (same language: "es" is "es-US"); the original where it doesn't.
+// A YouTube live stream's master lists its live captions as a WebVTT rendition (TYPE=SUBTITLES,
+// its own hour-long playlist): the 2017 TV's player never gets past preparing such a master (its
+// video and audio each play alone), so a live one's captions are left out. (A video's captions
+// come through /ytsubs as before.)
+function liveNoCaptions(text) {
+    if (!/yt_live_broadcast|\/live\/1\//.test(text) || text.indexOf('TYPE=SUBTITLES') === -1) { return text; }
+    return text.split(/\r?\n/).filter(function (ln) { return !(ln.indexOf('#EXT-X-MEDIA:') === 0 && /(^|[:,])TYPE=SUBTITLES(,|$)/.test(ln)); })
+        .map(function (ln) { return ln.indexOf('#EXT-X-STREAM-INF') === 0 ? ln.replace(/,SUBTITLES="[^"]*"/, '') : ln; }).join('\n');
+}
 function isAudioLine(ln) { return ln.indexOf('#EXT-X-MEDIA:') === 0 && /(^|[:,])TYPE=AUDIO(,|$)/.test(ln); }
 function isOriginalAudio(ln) { return /NAME="[^"]*\boriginal\b[^"]*"/i.test(ln); }
 function attr(ln, name) { var m = ln.match(new RegExp('(?:^|[:,])' + name + '="([^"]*)"')); return m ? m[1] : ''; }
@@ -1337,16 +1346,42 @@ var FS_SUB_MAX = 5 * 1024 * 1024;
 var CP1252_HIGH = '€\u0081‚ƒ„…†‡ˆ‰Š‹Œ\u008DŽ\u008F\u0090‘’“”•–—˜™š›œ\u009DžŸ';   // (0xA0 on: as Latin-1)
 var CP1250_HIGH = '€\u0081‚\u0083„…†‡\u0088‰Š‹ŚŤŽŹ\u0090‘’“”•–—\u0098™š›śťžź ˇ˘Ł¤Ą¦§¨©Ş«¬­®Ż°±˛ł´µ¶·¸ąş»Ľ˝ľżŔÁÂĂÄĹĆÇČÉĘËĚÍÎĎĐŃŇÓÔŐÖ×ŘŮÚŰÜÝŢßŕáâăäĺćçčéęëěíîďđńňóôőö÷řůúűüýţ˙';
 var CP1251_HIGH = 'ЂЃ‚ѓ„…†‡€‰Љ‹ЊЌЋЏђ‘’“”•–—\u0098™љ›њќћџ ЎўЈ¤Ґ¦§Ё©Є«¬­®Ї°±Ііґµ¶·ё№є»јЅѕї\u0410\u0411\u0412\u0413\u0414\u0415\u0416\u0417\u0418\u0419\u041A\u041B\u041C\u041D\u041E\u041F\u0420\u0421\u0422\u0423\u0424\u0425\u0426\u0427\u0428\u0429\u042A\u042B\u042C\u042D\u042E\u042F\u0430\u0431\u0432\u0433\u0434\u0435\u0436\u0437\u0438\u0439\u043A\u043B\u043C\u043D\u043E\u043F\u0440\u0441\u0442\u0443\u0444\u0445\u0446\u0447\u0448\u0449\u044A\u044B\u044C\u044D\u044E\u044F';
-// Which old encoding: Cyrillic when most letters are high bytes (Russian, Ukrainian, Serbian…);
-// else Central European when its own letters show (ą ł ś ź ż ť ř ů ě, which in Western are ¹ ³ œ Ÿ
+// Windows-1253 (Greek), -1254 (Turkish), -1255 (Hebrew), -1256 (Arabic): bytes 0x80-0xFF.
+var CP1253_HIGH = '\u20AC\u0081\u201A\u0192\u201E\u2026\u2020\u2021\u0088\u2030\u008A\u2039\u008C\u008D\u008E\u008F\u0090\u2018\u2019\u201C\u201D\u2022\u2013\u2014\u0098\u2122\u009A\u203A\u009C\u009D\u009E\u009F\u00A0\u0385\u0386\u00A3\u00A4\u00A5\u00A6\u00A7\u00A8\u00A9\u00AA\u00AB\u00AC\u00AD\u00AE\u2015\u00B0\u00B1\u00B2\u00B3\u0384\u00B5\u00B6\u00B7\u0388\u0389\u038A\u00BB\u038C\u00BD\u038E\u038F\u0390\u0391\u0392\u0393\u0394\u0395\u0396\u0397\u0398\u0399\u039A\u039B\u039C\u039D\u039E\u039F\u03A0\u03A1\u00D2\u03A3\u03A4\u03A5\u03A6\u03A7\u03A8\u03A9\u03AA\u03AB\u03AC\u03AD\u03AE\u03AF\u03B0\u03B1\u03B2\u03B3\u03B4\u03B5\u03B6\u03B7\u03B8\u03B9\u03BA\u03BB\u03BC\u03BD\u03BE\u03BF\u03C0\u03C1\u03C2\u03C3\u03C4\u03C5\u03C6\u03C7\u03C8\u03C9\u03CA\u03CB\u03CC\u03CD\u03CE\u00FF';
+var CP1254_HIGH = '\u20AC\u0081\u201A\u0192\u201E\u2026\u2020\u2021\u02C6\u2030\u0160\u2039\u0152\u008D\u008E\u008F\u0090\u2018\u2019\u201C\u201D\u2022\u2013\u2014\u02DC\u2122\u0161\u203A\u0153\u009D\u009E\u0178\u00A0\u00A1\u00A2\u00A3\u00A4\u00A5\u00A6\u00A7\u00A8\u00A9\u00AA\u00AB\u00AC\u00AD\u00AE\u00AF\u00B0\u00B1\u00B2\u00B3\u00B4\u00B5\u00B6\u00B7\u00B8\u00B9\u00BA\u00BB\u00BC\u00BD\u00BE\u00BF\u00C0\u00C1\u00C2\u00C3\u00C4\u00C5\u00C6\u00C7\u00C8\u00C9\u00CA\u00CB\u00CC\u00CD\u00CE\u00CF\u011E\u00D1\u00D2\u00D3\u00D4\u00D5\u00D6\u00D7\u00D8\u00D9\u00DA\u00DB\u00DC\u0130\u015E\u00DF\u00E0\u00E1\u00E2\u00E3\u00E4\u00E5\u00E6\u00E7\u00E8\u00E9\u00EA\u00EB\u00EC\u00ED\u00EE\u00EF\u011F\u00F1\u00F2\u00F3\u00F4\u00F5\u00F6\u00F7\u00F8\u00F9\u00FA\u00FB\u00FC\u0131\u015F\u00FF';
+var CP1255_HIGH = '\u20AC\u0081\u201A\u0192\u201E\u2026\u2020\u2021\u02C6\u2030\u008A\u2039\u008C\u008D\u008E\u008F\u0090\u2018\u2019\u201C\u201D\u2022\u2013\u2014\u02DC\u2122\u009A\u203A\u009C\u009D\u009E\u009F\u00A0\u00A1\u00A2\u00A3\u20AA\u00A5\u00A6\u00A7\u00A8\u00A9\u00D7\u00AB\u00AC\u00AD\u00AE\u00AF\u00B0\u00B1\u00B2\u00B3\u00B4\u00B5\u00B6\u00B7\u00B8\u00B9\u00F7\u00BB\u00BC\u00BD\u00BE\u00BF\u05B0\u05B1\u05B2\u05B3\u05B4\u05B5\u05B6\u05B7\u05B8\u05B9\u00CA\u05BB\u05BC\u05BD\u05BE\u05BF\u05C0\u05C1\u05C2\u05C3\u05F0\u05F1\u05F2\u05F3\u05F4\u00D9\u00DA\u00DB\u00DC\u00DD\u00DE\u00DF\u05D0\u05D1\u05D2\u05D3\u05D4\u05D5\u05D6\u05D7\u05D8\u05D9\u05DA\u05DB\u05DC\u05DD\u05DE\u05DF\u05E0\u05E1\u05E2\u05E3\u05E4\u05E5\u05E6\u05E7\u05E8\u05E9\u05EA\u00FB\u00FC\u200E\u200F\u00FF';
+var CP1256_HIGH = '\u20AC\u067E\u201A\u0192\u201E\u2026\u2020\u2021\u02C6\u2030\u0679\u2039\u0152\u0686\u0698\u0688\u06AF\u2018\u2019\u201C\u201D\u2022\u2013\u2014\u06A9\u2122\u0691\u203A\u0153\u200C\u200D\u06BA\u00A0\u060C\u00A2\u00A3\u00A4\u00A5\u00A6\u00A7\u00A8\u00A9\u06BE\u00AB\u00AC\u00AD\u00AE\u00AF\u00B0\u00B1\u00B2\u00B3\u00B4\u00B5\u00B6\u00B7\u00B8\u00B9\u061B\u00BB\u00BC\u00BD\u00BE\u061F\u06C1\u0621\u0622\u0623\u0624\u0625\u0626\u0627\u0628\u0629\u062A\u062B\u062C\u062D\u062E\u062F\u0630\u0631\u0632\u0633\u0634\u0635\u0636\u00D7\u0637\u0638\u0639\u063A\u0640\u0641\u0642\u0643\u00E0\u0644\u00E2\u0645\u0646\u0647\u0648\u00E7\u00E8\u00E9\u00EA\u00EB\u0649\u064A\u00EE\u00EF\u064B\u064C\u064D\u064E\u00F4\u064F\u0650\u00F7\u0651\u00F9\u0652\u00FB\u00FC\u200E\u200F\u06D2';
+// A script written almost all in high bytes: which, by its most common letters as each encoding
+// has them (Russian о е а и н т; Greek α ο ι ε τ ν and its accented vowels; Arabic ا ل ي م و ن and
+// "ال" above all; Hebrew י ו ה ל א מ, none of its letters below 0xE0).
+function scriptEncoding(c, alLam) {
+    var sum = function (bs) { var n = 0; for (var i = 0; i < bs.length; i++) { n += c[bs[i]]; } return n; };
+    var lowHigh = 0; for (var b = 0xC0; b < 0xE0; b++) { lowHigh += c[b]; }
+    var highAll = lowHigh; for (var b2 = 0xE0; b2 <= 0xFF; b2++) { highAll += c[b2]; }
+    var s = [
+        [sum([0xEE, 0xE5, 0xE0, 0xE8, 0xED, 0xF2]), CP1251_HIGH],
+        [sum([0xE1, 0xEF, 0xE9, 0xE5, 0xF4, 0xED]) + 2 * sum([0xDC, 0xDD, 0xDE, 0xDF, 0xFC, 0xFD, 0xFE]), CP1253_HIGH],
+        [sum([0xC7, 0xE1, 0xED, 0xE3, 0xE6, 0xE4]) + 3 * alLam, CP1256_HIGH],
+        [lowHigh > highAll * 0.1 ? 0 : sum([0xE9, 0xE5, 0xE4, 0xEC, 0xE0, 0xEE]), CP1255_HIGH]
+    ];
+    s.sort(function (x, y) { return y[0] - x[0]; });
+    return s[0][1];
+}
+// Which old encoding: when most letters are high bytes, a script written in them (Cyrillic, Greek,
+// Arabic, Hebrew: scriptEncoding); else Turkish when its own letters show (ğ ı ş İ); else Central
+// European when its own letters show (ą ł ś ź ż ť ř ů ě, which in Western are ¹ ³ œ Ÿ
 // and the like) more than Western's (à, ¡, ¿ starting a word); Western otherwise.
 function isLetterByte(b) { return (b >= 0x41 && b <= 0x5A) || (b >= 0x61 && b <= 0x7A) || b >= 0xC0; }
 function oldEncoding(buf) {
-    var high = 0, ascii = 0, ce = 0, we = 0, n = Math.min(buf.length, 262144);
+    var high = 0, ascii = 0, ce = 0, we = 0, tr = 0, alLam = 0, n = Math.min(buf.length, 262144), c = [];
+    for (var k = 0; k < 256; k++) { c[k] = 0; }
     for (var i = 0; i < n; i++) {
         var b = buf[i], prev = i ? buf[i - 1] : 0x20, next = i + 1 < n ? buf[i + 1] : 0x20;
         if ((b >= 0x41 && b <= 0x5A) || (b >= 0x61 && b <= 0x7A)) { ascii++; continue; }
         if (b < 0x80) { continue; }
+        c[b]++;
+        if (b === 0xC7 && next === 0xE1) { alLam++; }   // (Arabic "ال")
+        if (b === 0xD0 || b === 0xDD || b === 0xDE || b === 0xF0 || b === 0xFD || b === 0xFE) { tr++; }   // (Turkish Ğ İ Ş ğ ı ş: Ð Ý Þ ð ý þ in Western, rare)
         if (b >= 0xC0) { high++; }
         if (b === 0x8C || b === 0x8D || b === 0x8F || b === 0x9C || b === 0x9D || b === 0x9F || b === 0xA5 || b === 0xB9 || b === 0xB3) { ce += 3; }
         else if (b === 0xBF) { if (isLetterByte(prev)) { ce += 3; } else if (isLetterByte(next)) { we += 2; } }   // (ż inside a word; ¿ before one)
@@ -1354,7 +1389,8 @@ function oldEncoding(buf) {
         else if (b === 0xF8 || b === 0xD8 || b === 0xEC || b === 0xF9) { ce += 1; }   // (ř Ř ě ů: ø Ø ì ù in Western, rarer)
         else if (b === 0xE0 || b === 0xC0 || b === 0xA1) { we += 2; }   // (à À ¡: ŕ Ŕ ˇ in Central European, rare)
     }
-    if (high > 20 && high > (high + ascii) * 0.45) { return CP1251_HIGH; }
+    if (high > 20 && high > (high + ascii) * 0.45) { return scriptEncoding(c, alLam); }
+    if (tr >= 3 && tr > ce) { return CP1254_HIGH; }
     return ce >= 2 && ce > we ? CP1250_HIGH : CP1252_HIGH;
 }
 function decodeText(buf) {
@@ -1774,6 +1810,12 @@ function mediaInfo(readAt, cb) {
 // unless lan, never to the TV itself; a server that ignores Range: only from the start.
 function miHttpReader(url, who, lan, stops, seen) {
     var at = url, firstHost = null, hops = 0;
+    // (one connection kept open for a file's reads, its header's few small pieces: each one a new
+    // connection, its TLS handshake slow on the 2017 TV, a slow host took over 20 s — the file then
+    // played straight from the server; let go once the reading's done)
+    var agents = {};
+    function agentFor(proto) { return agents[proto] || (agents[proto] = new (proto === 'https:' ? https : http).Agent({ keepAlive: true, maxSockets: 1 })); }
+    stops.push(function () { Object.keys(agents).forEach(function (k) { try { agents[k].destroy(); } catch (e) {} }); agents = {}; });
     return function readAt(off, len, cb) {
         cb = once(cb);
         var pu;
@@ -1781,15 +1823,15 @@ function miHttpReader(url, who, lan, stops, seen) {
         if ((pu.protocol !== 'http:' && pu.protocol !== 'https:') || !dlHostOk(pu.hostname)) { cb(upError('a link it can\'t follow', 400)); return; }
         if (firstHost === null) { firstHost = pu.hostname; }
         else if (!fileHopOk(firstHost, pu.hostname, lan)) { cb(upError('a link into your home network', 403)); return; }
-        var h = liveHeaders(who), r = null, chunks = [], got = 0, ended = false;
+        var h = liveHeaders(who), r = null, chunks = [], got = 0, ended = false, whole = false;
         h.Range = 'bytes=' + off + '-' + (off + len - 1);
         h['Accept-Encoding'] = 'identity';
-        var opts = { hostname: pu.hostname, port: pu.port, path: pu.path, method: 'GET', headers: h };
+        var opts = { hostname: pu.hostname, port: pu.port, path: pu.path, method: 'GET', headers: h, agent: agentFor(pu.protocol) };
         if (pu.protocol === 'https:' && caList().length) { opts.ca = caList(); }
         function end(err, total) {
             if (ended) { return; }
             ended = true; clearTimeout(timer);
-            try { if (r) { r.abort(); } } catch (e) {}
+            if (err || !whole) { try { if (r) { r.abort(); } } catch (e) {} }   // (answered in full: its connection kept for the next piece)
             if (err) { cb(err); return; }
             var buf = Buffer.concat(chunks, got);
             cb(null, buf.length > len ? buf.slice(0, len) : buf, total);
@@ -1807,12 +1849,23 @@ function miHttpReader(url, who, lan, stops, seen) {
                     return;
                 }
                 if (sc === 200 && off > 0) { resp.resume(); end(upError('the server only sends the whole file', 502)); return; }
+                // (a piece reaching past the file's end, refused — MiniDLNA does, where most hosts cut
+                // it short: asked again up to its end, the size its answer gives; past the end: nothing)
+                var r416 = sc === 416 && /\*\/(\d+)\s*$/.exec(String(resp.headers['content-range'] || ''));
+                if (r416) {
+                    resp.resume(); ended = true; clearTimeout(timer);
+                    var size = +r416[1];
+                    if (off >= size) { cb(null, allocBuffer(0), size); return; }
+                    if (off + len > size) { readAt(off, size - off, cb); return; }
+                    cb(upError('HTTP 416', 416)); return;
+                }
                 if (sc !== 200 && sc !== 206) { resp.resume(); end(upError('HTTP ' + sc, sc >= 400 && sc < 600 ? sc : 502)); return; }
                 var cr = /\/(\d+)\s*$/.exec(String(resp.headers['content-range'] || ''));
                 total = cr ? +cr[1] : sc === 200 ? +(resp.headers['content-length'] || 0) : 0;
                 if (seen) { seen.type = String(resp.headers['content-type'] || '').split(';')[0].trim().toLowerCase().slice(0, 100); seen.host = pu.hostname; }
-                resp.on('data', function (c) { if (ended) { return; } chunks.push(c); got += c.length; if (got >= len) { end(null, total); } });
-                resp.on('end', function () { end(null, total); });
+                var exact = sc === 206 && +(resp.headers['content-length'] || 0) > 0 && +resp.headers['content-length'] <= len;   // (just what was asked: read to its end)
+                resp.on('data', function (c) { if (ended) { return; } chunks.push(c); got += c.length; if (got >= len && !exact) { end(null, total); } });
+                resp.on('end', function () { whole = true; end(null, total); });
                 resp.on('error', function () { end(upError('the host stopped sending', 502)); });
             });
             guardSelf(r, function () { end(upError('a link it can\'t follow', 400)); });
@@ -1849,6 +1902,39 @@ function linkProbe(url, who, lan, cb) {
     }
 }
 function hostOfUrl(u) { try { return urllib.parse(u).hostname || ''; } catch (e) { return ''; } }
+// Settings › Diagnostics › Speed test: how fast the TV downloads (/live/speed). Cloudflare's speed
+// test files (nothing about you is sent: plain downloads; it refuses one over about 25 MB), one
+// after another for SPEED_MS, the last one dropped where it is. { bytes, ms, firstMs } or { error }.
+// Slow start included, as a video's start has it.
+var SPEED_URL = 'https://speed.cloudflare.com/__down?bytes=25000000', SPEED_MS = 10000;
+function speedTest(cb) {
+    cb = once(cb);
+    var t0 = Date.now(), from = 0, bytes = 0, req = null, over = false;
+    var timer = setTimeout(function () { finish(bytes ? null : 'no answer in ' + ((SPEED_MS + 5000) / 1000) + ' s'); }, SPEED_MS + 5000);
+    function finish(err) {
+        if (over) { return; }
+        over = true; clearTimeout(timer);
+        try { if (req) { req.abort(); } } catch (e) {}
+        if (err && !bytes) { cb(null, { error: String(err).slice(0, 120) }); return; }
+        cb(null, { bytes: bytes, ms: from ? Date.now() - from : 0, firstMs: from ? from - t0 : 0 });
+    }
+    function next() {
+        if (over) { return; }
+        var opts = urllib.parse(SPEED_URL);
+        opts.headers = { 'User-Agent': 'StremioK speed test', 'Accept-Encoding': 'identity' };
+        try {
+            req = https.get(opts, function (res) {
+                if (res.statusCode !== 200) { res.resume(); finish('HTTP ' + res.statusCode); return; }
+                if (!from) { from = Date.now(); }
+                res.on('data', function (c) { bytes += c.length; if (Date.now() - from >= SPEED_MS) { finish(); } });
+                res.on('end', function () { if (Date.now() - from >= SPEED_MS) { finish(); } else { next(); } });
+                res.on('error', function (e) { finish(e.message); });
+            });
+            req.on('error', function (e) { finish(e.code || e.message); });
+        } catch (e) { finish(e.message); }
+    }
+    next();
+}
 // readAt for a file on a USB drive (a video, on a drive: fsRealOk); done() closes it.
 function miFileReader(p, cb) {
     if (!VIDEO_EXT.test(p)) { cb({ status: 400, message: 'not a video file' }); return; }
@@ -2600,7 +2686,7 @@ function handle(req, res) {
                         captions: ((links && links.captions) || []).map(function (t) { return { lang: t.lang, name: t.name, auto: t.auto }; }) }));
                     return;
                 }
-                send(res, 200, 'application/vnd.apple.mpegurl', filterMaster(keepOriginalAudio(body, lang), height));
+                send(res, 200, 'application/vnd.apple.mpegurl', filterMaster(keepOriginalAudio(liveNoCaptions(body), lang), height));
             }, videoHost));
         }));
     } catch (e) {
@@ -3426,7 +3512,7 @@ function plugControl(res, query, text, leaving) {
 // headers and its byte range (seeking works), the answer streamed back as it comes, nothing kept.
 // Shares the relays' count (LIVE_MAX); dropped after LIVE_FILM_IDLE_MS unused. Redirects: the
 // downloads' host rule (never the TV itself), and into the home network only when allowed (lan).
-function liveFileSession(u, who, lan, keep, audio) {
+function liveFileSession(u, who, lan, keep, audio, delay, sub2) {
     var ids = Object.keys(_live);
     if (ids.length >= LIVE_MAX) {
         ids.sort(function (x, y) { return _live[x].last - _live[y].last; });
@@ -3434,7 +3520,8 @@ function liveFileSession(u, who, lan, keep, audio) {
         delete _live[ids[0]];
     }
     var s = { id: crypto.randomBytes(16).toString('hex'), file: u, ua: who.ua, ref: who.ref, cookie: who.cookie || '', origin: who.origin || '', accept: who.accept || '', lang: who.lang || '',
-        lan: !!lan, film: true, links: {}, last: Date.now(), keep: keep || null, audio: audio || [] };
+        lan: !!lan, film: true, links: {}, last: Date.now(), keep: keep || null, audio: audio || [], delay: delay || 0,
+        sub2: sub2 >= 0 ? sub2 : -1, cues: [] };   // (sub2: a subtitle track's text kept as it passes, the app's second subtitle: cueTap)
     _live[s.id] = s;
     return s;
 }
@@ -3448,19 +3535,78 @@ function liveFileSession(u, who, lan, keep, audio) {
 // (Cues, SeekHead, cluster sizes, the player's byte ranges) stays the file's own. keep: the
 // subtitle tracks kept, by their place among the file's subtitle tracks (the app's choice: your
 // languages). The plan (blankPlan) is read once per session from the header and the Cues.
-var EBML_VOID = 0xEC, BLANK_BACK_MAX = 64 * 1048576, BLANK_HOLD_MAX = 262144;
+var EBML_VOID = 0xEC, BLANK_BACK_MAX = 64 * 1048576, BLANK_HOLD_MAX = 262144, CUE_OPEN_S = 5;
 var MKV_TOP = { 0x1F43B675: 1, 0x1C53BB6B: 1, 0x1254C367: 1, 0x1043A770: 1, 0x1941A469: 1, 0x114D9B74: 1, 0x1549A966: 1, 0x1654AE6B: 1 };
+// ---- A subtitle track's text kept as the file passes (the app's second subtitle: /live/file?sub2=n) ----
+// The TV's player shows one built-in subtitle at a time; the second comes from here: the chosen
+// text track's blocks read as the relay passes them on (nothing changes, nothing more is
+// downloaded), their text kept on the session (s.cues), asked for by the app (/live/<id>/cues).
+// Its entry: { no, codec, zlib | strip (a compressed track: mkvmerge compresses text by default) },
+// null for an encrypted one.
+var CUES_MAX = 6000, CUE_TEXT_MAX = 2000;
+function cueTrack(b, d, z, no) {
+    var t = { no: no, codec: '', zlib: false, strip: null }, bad = false;
+    (function walk(o, end, depth) {
+        for (var n = 0; o < end && n < 256; n++) {
+            var id = ebmlId(b, o), sz = id && ebmlSize(b, o + id.n);
+            if (!id || !sz || sz.v < 0) { return; }
+            var cd = o + id.n + sz.n, cz = Math.min(sz.v, end - cd);
+            if (id.v === 0x86) { t.codec = b.toString('binary', cd, cd + cz); }
+            else if (id.v === 0x6D80 || id.v === 0x6240 || id.v === 0x5034) {   // (ContentEncodings › ContentEncoding › ContentCompression)
+                if (id.v === 0x5034) { t.zlib = true; }   // (its algorithm: zlib unless said otherwise)
+                if (depth < 4) { walk(cd, cd + cz, depth + 1); }
+            }
+            else if (id.v === 0x4254) { var alg = ebmlUint(b, cd, cz); t.zlib = alg === 0; if (alg === 3) { t.stripped = true; } else if (alg !== 0) { bad = true; } }
+            else if (id.v === 0x4255) { t.strip = b.slice(cd, cd + cz); }
+            else if (id.v === 0x5035) { bad = true; }   // (ContentEncryption)
+            o = cd + cz;
+        }
+    })(d, d + z, 0);
+    if (!t.stripped) { t.strip = null; }
+    return bad || !/^S_TEXT\/(UTF8|ASCII|ASS|SSA|WEBVTT)|^S_ASS|^S_SSA/.test(t.codec) ? null : t;
+}
+// A block's data as text: decompressed, an ASS / SSA event's text only (its first eight fields
+// left out), its styling tags and markup taken out; '' when it can't be read.
+function cueText(cue, data) {
+    try {
+        if (cue.strip) { data = Buffer.concat([cue.strip, data]); }
+        else if (cue.zlib) { data = zlib.inflateSync(data); }
+    } catch (e) { return ''; }
+    var t = data.toString('utf8');
+    if (/ASS|SSA/.test(cue.codec)) {
+        var at = -1;
+        for (var k = 0; k < 8; k++) { at = t.indexOf(',', at + 1); if (at < 0) { break; } }
+        t = at < 0 ? t : t.slice(at + 1);
+        t = t.replace(/\{[^}]*\}/g, '').replace(/\\[Nn]/g, '\n').replace(/\\h/g, ' ');
+    }
+    return t.replace(/<[^>]{1,200}>/g, '').replace(/\r/g, '').replace(/\n{2,}/g, '\n').trim().slice(0, CUE_TEXT_MAX);
+}
+// A cue kept, in time order, once (a jump back reads the same blocks again); CUES_MAX at most,
+// those furthest from the newest dropped.
+function addCue(s, c) {
+    var l = s.cues, lo = 0, hi = l.length;
+    while (lo < hi) { var mid = (lo + hi) >> 1; if (l[mid].s < c.s) { lo = mid + 1; } else { hi = mid; } }
+    for (var i = lo; i < l.length && l[i].s - c.s < 0.002; i++) { if (l[i].t === c.t) { return; } }
+    l.splice(lo, 0, c);
+    if (l.length > CUES_MAX) { if (lo > l.length / 2) { l.splice(0, l.length - CUES_MAX); } else { l.splice(CUES_MAX); } }
+}
+// The cues near a time (from a little before it to RELAY_CUES_AHEAD after), for /live/<id>/cues.
+var RELAY_CUES_AHEAD = 900, RELAY_CUES_MAX = 500;
+function cuesNear(s, from) {
+    return s.cues.filter(function (c) { return c.e >= from - 10 && c.s <= from + RELAY_CUES_AHEAD; }).slice(0, RELAY_CUES_MAX);
+}
+
 // cb(err, plan | null): { segData, firstCluster, clustersEnd, clusters: [abs], blank: { trackNo: 1 },
 // patches: [abs offsets of IDs made Void], subs, blanked }; null: nothing to blank (not an MKV,
 // too few subtitle tracks, or all kept).
 function blankPlan(s, cb) {
     cb = once(cb);
-    var stops = [], r = miReader(miHttpReader(s.file, s, s.lan, stops)), I = MKV_IDS;
-    var plan = { segData: 0, firstCluster: -1, clustersEnd: Infinity, clusters: [], blank: {}, patches: [], subs: 0, blanked: 0 };
-    var seek = {}, steps = 0, keep = {};
+    var stops = [], r = miReader(s.reader ? s.reader(stops) : miHttpReader(s.file, s, s.lan, stops)), I = MKV_IDS;   // (reader: a network folder's file, netCueSession)
+    var plan = { segData: 0, firstCluster: -1, clustersEnd: Infinity, clusters: [], blank: {}, patches: [], subs: 0, blanked: 0, audioNo: {}, shift: 0, scale: 1000000 };
+    var seek = {}, steps = 0, keep = {}, keepAll = !s.keep;   // (no keep asked: only the sound moved, every subtitle track kept)
     (s.keep || []).forEach(function (k) { keep[k] = 1; });
     var timer = setTimeout(function () { stops.forEach(function (f) { f(); }); cb(upError('timed out', 504)); }, MI_MS);
-    function done(err, p) { clearTimeout(timer); cb(err, p); }
+    function done(err, p) { clearTimeout(timer); if (s.reader) { stops.forEach(function (f) { try { f(); } catch (e) {} }); } cb(err, p); }
     r.get(0, 64, function (e, b) {
         var id = !e && ebmlId(b, 0), sz = id && ebmlSize(b, id.n);
         if (!sz || sz.v < 0 || id.v !== 0x1A45DFA3) { done(null, null); return; }
@@ -3486,18 +3632,22 @@ function blankPlan(s, cb) {
     // order asked for (keep: your languages first), right after the video and audio, so the TV's
     // first text track is the one wanted (the 2017 TV goes back to its first one now and then).
     // The same entries in another order: the list is as long as it was, nothing after it moves.
+    // (A CRC-32 there — seen on an RMTeam file: the order left as it was, so the TV's first text
+    // track was the file's first, English, not the Spanish StremioK took it for — is made Void.)
     function tracks(b, abs) {   // abs: where b[0] is in the file
         var subs = 0, auds = 0, parts = [], odd = false;
         children(b, 0, b.length, function (id, st, d, z) {
             var piece = { st: st, end: d + z, sub: -1 };
             parts.push(piece);
-            if (id !== 0xAE) { if (id !== EBML_VOID) { odd = true; } return; }   // (a CRC or anything else: not reordered)
+            if (id === 0xBF) { piece.crc = true; return; }   // (a CRC-32 of the list, as some muxers write: made Void when reordered — it no longer matches, and readers skip a Void)
+            if (id !== 0xAE) { if (id !== EBML_VOID) { odd = true; } return; }   // (anything else: not reordered)
             var no = 0, type = 0;
             children(b, d, d + z, function (cid, cst, cd, cz) { if (cid === 0xD7) { no = ebmlUint(b, cd, cz); } else if (cid === 0x83) { type = ebmlUint(b, cd, cz); } });
-            if (type === 2) { piece.aud = auds++; return; }
+            if (type === 2) { piece.aud = auds++; if (no) { plan.audioNo[no] = 1; } return; }
             if (type !== 17 || !no) { return; }
+            if (subs === s.sub2) { plan.cue = cueTrack(b, d, z, no); }
             piece.sub = subs;
-            if (!keep[subs]) { plan.blank[no] = 1; piece.blank = true; plan.blanked++; }
+            if (!keepAll && !keep[subs]) { plan.blank[no] = 1; piece.blank = true; plan.blanked++; }
             subs++;
         });
         plan.subs = subs;
@@ -3516,7 +3666,7 @@ function blankPlan(s, cb) {
         var out = allocBuffer(b.length), at = 0;
         order.forEach(function (p) {
             b.copy(out, at, p.st, p.end);
-            if (p.blank) { out[at] = EBML_VOID; }
+            if (p.blank || p.crc) { out[at] = EBML_VOID; }
             at += p.end - p.st;
         });
         if (Buffer.compare(out, b) !== 0) { plan.rewrite = { at: abs, bytes: out }; }
@@ -3540,6 +3690,13 @@ function blankPlan(s, cb) {
             var d = at + id.n + sz.n;
             if (id.v === I.CLUSTER) { then(-1, id.v, d); return; }
             if (sz.v < 0) { then(-1, 0, 0); return; }
+            if (id.v === 0x1549A966 && sz.v <= 65536 && (s.delay || s.sub2 >= 0)) {   // (Info: its TimecodeScale, the unit of a block's time)
+                r.get(d, sz.v, function (e3, info) {
+                    if (!e3) { children(info, 0, info.length, function (cid, st, cd, cz) { if (cid === 0x2AD7B1) { var sc = ebmlUint(info, cd, cz); if (sc >= 1000 && sc <= 1000000000) { plan.scale = sc; } } }); }
+                    then(d + sz.v, id.v, d);
+                });
+                return;
+            }
             if ((id.v === I.TRACKS || id.v === I.SEEKHEAD || id.v === I.CUES) && sz.v <= MI_ELEMENT_MAX) {
                 r.get(d, sz.v, function (e2, body) {
                     if (!e2) {
@@ -3574,7 +3731,11 @@ function blankPlan(s, cb) {
     function finish() {
         if (plan.firstCluster < 0) { done(null, null); return; }
         if (!seek.gotTracks && seek.tracks >= 0) { var t = seek.tracks; seek.tracks = -1; element(plan.segData + t, function () { finish(); }); return; }
-        if (!seek.gotTracks || (!plan.blanked && !plan.rewrite)) { done(null, null); return; }
+        if (s.delay) {   // (in the file's own time units; one too big for a block's two time bytes — a file timed in µs — not done)
+            plan.shift = Math.round(s.delay * 1000000 / plan.scale);
+            if (Math.abs(plan.shift) > 30000) { log('file relay: audio delay ' + s.delay + ' ms not done: the file\'s time unit is ' + plan.scale + ' ns'); plan.shift = 0; }
+        }
+        if (!seek.gotTracks || (!plan.blanked && !plan.rewrite && !(plan.shift && Object.keys(plan.audioNo).length) && !plan.cue)) { done(null, null); return; }
         if (!seek.gotCues && seek.cues >= 0) { var c = seek.cues; seek.cues = -1; element(plan.segData + c, function () { finish(); }); return; }
         var ends = [seek.cues >= 0 ? plan.segData + seek.cues : Infinity];
         if (seek.after !== undefined) { ends.push(plan.segData + seek.after); }
@@ -3598,7 +3759,7 @@ function blankFrom(plan, x) {
 // returned following on from what came before. start: a cluster's start, or anywhere outside
 // the clusters (blankFrom); else only the offsets (TrackEntries, Cues) are blanked.
 function mkvBlanker(plan, start) {
-    var pend = allocBuffer(0), base = start, mode, skipTo = 0, afterSkip = '', clusterEnd = Infinity, pi = 0, ended = false;
+    var pend = allocBuffer(0), base = start, mode, skipTo = 0, afterSkip = '', clusterEnd = Infinity, pi = 0, ended = false, clusterTc = -1;
     while (pi < plan.patches.length && plan.patches[pi] < start) { pi++; }
     if (start < plan.firstCluster) { mode = 'skip'; skipTo = plan.firstCluster; afterSkip = 'seg'; }
     else if (start >= plan.clustersEnd || plan.clusters.indexOf(start) === -1) { mode = 'skip'; skipTo = Infinity; afterSkip = ''; }
@@ -3617,6 +3778,26 @@ function mkvBlanker(plan, start) {
         pend = pend.slice(n); base += n;
     }
     function giveUp() { mode = 'skip'; skipTo = Infinity; afterSkip = ''; }
+    // Audio delay (plan.shift, in the file's time units): an audio block's time, two signed bytes
+    // after its track number, moved; kept within what two bytes hold. A SimpleBlock's at its start,
+    // a BlockGroup's Block inside it (held whole: BLANK_HOLD_MAX at most).
+    function shiftBlock(idv, hdr, size) {
+        var at = -1;
+        if (idv === 0xA3) { var t = ebmlSize(pend, hdr); if (t) { at = hdr + t.n; } }
+        else {
+            var o = hdr, gEnd = Math.min(hdr + size, pend.length);
+            while (o < gEnd) {
+                var cid = ebmlId(pend, o), csz = cid && ebmlSize(pend, o + cid.n);
+                if (!cid || !csz || csz.v < 0) { break; }
+                if (cid.v === 0xA1) { var bt = ebmlSize(pend, o + cid.n + csz.n); if (bt) { at = o + cid.n + csz.n + bt.n; } break; }
+                o += cid.n + csz.n + csz.v;
+            }
+        }
+        if (at < 0 || at + 2 > pend.length) { return false; }
+        var v = pend.readInt16BE(at) + plan.shift;
+        pend.writeInt16BE(Math.max(-32768, Math.min(32767, v)), at);
+        return true;
+    }
     function step() {   // true: went on; false: needs more bytes
         if (mode === 'skip') {
             var n = Math.min(skipTo - base, pend.length);
@@ -3633,11 +3814,16 @@ function mkvBlanker(plan, start) {
         }
         var hdr = id.n + sz.n;
         if (mode === 'seg' || (clusterEnd === Infinity && MKV_TOP[id.v])) {
-            if (id.v === MKV_IDS.CLUSTER) { clusterEnd = sz.v < 0 ? Infinity : base + hdr + sz.v; emit(hdr); mode = 'clu'; return true; }
+            if (id.v === MKV_IDS.CLUSTER) { clusterEnd = sz.v < 0 ? Infinity : base + hdr + sz.v; clusterTc = -1; emit(hdr); mode = 'clu'; return true; }
             if (sz.v < 0) { giveUp(); return true; }
             mode = 'skip'; skipTo = base + hdr + sz.v; afterSkip = 'seg'; return true;
         }
         if (sz.v < 0) { giveUp(); return true; }
+        // (the second subtitle's track: the cluster's time, then its blocks read whole as they pass)
+        if (plan.cue && id.v === 0xE7) {
+            if (pend.length < hdr + sz.v) { if (ended) { giveUp(); return true; } return false; }
+            clusterTc = ebmlUint(pend, hdr, sz.v);
+        }
         var tn = -1;
         if (id.v === 0xA3) {
             var t = ebmlSize(pend, hdr);
@@ -3653,8 +3839,36 @@ function mkvBlanker(plan, start) {
             }
             if (tn < 0 && o < gEnd) { if (ended || pend.length > BLANK_HOLD_MAX) { tn = 0; } else { return false; } }
         }
+        if (tn > 0 && plan.cue && tn === plan.cue.no && clusterTc >= 0 && sz.v <= BLANK_HOLD_MAX) {
+            if (pend.length < hdr + sz.v) { if (!ended) { return false; } }
+            else { tapCue(id.v, hdr, sz.v); }
+        }
         if (tn > 0 && plan.blank[tn]) { pend[0] = EBML_VOID; }
+        else if (tn > 0 && plan.shift && plan.audioNo[tn] && !shiftBlock(id.v, hdr, sz.v) && !ended && pend.length <= BLANK_HOLD_MAX) { return false; }   // (its time not here yet: wait for it)
         mode = 'skip'; skipTo = base + hdr + sz.v; afterSkip = 'clu'; return true;
+    }
+    // A block of the second subtitle's track (whole in pend): its time (the cluster's, its own two
+    // bytes after the track number), its length (a BlockGroup's BlockDuration; none: until the next,
+    // CUE_OPEN_S at most) and its text, kept (plan.onCue). Laced blocks (never seen for text) left.
+    function tapCue(idv, hdr, size) {
+        var blk = -1, blkEnd = -1, dur = -1, o, end = hdr + size;
+        if (idv === 0xA3) { blk = hdr; blkEnd = end; }
+        else {
+            for (o = hdr; o < end;) {
+                var cid = ebmlId(pend, o), csz = cid && ebmlSize(pend, o + cid.n);
+                if (!cid || !csz || csz.v < 0) { break; }
+                var cd = o + cid.n + csz.n;
+                if (cid.v === 0xA1) { blk = cd; blkEnd = cd + csz.v; } else if (cid.v === 0x9B) { dur = ebmlUint(pend, cd, csz.v); }
+                o = cd + csz.v;
+            }
+        }
+        if (blk < 0 || !plan.onCue) { return; }
+        var tv = ebmlSize(pend, blk);
+        if (!tv || blk + tv.n + 3 > blkEnd || (pend[blk + tv.n + 2] & 0x06)) { return; }
+        var rel = pend.readInt16BE(blk + tv.n), sc = plan.scale / 1e9;
+        var st = (clusterTc + rel) * sc, text = cueText(plan.cue, pend.slice(blk + tv.n + 3, blkEnd));
+        if (!text || st < 0) { return; }
+        plan.onCue({ s: Math.round(st * 1000) / 1000, e: Math.round((st + (dur >= 0 ? dur * sc : CUE_OPEN_S)) * 1000) / 1000, t: text });
     }
     function run() { while (pend.length && step()) { /* on */ } }
     return {
@@ -3703,13 +3917,14 @@ function isLanName(host) {
 // outside it, unless Local-network links from internet addons allows it.
 function fileHopOk(firstHost, nextHost, lan) { return lan || isLanName(firstHost) || !isLanName(nextHost); }
 function liveFile(s, req, res) {
-    if (s.keep && s.plan === undefined) {   // (blanking: the plan first, once; meanwhile the player's requests wait)
+    if ((s.keep || s.delay || s.sub2 >= 0) && s.plan === undefined) {   // (blanking or the sound moved: the plan first, once; meanwhile the player's requests wait)
         if (s.planWait) { s.planWait.push(function () { liveFile(s, req, res); }); return; }
         s.planWait = [function () { liveFile(s, req, res); }];
         blankPlan(s, function (err, plan) {
             s.plan = err ? null : plan;
             if (err) { log('file relay: the subtitle tracks couldn\'t be read, the file as it is (' + err.message + ')'); }
-            else if (plan) { log('file relay: ' + plan.blanked + ' of ' + plan.subs + ' subtitle tracks left out'); }
+            else if (plan) { log('file relay: ' + plan.blanked + ' of ' + plan.subs + ' subtitle tracks left out' + (plan.cue ? ', track ' + plan.cue.no + ' (' + plan.cue.codec + ') read for the second subtitle' : '')); }
+            if (plan && plan.cue) { plan.onCue = function (c) { addCue(s, c); }; }
             var w = s.planWait; s.planWait = null;
             w.forEach(function (f) { f(); });
         });
@@ -3726,7 +3941,7 @@ function liveFile(s, req, res) {
     // stopped for good at the same place in a file (Real-Debrid, Tizen 6), where bounded ones went
     // through. The pieces after the first go to the link the redirects ended on.
     var win = /^bytes=(\d+)-(\d*)$/.exec(range), wFrom = win ? +win[1] : -1, wTo = win && win[2] !== '' ? +win[2] : -1;
-    var finalUrl = '', wEnd = -1, bl = null, at = 0, total = 0, last = 0, expect = -1;   // (expect: where the next piece must start)
+    var finalUrl = '', wEnd = -1, bl = null, at = 0, total = 0, last = 0, expect = -1, open416 = false;   // (expect: where the next piece must start)
     var timer = null;
     function stop() { gone = true; clearTimeout(timer); try { if (r) { r.abort(); } } catch (e) {} }
     res.on('close', stop);
@@ -3754,6 +3969,9 @@ function liveFile(s, req, res) {
                 if (gone) { resp.resume(); return; }
                 var sc = resp.statusCode;
                 if (sc >= 300 && sc < 400 && resp.headers.location && hops < 5) { resp.resume(); hops++; get(urllib.resolve(url, resp.headers.location), ask); return; }
+                // (a window reaching past the file's end, refused — MiniDLNA does, where most hosts
+                // cut it short: asked once more to the end, its size then known for the windows after)
+                if (sc === 416 && !open416 && !res.headersSent && ask && /^bytes=\d+-\d+$/.test(ask)) { resp.resume(); open416 = true; get(url, ask.replace(/-\d+$/, '-')); return; }
                 if (sc !== 200 && sc !== 206) { resp.resume(); fail(sc >= 400 && sc < 600 ? sc : 502, 'HTTP ' + sc); return; }
                 // (a web page where the file should be: refused, so the player says so at once
                 // rather than waiting on it)
@@ -3895,6 +4113,11 @@ function liveControl(req, res, path, query, leaving) {
         if (stopMi) { leaving.push(stopMi); }
         return;
     }
+    if (path === '/live/speed') {   // how fast the TV downloads (see speedTest)
+        if (!entryAllowed(req, query)) { send(res, 403, 'text/plain', 'not allowed (token)'); return; }
+        speedTest(function (err, r) { send(res, 200, 'application/json', JSON.stringify(r)); });
+        return;
+    }
     if (path === '/live/probe') {   // does a source's link lead to a video (see linkProbe)
         if (!entryAllowed(req, query)) { send(res, 403, 'text/plain', 'not allowed (token)'); return; }
         var pu0 = q.u || '';
@@ -3908,8 +4131,20 @@ function liveControl(req, res, path, query, leaving) {
         if (!/^https?:\/\/[^\s]+$/i.test(fu) || fu.length > 2000) { send(res, 400, 'text/plain', 'bad link'); return; }
         var keep = q.blank === '1' ? String(q.keep || '').split(',').filter(function (k) { return /^\d{1,3}$/.test(k); }).map(Number).slice(0, 16) : null;
         var aorder = q.blank === '1' ? String(q.audio || '').split(',').filter(function (k) { return /^\d{1,3}$/.test(k); }).map(Number).slice(0, 16) : [];
-        var fsn = liveFileSession(fu, liveWho(q), q.lan === '1', keep, aorder);
+        // (delay: the sound moved by that many ms, -1000 to 1000, its blocks' times: see mkvBlanker)
+        var dly = /^-?\d{1,4}$/.test(q.delay || '') ? Math.max(-1000, Math.min(1000, +q.delay)) : 0;
+        var sub2 = /^\d{1,3}$/.test(q.sub2 || '') ? +q.sub2 : -1;   // (a subtitle track's text kept: the second subtitle, by its place among the file's subtitle tracks)
+        var fsn = liveFileSession(fu, liveWho(q), q.lan === '1', keep, aorder, dly, sub2);
         send(res, 200, 'application/json', JSON.stringify({ url: liveBase(fsn) + 'f' }));
+        return;
+    }
+    var rc = /^\/live\/([0-9a-f]{32})\/cues$/.exec(path);
+    if (rc) {   // the second subtitle's text read so far, near a time (from: seconds): { ready, codec, cues: [{ s, e, t }] }
+        var cs = _live[rc[1]];
+        if (!cs || !cs.file || cs.sub2 < 0) { send(res, 404, 'text/plain', 'not found'); return; }
+        cs.last = Date.now();
+        var from = /^\d{1,6}(\.\d+)?$/.test(q.from || '') ? +q.from : 0;
+        send(res, 200, 'application/json', JSON.stringify({ ready: cs.plan !== undefined, codec: cs.plan && cs.plan.cue ? cs.plan.cue.codec : '', cues: cuesNear(cs, from) }));
         return;
     }
     var rf = /^\/live\/([0-9a-f]{32})\/f$/.exec(path);
@@ -4826,7 +5061,10 @@ function smbSub(f, rel, cb) {
 }
 // A file of the share for the player: its byte range (Range) read and sent on, the server's
 // largest read at a time, as fast as the player takes it.
-function smbFileRelay(f, rel, req, res) {
+// plan: the second subtitle's track read as the file passes (netCuePlan): read from the cluster at
+// or before the range's start (blankFrom), the blocks followed (mkvBlanker, its output unused: no
+// change), only the range sent.
+function smbFileRelay(f, rel, req, res, plan) {
     var gone = false;
     res.on('close', function () { gone = true; });
     smbOpenFile(f, rel, function (err, readAt, done, size) {
@@ -4841,13 +5079,16 @@ function smbFileRelay(f, rel, req, res) {
         var h = { 'Content-Type': 'application/octet-stream', 'Content-Length': String(end - start + 1), 'Accept-Ranges': 'bytes', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' };
         if (partial) { h['Content-Range'] = 'bytes ' + start + '-' + end + '/' + size; }
         res.writeHead(partial ? 206 : 200, h);
-        var pos = start;
+        var pos = plan ? blankFrom(plan, start) : start, tap = plan ? mkvBlanker(plan, pos) : null;
         (function pump() {
             if (gone || pos > end) { done(); if (!gone) { try { res.end(); } catch (e) {} } return; }
             readAt(pos, Math.min(SMB_READ, end - pos + 1), function (re, data) {
                 if (gone) { done(); return; }
                 if (re || !data.length) { done(); try { res.destroy(); } catch (e) {} return; }   // (cut short: the connection dropped, so the player knows; ended, it would wait for the rest)
-                pos += data.length;
+                if (tap) { try { tap.push(data); } catch (eT) { tap = null; } }
+                var from = pos; pos += data.length;
+                if (pos <= start) { pump(); return; }   // (before the range: read only to follow the blocks)
+                if (from < start) { data = data.slice(start - from); }
                 if (res.write(data)) { pump(); } else { res.once('drain', pump); }
             });
         })();
@@ -5238,12 +5479,103 @@ function netTicket(kind, f) {
     return id;
 }
 function netKey(kind, f) { return kind + '\n' + crypto.createHash('sha256').update(JSON.stringify([f.base || f.host || f.control || '', f.share || '', f.auth || f.user || '', f.pass || '', f.cert || ''])).digest('hex'); }
+// The second subtitle for a share's file (/net/<ticket>/f?p=…&sub2=n, #37): as a relayed file's
+// (/live/file?sub2=n), its track read from the header once (blankPlan, over SMB), its text kept
+// as the player's ranges pass (smbFileRelay with a tap), asked for at /net/<ticket>/cues?p=…&sub2=n.
+// One per file and track, NET_CUES_MAX kept, dropped after LIVE_FILM_IDLE_MS unused.
+var NET_CUES_MAX = 8, _netCues = {};
+function netCueSession(tid, t, rel, sub2) {
+    var now = Date.now(), key = 'c:' + tid + '\n' + rel + '\n' + sub2, ids = Object.keys(_netCues);
+    ids.forEach(function (k) { if (now - _netCues[k].last > LIVE_FILM_IDLE_MS) { delete _netCues[k]; } });
+    var cs = _netCues[key];
+    if (!cs) {
+        ids = Object.keys(_netCues);
+        if (ids.length >= NET_CUES_MAX) { ids.sort(function (a, b) { return _netCues[a].last - _netCues[b].last; }); delete _netCues[ids[0]]; }
+        cs = _netCues[key] = { sub2: sub2, cues: [], keep: null, audio: [], delay: 0, last: now, reader: smbLazyReader(t.f, rel) };
+    }
+    cs.last = now;
+    return cs;
+}
+// A share's file read where asked, opened on the first read (released through stops).
+function smbLazyReader(f, rel) {
+    return function (stops) {
+        var ra = null, failed = null, opening = false, waiting = [];
+        function open(cb) {
+            if (ra || failed) { cb(); return; }
+            waiting.push(cb);
+            if (opening) { return; }
+            opening = true;
+            smbOpenFile(f, rel, function (err, readAt, done) {
+                failed = err || null; ra = err ? null : readAt;
+                if (err) { log('share file: couldn\'t open it to read its subtitle tracks (' + (err.message || err) + ')'); }
+                if (done) { stops.push(done); }
+                waiting.splice(0).forEach(function (w) { w(); });
+            });
+        }
+        return function (off, len, cb) { open(function () { if (!ra) { cb(failed || upError('the file couldn\'t be opened', 502)); return; } ra(off, len, cb); }); };
+    };
+}
+function netCuePlan(cs, then) {
+    if (cs.plan !== undefined) { then(); return; }
+    if (cs.planWait) { cs.planWait.push(then); return; }
+    cs.planWait = [then];
+    blankPlan(cs, function (err, plan) {
+        cs.plan = err ? null : plan;
+        if (plan && plan.cue) { plan.onCue = function (c) { addCue(cs, c); }; log('share file: track ' + plan.cue.no + ' (' + plan.cue.codec + ') read for the second subtitle'); }
+        else if (err) { log('share file: its subtitle tracks couldn\'t be read (' + err.message + ')'); }
+        var w = cs.planWait; cs.planWait = null;
+        w.forEach(function (f) { f(); });
+    });
+}
+// A media server's (DLNA) MKV with a second subtitle: not handed to the player at the server's own
+// link (dlnaFileRedirect) but through the file relay (liveFile, a home-network link allowed), its
+// track read as it passes; one relay session per file and track, kept with the share ones.
+function dlnaCueRelay(tid, t, rel, sub2, cues, q, req, res) {
+    var dr = dlnaRel(rel);
+    if (dr === null) { send(res, 400, 'text/plain', 'not a path on the server'); return; }
+    var key = 'd:' + tid + '\n' + rel + '\n' + sub2, now = Date.now();
+    Object.keys(_netCues).forEach(function (k) { if (now - _netCues[k].last > LIVE_FILM_IDLE_MS) { delete _netCues[k]; } });
+    var ent = _netCues[key];
+    function go(s) {
+        if (cues) {
+            var from = /^\d{1,6}(\.\d+)?$/.test(q.from || '') ? +q.from : 0;
+            send(res, 200, 'application/json', JSON.stringify({ ready: s.plan !== undefined, codec: s.plan && s.plan.cue ? s.plan.cue.codec : '', cues: cuesNear(s, from) }));
+            return;
+        }
+        s.last = Date.now();
+        liveFile(s, req, res);
+    }
+    if (ent && _live[ent.s.id] === ent.s) { ent.last = now; go(ent.s); return; }
+    if (cues) { send(res, 200, 'application/json', JSON.stringify({ ready: false, codec: '', cues: [] })); return; }   // (not played yet)
+    dlnaFileUrl(t.f.control, dr, function (err, url) {
+        if (err) { send(res, err.status || 502, 'text/plain', 'failed: ' + (err.message || 'unknown')); return; }
+        var to = dlnaLanUrl(url), from = dlnaLanUrl(t.f.control);
+        if (!to || !from || to.hostname !== from.hostname) { send(res, 403, 'text/plain', 'a link off the server'); return; }
+        var s = liveFileSession(url, { ua: 'StremioK' }, true, null, [], 0, sub2);
+        if (Object.keys(_netCues).length >= NET_CUES_MAX * 2) { var ks = Object.keys(_netCues).sort(function (a, b) { return _netCues[a].last - _netCues[b].last; }); delete _netCues[ks[0]]; }
+        _netCues[key] = { s: s, last: Date.now() };
+        go(s);
+    });
+}
 function netControl(req, res, path, query) {
-    var m = /^\/net\/([0-9a-f]{32})\/f$/.exec(path), t = m && Object.prototype.hasOwnProperty.call(_netTickets, 't:' + m[1]) ? _netTickets['t:' + m[1]] : null;
+    var m = /^\/net\/([0-9a-f]{32})\/(f|cues)$/.exec(path), t = m && Object.prototype.hasOwnProperty.call(_netTickets, 't:' + m[1]) ? _netTickets['t:' + m[1]] : null;
     if (!t || Date.now() - t.last > NET_TICKET_IDLE_MS) { send(res, 404, 'text/plain', 'not found'); return; }
     t.last = Date.now();
     var q = davQ(query), rel = String(q.p || '');
     if (!VIDEO_EXT.test(rel)) { send(res, 400, 'text/plain', 'not a video in the folder'); return; }
+    var sub2 = (t.kind === 'smb' || t.kind === 'dlna') && /^\d{1,3}$/.test(q.sub2 || '') && /\.mkv$/i.test(rel) ? +q.sub2 : -1;   // (a share's or a media server's MKV: its second subtitle's track read as it passes)
+    if (t.kind === 'dlna' && sub2 >= 0) { dlnaCueRelay(m[1], t, rel, sub2, m[2] === 'cues', q, req, res); return; }
+    if (m[2] === 'cues') {
+        if (sub2 < 0) { send(res, 404, 'text/plain', 'not found'); return; }
+        var cs0 = netCueSession(m[1], t, rel, sub2), from = /^\d{1,6}(\.\d+)?$/.test(q.from || '') ? +q.from : 0;
+        send(res, 200, 'application/json', JSON.stringify({ ready: cs0.plan !== undefined, codec: cs0.plan && cs0.plan.cue ? cs0.plan.cue.codec : '', cues: cuesNear(cs0, from) }));
+        return;
+    }
+    if (sub2 >= 0) {
+        var cs = netCueSession(m[1], t, rel, sub2);
+        netCuePlan(cs, function () { smbFileRelay(t.f, rel, req, res, cs.plan && cs.plan.cue ? cs.plan : null); });
+        return;
+    }
     if (t.kind === 'dav') {
         var url = davUrl(t.f, rel);
         if (!url) { send(res, 400, 'text/plain', 'not a path in the folder'); return; }
@@ -6624,6 +6956,7 @@ function m3uXtream(src, put, end, setHeader) {
             var name = String(o.name == null ? '' : o.name).replace(/[\r\n]+/g, ' ').trim() || 'Channel ' + sid;
             var cid = String(o.category_id == null ? '' : o.category_id), days = +o.tv_archive_duration || 0;
             put(cid || '_none', names[cid] || '', '#EXTINF:-1 tvg-id="' + clean(o.epg_channel_id) + '" tvg-name="' + clean(name) + '" tvg-logo="' + clean(o.stream_icon) + '" group-title="' + (names[cid] || '') + '"' +
+                (parseInt(o.num, 10) > 0 ? ' tvg-chno="' + parseInt(o.num, 10) + '"' : '') +   // (its number: the player's number keys)
                 (o.stream_type === 'radio_streams' ? ' radio="true"' : '') + (+o.tv_archive === 1 && days > 0 ? ' catchup="xc" catchup-days="' + Math.min(days, 365) + '"' : '') + ',' + name + '\n' +
                 src.base + '/live/' + encodeURIComponent(src.user) + '/' + encodeURIComponent(src.pass) + '/' + sid + '.' + ext + '\n');
         });

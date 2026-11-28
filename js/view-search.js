@@ -290,6 +290,7 @@
         (metas || []).forEach(function (m) {
             if (!m || !m.id || st.seen[m.id]) { return; }
             st.seen[m.id] = 1;
+            if (!st.def.people && V.ageHidden && V.ageHidden(m, m.type || st.def.cats[0].type)) { return; }   // (a Kids profile: as Home's and Discover's rows)
             st.count++;
             out.push(st.def.people ? peopleCard(m) : posterCard(m, m.type || st.def.cats[0].type || 'movie'));
         });

@@ -104,6 +104,10 @@ body.look-modern.bg-light .card { background: rgba(0,0,0,0.06); }
 body.look-modern .card-ph { border: 0; border-radius: 16px; background: rgba(255,255,255,0.07); margin-right: 26px; }   /* (a row still loading: as its cards) */
 body.look-modern.bg-light .card-ph { background: rgba(0,0,0,0.06); color: #5b6270; }
 body.look-modern.bg-light .card.focusable.focused { box-shadow: 0 0 0 4px #111111; }
+/* Accent color › From the artwork: the focused poster's ring in its own color (the accent, which
+   follows it: #818cf8 here is the accent's main shade, swapped by U.applyTheme like every rule's) */
+body.look-modern.accent-art .card.focusable.focused, body.look-modern.accent-art .seeall-card.focusable.focused { box-shadow: 0 0 0 5px #818cf8; }
+body.look-modern.fx-full.accent-art .card.focusable.focused { box-shadow: 0 0 0 5px #818cf8, 0 18px 44px rgba(0,0,0,0.7); }
 body.look-modern.bg-light .home-info.on:not(.hero) { background: rgba(0,0,0,0.05); }
 
 /* --- A title's page: its backdrop over the whole screen, a large logo, round buttons --- */
@@ -189,3 +193,175 @@ body.menu-left #screen-detail .detail-hero { left: -96px; }
 body.menu-left .home-header .hchip.pf-chip { -webkit-justify-content: center; justify-content: center; padding: 6px 0; margin-top: 10px; }
 /* Discover under the side menu at 130–140%: the title count gives its room to the search box */
 body.menu-left.zoom-130 #screen-discover .discover-count, body.menu-left.zoom-140 #screen-discover .discover-count { display: none; }
+
+/* --- Cinema (Look: Cinema): Modern, more of the picture. The focused title's artwork fills the
+   screen, barely darkened (the text keeps a shadow instead), its logo big, one row of smaller
+   posters at the very bottom: body.look-cinema --- */
+body.look-cinema .home-bg .hb { width: 100%; height: 100%; }
+body.look-cinema .home-bg .hb-shade {
+    background: linear-gradient(90deg, rgba(14,17,23,0.55) 0%, rgba(14,17,23,0.25) 28%, rgba(14,17,23,0) 46%),
+                linear-gradient(0deg, rgba(14,17,23,0.92) 0%, rgba(14,17,23,0.55) 18%, rgba(14,17,23,0) 36%),
+                linear-gradient(180deg, rgba(14,17,23,0.55) 0%, rgba(14,17,23,0) 14%); }
+body.look-cinema .home-info.hero { text-shadow: 0 2px 12px rgba(0,0,0,0.85), 0 0 3px rgba(0,0,0,0.7); }
+body.look-cinema .home-info.hero .home-info-logo { -webkit-filter: drop-shadow(0 4px 18px rgba(0,0,0,0.7)); filter: drop-shadow(0 4px 18px rgba(0,0,0,0.7)); }
+body.look-cinema .home-info.hero, body.look-cinema .home-info.hero.on { top: 250px; height: 500px; width: 1000px; }
+body.look-cinema .home-info.hero .home-info-logo { max-height: 260px; max-width: 820px; }
+body.look-cinema .home-info.hero .home-info-title { font-size: 88px; max-height: 200px; }
+body.look-cinema .home-info.hero .home-info-desc { max-height: 72px; }
+body.look-cinema #screen-home .rows .card { width: 160px; height: 240px; }
+body.look-cinema #screen-home .rows .card.landscape { width: 272px; height: 160px; }
+body.look-cinema #screen-home .rows .seeall-card { width: 160px; height: 240px; }
+body.look-cinema #screen-home .rows .seeall-card.landscape { width: 272px; height: 160px; }
+body.look-cinema .home-info.hero + .rows { top: 770px; }
+body.look-cinema.zoom-110 .home-info.hero { top: 214px; height: 462px; }
+body.look-cinema.zoom-110 .home-info.hero + .rows { top: 676px; }
+body.look-cinema.zoom-110 .home-info.hero .home-info-logo { max-height: 220px; }
+body.look-cinema.zoom-120 .home-info.hero { top: 180px; height: 418px; }
+body.look-cinema.zoom-120 .home-info.hero + .rows { top: 598px; }
+body.look-cinema.zoom-120 .home-info.hero .home-info-logo { max-height: 180px; }
+body.look-cinema.zoom-130 .home-info.hero { top: 150px; height: 380px; }
+body.look-cinema.zoom-130 .home-info.hero + .rows { top: 530px; }
+body.look-cinema.zoom-130 .home-info.hero .home-info-logo { max-height: 150px; }
+body.look-cinema.zoom-140 .home-info.hero { top: 124px; height: 346px; }
+body.look-cinema.zoom-140 .home-info.hero + .rows { top: 470px; }
+body.look-cinema.zoom-140 .home-info.hero .home-info-logo { max-height: 120px; }
+body.look-cinema.zoom-140 .home-info.hero .home-info-title { font-size: 56px; }
+body.look-cinema.zoom-140 .home-info.hero .home-info-desc { max-height: 36px; }
+
+/* --- Stage (Look: Stage): the artwork over the whole screen, no block above the rows (more
+   rows fit, each zoom); the focused poster's details in a panel right after it in its row
+   (view-home.js stagePanel), "4 / 10" at the row's right --- */
+body.look-stage .home-bg .hb { width: 100%; height: 100%; }
+body.look-stage .home-bg .hb-shade {
+    background: linear-gradient(90deg, rgba(14,17,23,0.7) 0%, rgba(14,17,23,0.35) 40%, rgba(14,17,23,0.15) 70%),
+                linear-gradient(0deg, #0e1117 10%, rgba(14,17,23,0.55) 50%, rgba(14,17,23,0.25) 100%); }
+body.look-stage .home-info.hero, body.look-stage .home-info.hero.on { display: none; }
+body.look-stage .home-info.hero + .rows, body.look-stage.zoom-110 .home-info.hero + .rows, body.look-stage.zoom-120 .home-info.hero + .rows,
+body.look-stage.zoom-130 .home-info.hero + .rows, body.look-stage.zoom-140 .home-info.hero + .rows { top: 110px; }
+body.look-stage #screen-home .rows .row { position: relative; }
+.stage-panel { display: inline-block; vertical-align: top; width: 560px; height: 300px; margin-right: 26px; padding: 4px 6px; box-sizing: border-box; white-space: normal; overflow: hidden; color: #ffffff; text-shadow: 0 2px 6px rgba(0,0,0,0.8); }
+.stage-panel.landscape { height: 200px; }
+.stage-panel .sp-title { font-size: 34px; font-weight: bold; line-height: 1.15; max-height: 80px; overflow: hidden; }
+.stage-panel .sp-meta { font-size: 21px; color: rgba(255,255,255,0.82); margin: 8px 0 10px 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.stage-panel .sp-meta .imdb-badge { margin-left: 12px; }
+.stage-panel .sp-desc { font-size: 21px; line-height: 1.4; color: rgba(255,255,255,0.88); max-height: 147px; overflow: hidden; }
+.stage-panel.landscape .sp-desc { max-height: 59px; }
+.stage-panel .sp-cast { font-size: 19px; color: rgba(255,255,255,0.66); margin-top: 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+body.look-modern.fx-full .stage-panel { -webkit-animation: sp-in 0.22s ease-out; animation: sp-in 0.22s ease-out; }
+@-webkit-keyframes sp-in { from { opacity: 0; -webkit-transform: translateX(-12px); } to { opacity: 1; -webkit-transform: none; } }
+@keyframes sp-in { from { opacity: 0; transform: translateX(-12px); } to { opacity: 1; transform: none; } }
+/* "4 / 10" (Cinema and Stage): at the row's right, in line with its name */
+.row-count { display: none; }
+body.look-cinema #screen-home .row .row-count, body.look-stage #screen-home .row .row-count { display: block; position: absolute; right: 90px; top: 4px; font-size: 21px; color: #fff; background: rgba(22,27,38,0.72); padding: 4px 14px; border-radius: 18px; }
+body.look-cinema #screen-home .rows .row { position: relative; }
+/* the IMDb rating as Nuvio shows it (Cinema, Stage): a yellow tag and the score */
+.imdb-badge { display: inline-block; margin-left: 16px; vertical-align: middle; white-space: nowrap; }
+.imdb-badge .imdb-mark { display: inline-block; background: #f5c518; color: #000; font-weight: bold; font-size: 17px; padding: 1px 7px; border-radius: 5px; margin-right: 7px; vertical-align: 2px; }
+.imdb-badge .imdb-val { font-weight: bold; color: #fff; }
+
+/* --- Cinema and Stage: a title's page --- */
+/* a film: its backdrop clearer over the whole screen (a lighter shade, the text on its left) */
+body.look-cinema .detail-hero .shade, body.look-stage .detail-hero .shade,
+body.look-cinema .detail-hero.hero-full .shade, body.look-stage .detail-hero.hero-full .shade {
+    background: linear-gradient(90deg, rgba(14,17,23,0.92) 0%, rgba(14,17,23,0.6) 32%, rgba(14,17,23,0.12) 62%, rgba(14,17,23,0) 80%),
+                linear-gradient(0deg, rgba(14,17,23,0.9) 0%, rgba(14,17,23,0.3) 30%, rgba(14,17,23,0) 55%); }
+body.look-cinema .detail-desc, body.look-stage .detail-desc, body.look-cinema .detail-meta, body.look-stage .detail-meta { text-shadow: 0 2px 6px rgba(0,0,0,0.8); }
+/* a series: "3 of 10 watched", then its episodes as large cards (the still with its badges) */
+.ep-count { position: absolute; top: 84px; left: 12px; height: 32px; font-size: 20px; color: rgba(255,255,255,0.78); text-shadow: 0 2px 6px rgba(0,0,0,0.8); }
+.series-panel .ep-count + .list-scroll { top: 118px; }
+body.look-cinema .ep-row, body.look-stage .ep-row { height: 209px; padding: 11px; background: rgba(22,27,38,0.82); border-radius: 13px; }
+body.look-cinema .ep-thumb, body.look-stage .ep-thumb { width: 331px; height: 186px; flex: 0 0 331px; margin-right: 23px; border-radius: 9px; }
+body.look-cinema .ep-title, body.look-stage .ep-title { font-size: 25px; font-weight: bold; }
+body.look-cinema .ep-ov, body.look-stage .ep-ov { font-size: 19px; line-height: 25px; max-height: 100px; margin-top: 8px; }
+.ep-badge, .ep-seen, .ep-date { position: absolute; padding: 3px 10px; border-radius: 6px; font-size: 15px; font-weight: bold; letter-spacing: 0.5px; color: #fff; background: rgba(0,0,0,0.72); white-space: nowrap; }
+.ep-badge { left: 10px; top: 10px; text-transform: uppercase; }
+.ep-seen { right: 10px; top: 10px; background: rgba(34,140,80,0.9); }
+.ep-date { left: 10px; bottom: 12px; font-weight: normal; }
+/* sources: cards over the dimmed backdrop, what each is at a glance as badges */
+body.look-cinema .stream, body.look-stage .stream { background: rgba(22,27,38,0.82); border-radius: 13px; padding: 14px 20px; font-size: 20px; }
+body.look-cinema .stream .s-sub, body.look-stage .stream .s-sub { font-size: 15px; }
+body.look-cinema .s-badge, body.look-stage .s-badge { font-size: 14px; padding: 2px 9px; margin: 0 7px 5px 0; }
+.s-badges { margin: 8px 0 2px; white-space: normal; }
+.s-badge { display: inline-block; margin: 0 8px 6px 0; padding: 2px 10px; border-radius: 6px; font-size: 16px; font-weight: bold; color: #e6e9ef; background: rgba(255,255,255,0.14); }
+.s-badge.s-badge-main { background: #818cf8; color: #0e1117; }
+.stream.focusable.focused .s-badge { background: rgba(14,17,23,0.18); color: #0e1117; }
+.stream.focusable.focused .s-badge.s-badge-main { background: #0e1117; color: #fff; }
+
+/* --- Glass (Look: Glass): Modern's layout over the artwork full screen, its surfaces see-through
+   glass with a light edge — frosted (backdrop blur) from Tizen 6 (body.glass-blur, U.setLook),
+   tinted glass with no blur before. Only big surfaces blur (the rows' shelf, the list panel, the
+   menus, dialogs), never one per poster or row: blur costs the TV a lot --- */
+body.look-glass .home-bg .hb { width: 100%; height: 100%; }
+body.look-glass .home-bg .hb-shade {
+    background: linear-gradient(90deg, rgba(10,13,20,0.78) 0%, rgba(10,13,20,0.45) 34%, rgba(10,13,20,0.08) 64%),
+                linear-gradient(180deg, rgba(10,13,20,0.45) 0%, rgba(10,13,20,0) 18%); }
+/* the rows on a glass shelf to the bottom of the screen */
+body.look-glass #screen-home .home-info.hero + .rows { background: rgba(14,18,28,0.34); border-top: 2px solid rgba(255,255,255,0.3); border-radius: 34px 34px 0 0;
+    background-image: linear-gradient(180deg, rgba(255,255,255,0.13) 0%, rgba(255,255,255,0.04) 14%, rgba(255,255,255,0) 34%); box-shadow: 0 -10px 40px rgba(0,0,0,0.35); }
+body.look-glass.glass-blur #screen-home .home-info.hero + .rows { background: rgba(255,255,255,0.07); -webkit-backdrop-filter: blur(30px) saturate(1.4); backdrop-filter: blur(30px) saturate(1.4); }
+body.look-glass #screen-home .home-info.hero + .rows .row:first-child { margin-top: 10px; }
+body.look-glass .home-info.hero .home-info-meta, body.look-glass .home-info.hero .home-info-desc { text-shadow: 0 2px 8px rgba(0,0,0,0.8); }
+/* the faked frost (U.glassFrost: a tiny copy of the backdrop stretched, shown only in a panel's box;
+   the panel's own see-through tint and sheen over it) */
+.frost { display: none; position: absolute; overflow: hidden; pointer-events: none; }
+.frost canvas { position: absolute; opacity: 0.9; }
+.home-bg .frost { border-radius: 34px 34px 0 0; }
+.detail-hero .frost { border-radius: 28px; }
+/* posters: a thin light edge, focus a white ring with a soft glow */
+body.look-glass .card { box-shadow: inset 0 0 0 1px rgba(255,255,255,0.14); }
+body.look-glass .card.focusable.focused, body.look-glass.fx-full .card.focusable.focused { box-shadow: 0 0 0 4px #fff, 0 0 34px rgba(255,255,255,0.35); }
+/* the menus: clear glass, a light edge */
+body.look-glass .home-header .tabbar-inline, body.look-glass .menu-scroll > .hchip { background: rgba(16,20,30,0.6); box-shadow: inset 0 0 0 1px rgba(255,255,255,0.18); }
+body.look-glass.glass-blur .home-header .tabbar-inline, body.look-glass.glass-blur .menu-scroll > .hchip { background: rgba(255,255,255,0.1); -webkit-backdrop-filter: blur(24px); backdrop-filter: blur(24px); }
+body.look-glass.menu-left #screen-home .home-header, body.look-glass.menu-left #screen-discover .home-header, body.look-glass.menu-left #screen-search .home-header, body.look-glass.menu-left #screen-settings .home-header, body.look-glass.menu-left #screen-detail .home-header { background: rgba(16,20,30,0.82); box-shadow: inset -2px 0 0 rgba(255,255,255,0.14); }
+body.look-glass.menu-left.glass-blur #screen-home .home-header, body.look-glass.menu-left.glass-blur #screen-discover .home-header, body.look-glass.menu-left.glass-blur #screen-search .home-header, body.look-glass.menu-left.glass-blur #screen-settings .home-header, body.look-glass.menu-left.glass-blur #screen-detail .home-header { background: rgba(255,255,255,0.08); -webkit-backdrop-filter: blur(30px); backdrop-filter: blur(30px); }
+body.look-glass.menu-left .home-header .tabbar-inline { background: transparent; box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
+/* a title's page: the backdrop clearer, its episodes and sources on a glass panel */
+body.look-glass .detail-hero .shade, body.look-glass .detail-hero.hero-full .shade {
+    background: linear-gradient(90deg, rgba(10,13,20,0.88) 0%, rgba(10,13,20,0.55) 32%, rgba(10,13,20,0.1) 62%, rgba(10,13,20,0) 80%),
+                linear-gradient(0deg, rgba(10,13,20,0.6) 0%, rgba(10,13,20,0) 40%); }
+body.look-glass .detail-desc, body.look-glass .detail-meta { text-shadow: 0 2px 6px rgba(0,0,0,0.8); }
+body.look-glass #screen-detail .list-panel { background: rgba(14,18,28,0.36); border-radius: 28px; box-shadow: inset 0 2px 0 rgba(255,255,255,0.3), inset 0 0 0 2px rgba(255,255,255,0.12), 0 14px 44px rgba(0,0,0,0.4);
+    background-image: linear-gradient(180deg, rgba(255,255,255,0.12) 0%, rgba(255,255,255,0.03) 16%, rgba(255,255,255,0) 36%); }
+/* (inside the rounded panel: an inner margin, so nothing at its top — "Loading sources…", the
+   seasons, the first source — is cut by its corners) */
+body.look-glass #screen-detail .list-panel { padding: 16px 22px 0 22px; }
+body.look-glass #screen-detail .list-panel .list-scroll { top: 16px; left: 16px; right: 16px; }
+body.look-glass #screen-detail .series-panel .list-scroll { top: 100px; }
+body.look-glass #screen-detail .series-panel .ep-count { top: 100px; left: 28px; }
+body.look-glass #screen-detail .series-panel .ep-count + .list-scroll { top: 134px; }
+body.look-glass.glass-blur #screen-detail .list-panel { background: rgba(255,255,255,0.07); -webkit-backdrop-filter: blur(30px) saturate(1.4); backdrop-filter: blur(30px) saturate(1.4); }
+body.look-glass .ep, body.look-glass .stream { background: rgba(255,255,255,0.08); box-shadow: inset 0 0 0 1px rgba(255,255,255,0.12); }
+body.look-glass .ep-row { height: 209px; padding: 11px; border-radius: 13px; }
+body.look-glass .ep-thumb { width: 331px; height: 186px; flex: 0 0 331px; margin-right: 23px; border-radius: 9px; }
+body.look-glass .ep-title { font-size: 25px; font-weight: bold; }
+body.look-glass .ep-ov { font-size: 19px; line-height: 25px; max-height: 100px; margin-top: 8px; }
+body.look-glass .stream { border-radius: 13px; padding: 14px 20px; font-size: 20px; }
+body.look-glass .stream .s-sub { font-size: 15px; }
+body.look-glass .s-badge { font-size: 14px; padding: 2px 9px; margin: 0 7px 5px 0; }
+body.look-glass .ep.focusable.focused, body.look-glass .stream.focusable.focused { background: #fff; color: #0e1117; box-shadow: 0 0 26px rgba(255,255,255,0.3); }
+body.look-glass #screen-home .row .row-count { display: block; position: absolute; right: 90px; top: 4px; font-size: 21px; color: #fff; background: rgba(255,255,255,0.12); box-shadow: inset 0 0 0 1px rgba(255,255,255,0.2); padding: 4px 14px; border-radius: 18px; }
+body.look-glass #screen-home .rows .row { position: relative; }
+/* the other pages: a soft colored glow behind, their rows glass */
+body.look-glass #screen-settings, body.look-glass #screen-discover, body.look-glass #screen-search {
+    background: radial-gradient(ellipse at 15% 0%, rgba(129,140,248,0.22) 0%, rgba(14,17,23,0) 55%), radial-gradient(ellipse at 100% 100%, rgba(56,189,248,0.14) 0%, rgba(14,17,23,0) 50%), #0e1117; }
+body.look-glass .addon-item { background: rgba(255,255,255,0.07); box-shadow: inset 0 0 0 1px rgba(255,255,255,0.1); border-radius: 12px; }
+/* dialogs: glass with a light edge */
+body.look-glass .modal-box { background: rgba(24,29,42,0.94); border: 2px solid rgba(255,255,255,0.2); border-radius: 26px; }
+body.look-glass.glass-blur .modal-box { background: rgba(40,46,62,0.55); -webkit-backdrop-filter: blur(32px) saturate(1.4); backdrop-filter: blur(32px) saturate(1.4); }
+/* the player's menus (DOWN's menu, UP's bar, the pause card, stream info, skip): see-through
+   glass with a light edge and a sheen, the video showing through. Never blurred, on any TV: the
+   video is drawn on its own layer under the page, which a page's blur can't reach */
+body.look-glass #sub-menu, body.look-glass #osd-pause, body.look-glass #stream-info {
+    background: rgba(12,15,24,0.5); border: 2px solid rgba(255,255,255,0.22); border-radius: 24px;
+    background-image: linear-gradient(180deg, rgba(255,255,255,0.14) 0%, rgba(255,255,255,0.04) 18%, rgba(255,255,255,0) 40%);
+    box-shadow: 0 18px 50px rgba(0,0,0,0.45); text-shadow: 0 1px 4px rgba(0,0,0,0.85); }
+body.look-glass #sub-menu .sm-item { border-radius: 14px; }
+body.look-glass #sub-menu .sm-item .sm-detail { color: rgba(255,255,255,0.72); }
+body.look-glass #sub-menu .sm-item.sel { background: rgba(255,255,255,0.92); color: #0e1117; text-shadow: none; box-shadow: 0 0 22px rgba(255,255,255,0.3); }
+body.look-glass #sub-menu .sm-item.sel .sm-detail { color: #2a3142; }
+body.look-glass #player-bar .pb-btn, body.look-glass #skip-prompt .skip-btn {
+    background: rgba(12,15,24,0.5); border: 2px solid rgba(255,255,255,0.24); padding: 16px 24px;
+    background-image: linear-gradient(180deg, rgba(255,255,255,0.16) 0%, rgba(255,255,255,0) 55%); text-shadow: 0 1px 4px rgba(0,0,0,0.85); }
+body.look-glass #player-bar .pb-btn.sel, body.look-glass #skip-prompt .skip-btn.sel { background: rgba(255,255,255,0.92); color: #0e1117; border-color: #fff; text-shadow: none; box-shadow: 0 0 24px rgba(255,255,255,0.35); }
+body.look-glass #player-osd { background: linear-gradient(rgba(0,0,0,0), rgba(0,0,0,0.72)); }

@@ -16,13 +16,13 @@
     var _pv = { timer: null, id: '', tok: 0, at: '' };   // the preview: due (timer), playing (id), the latest asked (tok), the channel it's for (at: due, loading, playing or not playable)
 
     function epg() { return typeof EPG !== 'undefined' ? EPG : null; }
-    // The tab's groups: TV channels (sports and radio have their own tabs), favorites first; then
-    // each live TV catalog from your addons, by its row's name (as the IPTV tab's rows show them).
-    function groupsNow() {
-        var z = typeof IPTV !== 'undefined' && IPTV.zapGroups ? IPTV.zapGroups(null) : null;
-        var out = !z ? [] : z.groups.map(function (g) { return { name: g.name, fav: !!g.fav, list: g.list.filter(function (m) { return m.type === 'tv'; }) }; })
-            .filter(function (g) { return g.list.length; });
-        (V.addonLiveCatalogs ? V.addonLiveCatalogs() : []).forEach(function (c) {
+    // The tab's groups (kind: 'tv', 'sport', 'radio', or 'all' — Sports and Radio inside IPTV):
+    // your playlists' channels of that kind, favorites first (IPTV.browseGroups); then each of its
+    // catalogs from your addons, by its row's name (as the tab's rows show them).
+    var _kind = 'tv';
+    function groupsNow(kind) {
+        var out = typeof IPTV !== 'undefined' && IPTV.browseGroups ? IPTV.browseGroups(kind) : [];
+        (V.addonLiveCatalogs ? V.addonLiveCatalogs(kind) : []).forEach(function (c) {
             var list = c.metas.filter(function (m) { return m && m.id; }).map(function (m) { return Object.assign({}, m, { type: m.type || c.type || 'tv' }); });
             if (list.length) { out.push({ name: c.name, addon: true, list: list }); }
         });
@@ -41,8 +41,9 @@
         });
     }
 
-    function iptvBrowser(rows) {
-        var groups = groupsNow(), old = _b;
+    function iptvBrowser(rows, kind) {
+        _kind = kind || 'tv';
+        var groups = groupsNow(_kind), old = _b && _b.kind === _kind ? _b : null;
         rows.className = 'rows iptvb-rows';
         if (!groups.length) { rows.appendChild(U.el('div', 'row-empty', U.t('Nothing here yet.'))); _b = null; return; }
         var wrap = U.el('div', 'iptvb' + (previewOn() ? ' with-pip' : ''));
@@ -55,7 +56,7 @@
         // (drawn again — a guide arriving, coming back: the same group and channel)
         var g = 0;
         if (old) { groups.forEach(function (x, i) { if (x.name === old.groups[old.g].name) { g = i; } }); }
-        var b = _b = { wrap: wrap, groups: groups, g: g, gTop: 0, c: 0, cTop: 0, gEl: gEl, cEl: cEl, iEl: iEl, pEl: pEl, at: old ? old.at : {}, gRows: G_ROWS, cRows: C_ROWS };
+        var b = _b = { kind: _kind, wrap: wrap, groups: groups, g: g, gTop: 0, c: 0, cTop: 0, gEl: gEl, cEl: cEl, iEl: iEl, pEl: pEl, at: old ? old.at : {}, gRows: G_ROWS, cRows: C_ROWS };
         // (the rows Home's area has room for: past them, the whole browser would scroll, the
         // focused channel's pane with it; it never scrolls itself: its lists move their windows)
         rows.__noScroll = true;
@@ -220,7 +221,14 @@
 
     // ---- the focused channel's preview ----
     // Settings › Home › IPTV tab: the channel browser with a preview.
-    function previewOn() { return typeof Stremio !== 'undefined' && Stremio.getPrefs().iptvLayout === 'preview' && typeof Player !== 'undefined' && !!Player.isPreview; }
+    function previewOn() { return layoutOf(_kind) === 'preview' && typeof Player !== 'undefined' && !!Player.isPreview; }   // (a radio station: its sound)
+    // Settings › Home › IPTV tab, Sports tab, Radio tab: each its own layout (Sports and Radio
+    // inside IPTV: IPTV's).
+    function layoutOf(kind) {
+        if (typeof Stremio === 'undefined') { return 'rows'; }
+        var p = Stremio.getPrefs();
+        return kind === 'sport' ? p.sportLayout : kind === 'radio' ? p.radioLayout : p.iptvLayout;
+    }
     // A channel playing behind the menus (Settings › Playback › Live TV): no preview over it.
     function otherPlaying() { return !!(Player.inUse && Player.inUse() && !Player.isPreview()); }
     function pipText(t) {
@@ -298,5 +306,6 @@
     });
 
     V.iptvBrowser = iptvBrowser;
-    V.iptvBrowserOn = function () { return typeof Stremio !== 'undefined' && /^(browser|preview)$/.test(Stremio.getPrefs().iptvLayout); };
+    // A tab ('tv', 'sport', 'radio') shown as the channel browser.
+    V.iptvBrowserOn = function (tab) { return /^(browser|preview)$/.test(layoutOf(tab || 'tv') || ''); };
 })(ViewParts);

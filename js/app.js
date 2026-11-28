@@ -93,7 +93,14 @@ var App = (function () {
         if (el && !(cur && el.contains(cur))) { Focus.setScope(el); }
     }
 
-    function openSettings() {
+    // A Kids profile's Settings: the parental PIN first, each time they're opened (Settings ›
+    // Profiles: a Kids profile needs one). pinGiven: just asked.
+    function openSettings(pinGiven) {
+        if (pinGiven !== true && typeof Profiles !== 'undefined' && Profiles.kids && Profiles.kids() && Profiles.hasParental() && Views.askPin) {   // (none set — a Kids profile from before: open, to set one)
+            Views.askPin({ title: U.t('Parental PIN'), note: U.t('Settings are locked in a Kids profile.'), check: function (pin) { return Profiles.checkParental(pin); },
+                ok: function () { openSettings(true); } });
+            return;
+        }
         pushFrame();
         showScreen('settings');
         Views.settingsRoot();
@@ -239,6 +246,7 @@ var App = (function () {
     // Watching, the rest in your order: Views.menuItems). Not over a popup, nor on a page where
     // something's being typed.
     function numberKey(n) {
+        if (Views.modalDigit && Views.modalDigit(n)) { return; }   // (a PIN being typed)
         if (Views.isModalOpen() || _current === 'addaddon') { return; }
         if (n === 0) { if (_current !== 'settings') { openSettings(); } return; }
         var m = (Views.menuItems ? Views.menuItems() : [])[n - 1];
@@ -258,7 +266,17 @@ var App = (function () {
         // a Stremio account or a media server for the wrong person (js/profiles.js).
         var fromTile = typeof HubPreview !== 'undefined' && HubPreview.fromTile && HubPreview.fromTile();
         var switched = typeof Profiles !== 'undefined' && Profiles.justSwitched && Profiles.justSwitched();   // (just picked: not asked again)
-        if (typeof Profiles !== 'undefined' && Profiles.ask() && !fromTile && !switched && Views.profilePicker) { Views.profilePicker(started); return; }
+        if (typeof Profiles !== 'undefined' && Profiles.ask() && !fromTile && !switched && Views.profilePicker) { Views.profilePicker(started, null, true); return; }
+        // opened straight into a profile with a PIN (not just picked: asked then): asked first;
+        // BACK: who's watching (two or more), else asked again
+        var me = typeof Profiles !== 'undefined' && Profiles.active ? Profiles.active() : null;
+        if (me && me.pin && !switched && Views.askPin) {
+            (function askMine() {
+                Views.askPin({ title: U.t('PIN for “{name}”', { name: me.name }), check: function (pin) { return Profiles.checkPin(me.id, pin); }, ok: started,
+                    cancel: function () { if (Profiles.count() > 1 && Views.profilePicker) { Views.profilePicker(started, null, true); } else { setTimeout(askMine, 0); } } });
+            })();
+            return;
+        }
         started();
     }
     // Settings › Home › Start on › Last IPTV channel / Last Guide channel: the channel last watched
@@ -282,6 +300,8 @@ var App = (function () {
         setTimeout(function () { if (U.bigStore && U.bigStore.tidyIfNeeded) { U.bigStore.tidyIfNeeded(); } }, 30000);
         // New episodes out for the shows in Watching: said once, half a minute in (Home's ready)
         setTimeout(function () { if (Views.alertNewEpisodes && !Player.isActive()) { Views.alertNewEpisodes(); } }, 30000);
+        // A newer StremioK on npm (Settings › About): said once a version, on opening only, as the episodes are
+        setTimeout(function () { if (Views.checkVersion) { Views.checkVersion(true); } }, 35000);
         showScreen('home');
         Views.renderHome();
         U.mark('firstScreen');

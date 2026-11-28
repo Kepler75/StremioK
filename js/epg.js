@@ -334,8 +334,13 @@ var EPG = (function () {
             for (var i = 0; i < list.length; i += BATCH) { ask(url, list.slice(i, i + BATCH), nowSec(), nowSec() + 6 * 3600, 4, false); }
         });
     }
+    // A playlist's Guide time (IPTV.guideShift, minutes): its programs moved by that many seconds.
+    function shiftOf(c) { return (c && typeof IPTV !== 'undefined' && IPTV.guideShift) ? IPTV.guideShift(c._playlistId) * 60 : 0; }
     function ask(url, chans, from, to, max, full) {
         var keys = [], gen = _gen;
+        // (programs moved later or earlier: asked for as the guide has them, a window that wide)
+        var shs = chans.map(shiftOf), lo = Math.min.apply(null, shs.concat([0])), hi = Math.max.apply(null, shs.concat([0]));
+        from -= hi; to -= lo;
         chans.forEach(function (c) { keys.push.apply(keys, keysOf(c)); });
         _asking++;
         // Resolves { id: programs } for the channels answered ([] when none, or not in the guide),
@@ -359,7 +364,9 @@ var EPG = (function () {
                     // (a guide on the internet can't point one into your home network)
                     if (typeof icon === 'string' && U.parseUrl(icon) && !(U.urlIsPrivate(icon) && !U.urlIsPrivate(url))) { _icons[c.id] = icon; break; }
                 }
-                var e = { at: Date.now(), url: url, list: asList(rows, url), full: full };
+                var sh = shiftOf(c), list = asList(rows, url);
+                if (sh) { list.forEach(function (pg) { pg.start += sh; pg.stop += sh; }); }   // (its playlist's Guide time)
+                var e = { at: Date.now(), url: url, list: list, full: full };
                 if (!full && _progs[c.id] && _progs[c.id].full && _progs[c.id].at > Date.now() - PROG_MS) { return; }   // (a whole schedule kept)
                 _progs[c.id] = e;
                 out[c.id] = e.list;
@@ -515,11 +522,13 @@ var EPG = (function () {
     // An answer asked before (an older _gen) is dropped when it comes.
     var _gen = 0;
     function reset() { _gen++; _progs = {}; _icons = {}; _want = {}; start(); }
+    // (a playlist's Guide time changed: what was read, asked again with it; the guides themselves kept)
+    function reprogram() { _gen++; _progs = {}; changed(); }
 
     return {
         generation: function () { return _gen; },   // (changes when the guides do: what was read before isn't theirs)
         looseNames: looseNames, setLooseNames: setLooseNames, matchReport: matchReport, extraGuides: extraGuides, setExtraGuides: setExtraGuides, extraCatalog: extraCatalog, withExtras: withExtras, EXTRAS_MAX: EXTRAS_MAX,
-        key: key, guideKeys: guideKeys, keysOf: keysOf, countryOf: countryOf, bitsFor: bitsFor, guideUrl: guideUrl, available: available, start: start, reset: reset, status: status,
+        key: key, guideKeys: guideKeys, keysOf: keysOf, countryOf: countryOf, bitsFor: bitsFor, guideUrl: guideUrl, available: available, start: start, reset: reset, reprogram: reprogram, status: status,
         want: want, now: now, schedule: schedule, hasGuide: hasGuide, logo: logo, hasAny: hasAny, guided: guided, range: range, onChange: onChange, hhmm: hhmm, dayTime: dayTime
     };
 })();

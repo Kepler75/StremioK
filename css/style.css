@@ -182,6 +182,14 @@ html, body {
 .addon-item .a-url { font-size: 15px; color: #8b93a5; }
 .addon-item .addon-said { color: #f0a5a5; margin-top: 4px; white-space: normal; }   /* a failed addon's own error message */
 .hint { color: #8b93a5; font-size: 18px; margin-top: 20px; line-height: 1.5; }
+.hint.hint-gap { margin-bottom: 26px; }
+h2.about-changes { margin-top: 44px; }
+/* A Home row's See all card (its end): opens the catalog in Discover; a card's size (not a .card) */
+.seeall-card { display: inline-flex; vertical-align: top; align-items: center; justify-content: center; width: 200px; height: 300px; margin-right: 22px; border-radius: 10px; background: rgba(255, 255, 255, 0.06); border: 2px dashed rgba(255, 255, 255, 0.22); box-sizing: border-box; }
+.seeall-card.landscape { width: 340px; height: 200px; }
+.seeall-card.focusable.focused { border: 2px solid #ffffff; box-shadow: 0 0 0 5px #6366f1; -webkit-transform: scale(1.09); transform: scale(1.09); }
+body.look-modern .seeall-card { border-radius: 16px; margin-right: 26px; }
+.seeall-card .seeall-text { font-size: 24px; font-weight: bold; color: #d7dae3; text-align: center; padding: 0 12px; }
 .feeds-hint { margin: 10px 0 14px; }
 .settings-version { position: absolute; right: 60px; bottom: 10px; font-size: 18px; color: #6f7788; }
 
@@ -197,6 +205,16 @@ html, body {
 /* --- Player OSD --- */
 #player-osd { position: absolute; left: 0; right: 0; bottom: 0; height: 220px; z-index: 20; padding: 40px 60px; background: linear-gradient(transparent, rgba(0,0,0,0.9)); }
 #osd-title { font-size: 30px; font-weight: bold; margin-bottom: 20px; }
+/* A channel number being typed (the player's number keys, an IPTV channel): top right */
+#ch-entry { position: fixed; right: 70px; top: 60px; padding: 14px 26px; border-radius: 14px; background: rgba(10, 12, 18, 0.85); color: #fff; font-size: 40px; font-weight: bold; letter-spacing: 2px; z-index: 60; }
+#ch-entry.hidden { display: none; }
+/* Settings › Playback › Player screen › While paused: the title's details (renderPause) */
+#osd-pause { position: fixed; left: 80px; top: 70px; width: 860px; padding: 34px 40px; border-radius: 18px; background: rgba(10, 12, 18, 0.82); color: #e6e9ef; }
+#osd-pause .op-logo { display: block; max-width: 520px; max-height: 150px; margin-bottom: 18px; }
+#osd-pause .op-title { font-size: 44px; font-weight: bold; line-height: 1.15; margin-bottom: 10px; }
+#osd-pause .op-line { font-size: 26px; color: #c7cbd6; margin-bottom: 18px; }
+#osd-pause .op-text { font-size: 24px; line-height: 1.45; color: #d7dae3; max-height: 175px; overflow: hidden; }
+#osd-pause .op-time { margin-top: 22px; font-size: 24px; color: #9aa2b1; }
 #osd-bar { position: relative; height: 8px; background: rgba(255,255,255,0.2); border-radius: 4px; }
 #osd-buffer { position: absolute; top: 0; left: 0; height: 8px; background: rgba(255,255,255,0.35); border-radius: 4px; width: 0; }
 #osd-progress { position: absolute; top: 0; left: 0; height: 8px; background: #818cf8; border-radius: 4px; width: 0; z-index: 2; }
@@ -710,3 +728,16 @@ body.fx-full .row-loading .row-scroller { -webkit-animation: ph-pulse 1.6s ease-
 #player-clock { position: fixed; top: 40px; right: 60px; z-index: 21; font-size: 34px; font-weight: bold; color: #fff; text-shadow: 0 2px 8px rgba(0,0,0,0.9); }
 #player-clock:empty { display: none; }
 #player-clock .osd-ends { font-size: 22px; font-weight: normal; text-align: right; opacity: 0.85; margin-top: 2px; }
+
+/* A PIN asked (view-core.js askPin): four digits, the focused one shown while it's set */
+.pin-box { width: 640px; }
+.pin-note { font-size: 20px; color: #a7adba; margin: -10px 0 18px 0; }
+.pin-row { margin: 10px 0 8px 0; }
+.pin-cell { display: inline-block; width: 92px; height: 112px; line-height: 112px; margin: 0 10px; font-size: 54px; font-weight: bold; text-align: center; border-radius: 16px; background: #0e1117; border: 4px solid #2a3346; color: #e6e9ef; }
+.pin-cell.focusable.focused { border-color: #818cf8; background: #1c2333; }
+.pin-msg { min-height: 30px; font-size: 22px; color: #f87171; margin-top: 10px; }
+.pin-hint { font-size: 17px; color: #8b93a5; margin-top: 6px; }
+/* A Kids profile: a title over its age limit (view-detail.js ageGate) */
+.age-block { margin-top: 26px; }
+.age-msg { font-size: 26px; color: #fbbf24; margin-bottom: 18px; }
+.age-note { font-size: 20px; color: #a7adba; }

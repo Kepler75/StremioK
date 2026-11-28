@@ -283,6 +283,7 @@
             back: d.back === 'twice' || d.back === 'osd' ? d.back : 'once',   // (Player screen › BACK while a video plays: at once, press twice, or the bar first)
             time: d.time === 'left' || d.time === 'both' || d.time === 'clock' ? d.time : 'ends',   // ('clock': the length on the bar, the time of day alone at the top right)
             // (how long the progress bar stays: 4 s, 8 s or always; the clock: with it, 8 s or always)
+            pause: d.pause === 'details' ? 'details' : 'bar',   // (While paused: the bar only, or the title's details too — player-core's renderPause)
             osd: d.osd === 'double' || d.osd === 'always' ? d.osd : 'normal',
             clock: d.clock === 'double' || d.clock === 'always' ? d.clock : 'bar' };
     }

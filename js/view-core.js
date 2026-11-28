@@ -229,6 +229,60 @@ var ViewParts = {};
         _modalScope = null; _modalPrevFocus = null;
     }
 
+    // A 4-digit PIN asked (Settings › Profiles › PIN): typed on the remote's number keys, or each
+    // digit set with ▲ ▼ and ◀ ▶ to the next (a remote with no numbers). o: { title, note,
+    // check(pin) → true when right, ok(pin), cancel() (BACK) }. Wrong: said, cleared, asked again.
+    // check missing: whatever's typed (setting a new PIN).
+    var _pinDigit = null, _pinShow = null, _pinWatch = false;
+    function askPin(o) {
+        var existing = document.querySelector('.modal-overlay');
+        if (existing) { existing.parentNode.removeChild(existing); }
+        var overlay = U.el('div', 'modal-overlay'), box = U.el('div', 'modal-box pin-box');
+        box.appendChild(U.el('div', 'modal-msg', o.title || U.t('PIN')));
+        if (o.note) { box.appendChild(U.el('div', 'pin-note', o.note)); }
+        var row = U.el('div', 'pin-row'), digits = [null, null, null, null], cells = [], msg = U.el('div', 'pin-msg', ''), done = false;
+        function show() {
+            var cur = Focus.current();
+            cells.forEach(function (c, i) { c.textContent = digits[i] === null ? '–' : (c === cur ? '' + digits[i] : '•'); });
+        }
+        function at(i) { Focus.setFocus(cells[Math.max(0, Math.min(3, i))]); show(); }
+        function submit() {
+            if (digits.some(function (d) { return d === null; })) { at(digits.indexOf(null)); return; }
+            var pin = digits.join('');
+            if (o.check && !o.check(pin)) {
+                msg.textContent = U.t('Wrong PIN');
+                digits = [null, null, null, null]; at(0);
+                return;
+            }
+            done = true; _pinDigit = null;
+            onModalClose(null); closeModal();
+            if (o.ok) { o.ok(pin); }
+        }
+        function put(n) { var i = cells.indexOf(Focus.current()); if (i < 0) { i = 0; } digits[i] = n; msg.textContent = ''; if (i === 3) { show(); submit(); } else { at(i + 1); } }
+        for (var i = 0; i < 4; i++) {
+            (function (i) {
+                var c = U.el('div', 'pin-cell focusable', '–');
+                c.__navUP = function () { digits[i] = digits[i] === null ? 0 : (digits[i] + 1) % 10; msg.textContent = ''; show(); return true; };
+                c.__navDOWN = function () { digits[i] = digits[i] === null ? 9 : (digits[i] + 9) % 10; msg.textContent = ''; show(); return true; };
+                c.__onselect = function () { if (i < 3 && digits[i] !== null && digits.slice(i + 1).some(function (d) { return d === null; })) { at(i + 1); return; } submit(); };
+                cells.push(c); row.appendChild(c);
+            })(i);
+        }
+        box.appendChild(row);
+        box.appendChild(msg);
+        box.appendChild(U.el('div', 'pin-hint', U.t('Number keys, or ▲ ▼ to pick each digit')));
+        overlay.appendChild(box);
+        document.body.appendChild(overlay);
+        _pinDigit = put;
+        showModal(overlay, cells[0]);
+        show();
+        _pinShow = show;
+        if (!_pinWatch && Focus.onFocus) { _pinWatch = true; Focus.onFocus(function () { if (_pinShow && _pinDigit) { _pinShow(); } }); }   // (◀ ▶: the digit shown where focus is)
+        onModalClose(function () { _pinDigit = null; if (!done && o.cancel) { o.cancel(); } });
+    }
+    // A number key while a PIN is asked (app.js numberKey): its digit.
+    function modalDigit(n) { if (!_pinDigit || !isModalOpen()) { return false; } _pinDigit(n); return true; }
+
     // ----- profiles: who's watching (js/profiles.js) -----
     var PROFILE_COLORS = { indigo: '#5c6bc0', teal: '#26a69a', orange: '#fb8c00', pink: '#ec407a', green: '#43a047', red: '#e53935', purple: '#8e24aa', amber: '#ffb300' };
     // A profile's round badge: its color, the first character of its name.
@@ -245,8 +299,9 @@ var ViewParts = {};
         return b;
     }
     // "Who's watching?": every profile, the one in use focused. OK on it: then(); on another:
-    // StremioK starts again in it (switchProfile). BACK: as you were (then()).
-    function profilePicker(then, title) {
+    // StremioK starts again in it (switchProfile). BACK: as you were (then()). A profile with a PIN:
+    // asked first (the one in use too, as StremioK opens: atStart).
+    function profilePicker(then, title, atStart) {
         var list = (typeof Profiles !== 'undefined') ? Profiles.list() : [], now = Profiles.active();
         var existing = document.querySelector('.modal-overlay');
         if (existing) { existing.parentNode.removeChild(existing); }
@@ -258,8 +313,16 @@ var ViewParts = {};
             c.appendChild(profileBadge(p, 'big'));
             c.appendChild(U.el('div', 'pf-name', p.name));
             c.__onselect = function () {
-                if (now && p.id === now.id) { onModalClose(null); closeModal(); finish(); return; }
-                done = true; onModalClose(null); switchProfile(p.id);
+                var same = now && p.id === now.id;
+                function go() { if (same) { onModalClose(null); closeModal(); finish(); return; } done = true; onModalClose(null); switchProfile(p.id); }
+                if (p.pin && (!same || atStart)) {
+                    done = true; onModalClose(null);
+                    askPin({ title: U.t('PIN for “{name}”', { name: p.name }), check: function (pin) { return Profiles.checkPin(p.id, pin); },
+                        ok: function () { if (same) { if (then) { then(); } } else { switchProfile(p.id, true); } },
+                        cancel: function () { done = false; profilePicker(then, title, atStart); } });
+                    return;
+                }
+                go();
             };
             if (now && p.id === now.id) { focus = c; }
             row.appendChild(c);
@@ -268,15 +331,27 @@ var ViewParts = {};
         overlay.appendChild(box);
         document.body.appendChild(overlay);
         showModal(overlay, focus || row.firstChild);
-        onModalClose(finish);
+        // BACK: as you were — but not into a profile with a PIN as StremioK opens (BACK isn't its key):
+        // who's watching, asked again
+        onModalClose(function () {
+            if (atStart && now && now.pin && !done) { setTimeout(function () { profilePicker(then, title, atStart); }, 0); return; }
+            finish();
+        });
     }
     // Another profile: what's waiting to go to Trakt or your Stremio account given a moment
     // (SWITCH_WAIT at most: what doesn't go is kept, and sent when that profile is in use again),
     // then StremioK starts again in it (each profile's settings, language and syncs are read as
     // StremioK starts).
     var SWITCH_WAIT = 3000;
-    function switchProfile(id) {
+    // (a profile with a PIN: asked first, whichever way it's switched to — the picker, Settings ›
+    // Profiles, anywhere else; pinGiven: just asked by the caller)
+    function switchProfile(id, pinGiven) {
         if (typeof Profiles === 'undefined') { return; }
+        if (!pinGiven && Profiles.hasPin(id)) {
+            var p = Profiles.list().filter(function (x) { return x.id === id; })[0] || { name: '?' };
+            askPin({ title: U.t('PIN for “{name}”', { name: p.name }), check: function (pin) { return Profiles.checkPin(id, pin); }, ok: function () { switchProfile(id, true); } });
+            return;
+        }
         U.spinner(true, U.t('Switching profile…'));
         var waits = [];
         try { if (typeof Trakt !== 'undefined' && Trakt.isConnected() && Trakt.flush) { waits.push(Trakt.flush()); } } catch (e) {}
@@ -459,6 +534,31 @@ var ViewParts = {};
                 U.toast(v === 'auto' ? U.t('Catch-up: the server’s own time') : U.t('Catch-up: its programs asked for in {tz}', { tz: 'UTC' + (+v < 0 ? '−' + (-v / 60) : '+' + (+v / 60)) }), 4000);
             });
         };
+        // Guide time: its TV guide's programs moved, for a guide an hour or more off
+        var gTime = U.el('div', 'pill focusable modal-btn', U.t('Guide time'));
+        gTime.__onselect = function () {
+            closeModal();
+            var now = IPTV.guideShift ? IPTV.guideShift(playlist.id) : 0, opts = [['0', U.t('As the guide says (default)')]];
+            for (var m = -720; m <= 720; m += 30) {
+                if (!m) { continue; }
+                var hh = Math.floor(Math.abs(m) / 60), mm = Math.abs(m) % 60;
+                opts.push([String(m), (m < 0 ? '−' : '+') + hh + ':' + (mm < 10 ? '0' : '') + mm]);
+            }
+            pickList(U.t('Guide time for “{name}”', { name: label }), opts, String(now), function (v) {
+                IPTV.setGuideShift(playlist.id, +v);
+                if (typeof EPG !== 'undefined' && EPG.reprogram) { EPG.reprogram(); }
+                U.toast(+v ? U.t('Its TV guide moved {time}', { time: (+v < 0 ? '−' : '+') + Math.floor(Math.abs(+v) / 60) + ':' + (Math.abs(+v) % 60 < 10 ? '0' : '') + (Math.abs(+v) % 60) }) : U.t('Its TV guide as it says'), 4000);
+            });
+        };
+        // One stream at a time: an account that allows one stream (switching channels: a wait first)
+        var one = !!(IPTV.oneConn && IPTV.oneConn(playlist.id));
+        var oneBtn = U.el('div', 'pill focusable modal-btn', one ? U.t('Any number of streams') : U.t('One stream at a time'));
+        oneBtn.__onselect = function () {
+            closeModal();
+            IPTV.setOneConn(playlist.id, !one);
+            U.toast(one ? U.t('Channels change at once') : U.t('Changing channels: a 2-second wait, so the provider lets the last one go'), 5000);
+            renderSettings();
+        };
         var noVod = IPTV.liveOnly ? IPTV.liveOnly(playlist.id) : false;   // (an Xtream account: its Movies and Series, or Live TV only)
         var vod = U.el('div', 'pill focusable modal-btn', noVod ? U.t('Show its movies & series') : U.t('Live TV only'));
         vod.__onselect = function () {
@@ -535,6 +635,8 @@ var ViewParts = {};
         row.appendChild(onoff);
         row.appendChild(edit);
         if (!playlist.off && typeof EPG !== 'undefined' && EPG.available && EPG.available()) { row.appendChild(guide); }
+        if (!playlist.off && typeof EPG !== 'undefined' && EPG.available && EPG.available()) { row.appendChild(gTime); }
+        if (!playlist.off) { row.appendChild(oneBtn); }
         if (!playlist.off && fmt) { row.appendChild(format); }
         if (!playlist.off && fmt) { row.appendChild(vod); }
         if (!playlist.off && fmt && IPTV.hasCatchup && IPTV.hasCatchup(playlist.id)) { row.appendChild(cuTime); }
@@ -870,6 +972,8 @@ var ViewParts = {};
     var TITLE_ID = /^(tt\d|tmdb:|tvdb:|tvdbc:|mal:|kitsu:|anilist:|anidb:|tvmaze:)/;
     function titleType(t) { return t === 'anime.movie' ? 'movie' : t === 'anime.series' ? 'series' : t; }
 
+    // Accent color › From the artwork: the focused title's poster (U.artFocus: once focus rests)
+    Focus.onFocus(function (node) { if (node && node.__meta && U.artFocus) { U.artFocus(node.__meta); } });
     function posterCard(meta, fallbackType) {
         var landscape = Stremio.getPrefs().posterShape === 'landscape';
         var c = U.el('div', 'card focusable' + (landscape ? ' landscape' : ''));
@@ -1170,6 +1274,17 @@ var ViewParts = {};
         return Stremio.getPrefs().watchedCards === 'hide' && !!meta && !!meta.id && (k === 'movie' || k === 'series') && Player.isWatched(k, meta.id);
     }
     V.watchedHidden = watchedHidden;
+    // Left out of Home's and Discover's rows in a Kids profile: a title whose rating, already known
+    // (Stremio.ageRating: kept once a title's been looked up), is over its limit, or one that can't
+    // have a rating while those are blocked. (Not looked up yet: shown; its page is the gate.)
+    function ageHidden(meta, type) {
+        if (!meta || !meta.id || typeof Profiles === 'undefined' || !Profiles.kids || !Profiles.kids() || !Stremio.ageVerdict) { return false; }
+        var v = Stremio.ageVerdict((meta.type || type), meta.id);
+        // (no rating, while those are blocked: left out only when it can never have one — not an
+        // IMDb or TMDB id, an adult catalog's — not while it's just not looked up yet)
+        return !!(v && v.blocked && (v.why !== 'unrated' || !Stremio.ageRateable(meta.id)));
+    }
+    V.ageHidden = ageHidden;
 
     // ----- Add to Continue Watching -----
     // Lists a title in Continue Watching without playing it:
@@ -1230,6 +1345,7 @@ var ViewParts = {};
         var on = !L.has(type, m.id);
         L.set(type, { id: m.id, name: m.name || m.title || '', poster: m.poster || '', background: m.background || '' }, on);
         U.toast(on ? L.added : L.removed);
+        if (V.libraryChanged) { V.libraryChanged(); }   // (Watching's Library row, drawn again at once)
     }
     function libraryOn() { return libraries().length > 0; }
 
@@ -1258,6 +1374,7 @@ var ViewParts = {};
     V.addonRefresh = addonRefresh;
     V.playlistReload = playlistReload;
     V.buildTopMenu = buildTopMenu;
+    V.askPin = askPin; V.modalDigit = modalDigit;
     V.profilePicker = profilePicker; V.switchProfile = switchProfile; V.profileBadge = profileBadge; V.PROFILE_COLORS = PROFILE_COLORS;
     V.closeModal = closeModal;
     V.confirm = confirm;

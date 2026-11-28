@@ -213,9 +213,13 @@ account's profile (both kept in sync). *Import profiles from Nuvio* brings Nuvio
 (addons, watched marks, recent progress); both offer that profile's Nuvio plugins too. A
 configuration file can also be imported as a new profile.
 
-- **A profile's own:** addons, settings, progress, watched marks, and its Trakt, Stremio and
-  media server sign-ins. **Shared:** playlists, USB drives, network folders, plugins, API keys,
+- **A profile's own:** addons, settings, IPTV playlists, progress, watched marks, and its Trakt,
+  Stremio and media server sign-ins. **Shared:** USB drives, network folders, plugins, API keys,
   the streaming server.
+- **PIN:** asked to open its profile; changing it takes it, the parental PIN or another
+  grown-up's.
+- **Kids profile:** titles rated over its age (TMDB's ratings) don't play; the **parental PIN**
+  opens one, its Settings, changes to it. Live TV, local files: no limit.
 - **Who's watching?** is asked as StremioK opens (or not: *When StremioK opens*). The badge at the
   end of the top menu switches; StremioK then starts again in that profile.
 
@@ -288,7 +292,7 @@ nothing in it isn't shown, its title neither.
 
 ### Discover
 
-Discover (after the tabs) browses any catalog in full: pick a **type**, a **catalog** and,
+Discover (after the tabs, or a Home row's **See all ›**) browses any catalog in full: pick a **type**, a **catalog** and,
 where the catalog offers one, a **genre** or **year**; the next page loads as you scroll. It
 reopens where you left it, unless your addons changed meanwhile.
 
@@ -512,7 +516,7 @@ On a live channel the number keys pick a channel instead (see [IPTV and radio](#
 A colored key's list closes with BACK or the same key again.
 
 **The stream info** (blue) shows the source (addon, name, file, size, description), what it is
-in short, the video and audio as the player has them, the subtitles, quality, bandwidth, bitrate (the player's, else the HLS quality's or the file's average), speed, server
+in short, the video and audio as the player has them, the subtitles, quality, bandwidth, bitrate (the player's, else the HLS quality's or the file's average; 2017–2018 TVs' players say 128 kbps for any video), speed, server
 name, how it plays (from the server, through StremioK's service or YouTube's), the buffer and
 the position. A file's start is read too: its codec, HDR, what its Dolby Vision plays as here,
 and each track's own name (also in the colored keys' lists).
@@ -579,7 +583,7 @@ HDR10 · Atmos · 5.1 · MKV`).
   (Settings › Playback › Subtitles), it lists just yours; *Other languages* at the end has the
   rest.
 - **A second subtitle** (Settings › Playback › Subtitles; *Off* by default): a second language at
-  the top of the screen (English below, Spanish above, say), with the same style and timing. Green › *Second subtitle* changes it while something plays.
+  the top of the screen, same style and timing (Green › *Second subtitle* while playing). None from an addon: the MKV's own, through StremioK's service.
 - **Skip lines with** (Settings › Playback › Subtitles): lines with one of your words aren't
   shown, from any track: `OPENSUBTITLES` (the site's ads), `.SRT` (a line that's just a file
   name).
@@ -611,6 +615,7 @@ moves up above it.
   chosen while paused or jumping changes once the video plays on (the TV can't switch then).
 - Your choice is remembered per title; a series' next episode takes the one made last in that
   series.
+- **Audio delay** (end of that list, MKVs; ◀ ▶): ±500 ms, per title, via StremioK's service.
 - **Under TizenBrew** only a file's first audio track plays: see [Installing](INSTALL.md#tizenbrew-has-no-tv-player).
 
 ## IPTV and radio
@@ -691,7 +696,8 @@ An Xtream account's films and series come with its channels, as do a Stalker por
 - **Behind the menus** (Settings › Playback › Live TV, off by default): BACK keeps a channel playing
   behind Home. ▶ brings it back full screen, ■ stops it, CH+ / CH− change it; opening anything
   else stops it.
-- **A channel's number:** type its position in that row (7, or 1 then 2 for 12).
+- **A channel's number** (full screen): its playlist's, else its place; OK
+  goes now. **0** alone or **PRE-CH**: the last channel.
 - Live streams show **● LIVE**: no seeking or resume.
 - **DRM channels:** Widevine and PlayReady play if the playlist's license server licenses the TV;
   ClearKey with its keys or key server, through Shaka Player ([only what you're entitled

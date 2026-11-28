@@ -158,6 +158,15 @@
         save();
     }
 
+    // A Home row's See all: Discover on that catalog (afresh: not the one left last), every title.
+    // false: not a catalog Discover browses.
+    V.openCatalog = function (cat) {
+        if (!cat || !cat.addon || !browsable(cat)) { return false; }
+        U.store.set(DISCOVER_KEY, { type: cat.type, cat: Stremio.catalogKey(cat), value: '' });
+        _dv = null;
+        App.openDiscover();
+        return true;
+    };
     function renderDiscover() {
         var s = scr('discover');
         U.clear(s);
@@ -471,11 +480,17 @@
             failed();
         });
     }
+    var HIDDEN_MAX = 300;
     function gotItems(fresh) {
         var all = fresh.length;
-        fresh = fresh.filter(function (m) { return !V.watchedHidden(m, _dv.cat && _dv.cat.type); });   // (Settings › Appearance › Watched titles: Hide)
+        fresh = fresh.filter(function (m) { return !V.watchedHidden(m, _dv.cat && _dv.cat.type) && !V.ageHidden(m, _dv.cat && _dv.cat.type); });   // (a Kids profile: titles known to be over its limit)   // (Settings › Appearance › Watched titles: Hide)
         _dv.hidden = (_dv.hidden || 0) + all - fresh.length;
-        if (all && !fresh.length && !_dv.items.length && !_dv.done) { var g = _dv.gen; setTimeout(function () { if (g === _dv.gen) { loadMore(); } }, 0); return; }   // (a first page all watched: the next one)
+        // (a first page all left out — watched, or none for a Kids profile: the next one; up to
+        // HIDDEN_MAX left out in a row, then it's said there's nothing here, not read to its end)
+        if (all && !fresh.length && !_dv.items.length && !_dv.done) {
+            if (_dv.hidden >= HIDDEN_MAX) { _dv.done = true; _dv.loading = false; drawGrid(); updateCount(); return; }
+            var g = _dv.gen; setTimeout(function () { if (g === _dv.gen) { loadMore(); } }, 0); return;
+        }
         var reachesEnd = (_dv.offset + _dv.cardEls.length === _dv.items.length);   // (else they join as you scroll down, extendDown)
         _dv.items = _dv.items.concat(fresh);
         if (reachesEnd) { appendCards(fresh); }

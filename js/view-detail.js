@@ -321,6 +321,7 @@
         }
 
         _d._epFocus = null;
+        if (ageGate(s, body)) { return; }
         if (_d.mode === 'more') {
             body.className += ' more-body';
             s.appendChild(morePanel());
@@ -347,10 +348,45 @@
             body.appendChild(movieActions());
         }
         fitPanel(s, body);
+        if (U.glassFrost) { U.glassFrost(hero, heroes[0], s.querySelector('.list-panel'), true); }   // (Look › Glass, no blur: the list's panel frosted)
         Focus.setScope(s, _d._epFocus || firstBelowMenu(s));
         restoreFocusKey(s);
         _d.target = null; // consume: don't re-jump after the user navigates
         _d._focusSeason = null;
+    }
+
+    // A Kids profile (Settings › Profiles): a film or series over its age limit, or with no rating
+    // while those are blocked, shows why instead of its buttons, episodes and sources — and a
+    // parental PIN to open it this time (Stremio.ageVerdict; the player checks too). Its rating
+    // not known yet: "Checking…", then the page again. true: the page is the gate.
+    function ageGate(s, body) {
+        if (_d.mode === 'more' || _d.mode === 'ratings' || !Stremio.ageVerdict) { return false; }
+        var type = _d.type, id = _d.id, v = Stremio.ageVerdict(type, id);
+        if (v === 'ok') { return false; }
+        var page = _d, box = U.el('div', 'age-block'), btn = null;
+        if (v === 'ask') {
+            box.appendChild(U.el('div', 'age-msg', U.t('Checking the age rating…')));
+            if (!page._ageAsking) {
+                page._ageAsking = true;
+                Stremio.ageRating(type, id).then(function () { page._ageAsking = false; if (_d === page && !V.isModalOpen()) { drawDetail(); } });
+            }
+        } else {
+            var lim = Profiles.kids();
+            box.appendChild(U.el('div', 'age-msg', v.why === 'unrated' ? U.t('No age rating known: not for this profile') : U.t('Rated {cert}: not for this profile (up to {age})', { cert: v.rating, age: lim })));
+            if (Profiles.hasParental()) {
+                btn = U.el('div', 'pill focusable', '🔒  ' + U.t('Unlock with the parental PIN'));
+                btn.__onselect = function () {
+                    V.askPin({ title: U.t('Parental PIN'), check: function (pin) { return Profiles.checkParental(pin); },
+                        ok: function () { Stremio.ageUnlock(type, id); if (_d === page) { drawDetail(); } } });
+                };
+                var row = U.el('div', 'btn-row'); row.appendChild(btn); box.appendChild(row);
+            } else {
+                box.appendChild(U.el('div', 'age-note', U.t('No parental PIN set (Settings › Profiles)')));
+            }
+        }
+        body.appendChild(box);
+        Focus.setScope(s, btn || firstBelowMenu(s));
+        return true;
     }
 
     // The list (seasons and episodes, sources, a download's files) starts just under the text
@@ -1310,6 +1346,12 @@
         var listScroll = U.el('div', 'list-scroll');
         var eps = seasonEpisodes(meta, _d.season);
         eps.sort(function (a, b) { return (a.episode || 0) - (b.episode || 0); });
+        // (Looks › Cinema and Stage: the season's "3 of 10 watched", above its episodes as cards)
+        var rich = !!(U.lookName && /^(cinema|stage|glass)$/.test(U.lookName()));
+        if (rich && eps.length && !_d.collection) {
+            var seen = eps.filter(function (v) { return episodeWatched(v); }).length;
+            panel.appendChild(U.el('div', 'ep-count', U.t('{n} of {total} watched', { n: seen, total: eps.length })));
+        }
         var epRefs = [];
         var now = Date.now();
         var integ = Stremio.getIntegrations();
@@ -1331,6 +1373,11 @@
                 var stripe = U.el('div', 'ep-prog');
                 stripe.style.width = Math.min(100, pr.position / pr.duration * 100) + '%';
                 thumb.appendChild(stripe);
+            }
+            if (rich) {   // (on the still: which episode, watched, when it came out)
+                thumb.appendChild(U.el('div', 'ep-badge', _d.collection ? (('' + (v.released || '')).slice(0, 4) || '') : U.t('Episode {n}', { n: v.episode || '?' })));
+                if (watched) { thumb.appendChild(U.el('div', 'ep-seen', '✓  ' + U.t('Watched'))); }
+                if (airs > 0 && !unaired && !_d.collection) { thumb.appendChild(U.el('div', 'ep-date', U.dayLabel(airs))); }
             }
             e.appendChild(thumb);
 
@@ -1696,6 +1743,16 @@
         var label = (meta.name || meta.title || _d.streamLabel || U.t('Video')) + (meta.year ? ' (' + meta.year + ')' : '') +
             (ep ? ' S' + (ep[1] < 10 ? '0' : '') + ep[1] + 'E' + (ep[2] < 10 ? '0' : '') + ep[2] : '');
         return { type: _d.type, videoId: videoId, label: label, titleId: _d.id, name: meta.name || meta.title || '', poster: meta.poster || '', year: meta.year || meta.releaseInfo || '' };
+    }
+    // What the player shows while paused (Settings › Playback › Player screen › While paused):
+    // the title, its logo, the episode ("S1 E3 · Its name") and the synopsis — the episode's, else
+    // the title's.
+    function pauseInfo(videoId) {
+        var meta = _d.meta || {}, m = (_d.type === 'series' && videoId) ? ('' + videoId).match(/:(\d+):(\d+)$/) : null;
+        var ep = m ? (meta.videos || []).filter(function (v) { return v.id === videoId; })[0] : null;
+        var line = m ? U.t('S{s} E{e}', { s: m[1], e: m[2] }) + (ep && (ep.name || ep.title) ? '  ·  ' + (ep.name || ep.title) : '')
+            : [meta.year || meta.releaseInfo, (meta.genres || meta.genre || []).slice ? (meta.genres || meta.genre || []).slice(0, 3).join(', ') : ''].filter(Boolean).join('  ·  ');
+        return { title: meta.name || meta.title || '', logo: meta.logo || '', line: line, overview: String((ep && (ep.overview || ep.description)) || meta.description || '').slice(0, 600) };
     }
     function downloadSource(stream) {
         Downloads.start(stream, downloadTitle(_d.streamId),
@@ -2070,6 +2127,19 @@
                 }
                 else { lines.push(U.t('— not directly playable on the TV')); }
             }
+            // (Looks › Cinema and Stage: what it is at a glance, as badges — resolution, codec, HDR…,
+            // its size, its addon — above the addon's own text)
+            if (U.lookName && /^(cinema|stage|glass)$/.test(U.lookName())) {
+                var tags = [], info = Stremio.streamInfo ? Stremio.streamInfo(stream) : null;
+                if (info && Stremio.formatTags) { tags = String(Stremio.formatTags(info) || '').split(' · ').filter(Boolean); }
+                if (size) { tags.push(size); }
+                if (stream._addon) { tags.push(stream._addon); }
+                if (tags.length) {
+                    var bw = U.el('div', 's-badges');
+                    tags.slice(0, 7).forEach(function (t, k) { bw.appendChild(U.el('span', 's-badge' + (k === 0 ? ' s-badge-main' : ''), t)); });
+                    node.appendChild(bw);
+                }
+            }
             var sub = U.el('span', 's-sub', lines.join('\n'));
             sub.style.whiteSpace = 'pre-line';
             node.appendChild(sub);
@@ -2128,7 +2198,9 @@
         });
     }
     // The player's "Select source" list: each source with the request headers it needs
-    // (IPTV), so switching to it sends its own (or none).
+    // (IPTV), so switching to it sends its own (or none). list: these instead of the page's (a
+    // merged channel's copies in Best copy mode: every one, best first, though only the best was
+    // shown to pick — ediziks' idea)
     function playableSources(list) {
         serverNow(list || _d.streams);
         return (list || _d.streams || []).filter(Stremio.isPlayable).map(function (st) {
@@ -2240,11 +2312,11 @@
             return;
         }
         var ctx = { url: stream.url, type: _d.type, addonType: _d.addonType, id: videoId, name: label, parent: _d.id,
-            poster: _d.meta.poster, background: _d.meta.background, streams: playableSources(), _headers: U.sanitizeHeaders(stream._headers) || undefined, zap: zap, zapTo: zap ? zapToChannel : null, zapList: lists, behindOk: behindOk,
+            poster: _d.meta.poster, background: _d.meta.background, streams: playableSources(_d.fallbacks || undefined), _headers: U.sanitizeHeaders(stream._headers) || undefined, zap: zap, zapTo: zap ? zapToChannel : null, zapList: lists, behindOk: behindOk,
             localSubs: stream._localSubs, localFile: stream._localFile,
             subExtra: fileHintsOf(stream), sourceSubs: sourceSubsOf(stream), formatInfo: Stremio.streamInfo(stream), fromStart: !!(how && how.fromStart) || undefined, viaService: !!(how && how.viaService) || undefined,
             titleIds: titleIdsOf(_d.meta, videoId), stream: stream, nextSource: nextSourceFor, liveFallbacks: !!(_d.fallbacks || (lists && (_d.streams || []).filter(Stremio.isPlayable).length > 1)) || undefined,   // (an IPTV channel's other copies, if this one doesn't play)
-            downloadAs: typeof Downloads !== 'undefined' ? downloadTitle(videoId) : undefined,
+            downloadAs: typeof Downloads !== 'undefined' ? downloadTitle(videoId) : undefined, info: pauseInfo(videoId),
             onStarted: learn.onStarted, onFailed: learn.onFailed, learnFor: learnFor };
         if (_d.type === 'series' && _d.meta.videos) {
             // (only episodes that are out: Previous / Next, the near-the-end preload and the next

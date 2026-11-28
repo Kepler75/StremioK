@@ -110,7 +110,8 @@ var Focus = (function () {
         // up or down with no row that way) other rows' cards aren't measured at all.
         var inRow = isRowCard(_current);
         if ((dir === 'LEFT' || dir === 'RIGHT') && inRow) {
-            var nb = _current[dir === 'RIGHT' ? 'nextElementSibling' : 'previousElementSibling'];
+            var sib = dir === 'RIGHT' ? 'nextElementSibling' : 'previousElementSibling', nb = _current[sib];
+            while (nb && !/(^|\s)focusable(\s|$)/.test(nb.className || '')) { nb = nb[sib]; }   // (past what isn't an item: Look › Stage's panel)
             best = nb ? pick(dir, r, [nb]) : null;
             if (best) { setFocus(enterGroup(best)); return; }
         }

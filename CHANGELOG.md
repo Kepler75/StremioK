@@ -3,6 +3,42 @@
 What changed in each version of StremioK, newest first. How everything works is in the
 [user guide](docs/USER-GUIDE.md).
 
+## 2.4.15 — 2026-11-28
+New:
+- **Two built-in subtitles at once** (#37): the second subtitle (at the top) can be one of an
+  MKV's own text tracks (SRT, ASS, WebVTT), from a source, a torrent, a share (SMB) or a media
+  server (DLNA). Info (Blue) shows it too.
+- **Profile PINs and Kids profiles** (Settings › Profiles): a PIN to open a profile; a Kids
+  profile with an age limit (7, 10, 13 or 16) from TMDB's ratings, unrated titles blocked unless
+  allowed, and one parental PIN to open a title, its Settings or change it.
+- **IPTV playlists are each profile's own** (everyone keeps the ones they had).
+- **New looks** (Settings › Appearance › Look): **Cinema**, **Stage** and **Glass** (frosted from
+  Tizen 6, tinted glass before), with large episode and source cards on title pages.
+- **Sports and Radio tabs: the IPTV tab's layouts** (rows, channel browser, with preview), or both
+  inside the IPTV tab (Settings › Home › *Sports and Radio*).
+- **Audio delay** (the player's Audio list): −500 to +500 ms, kept per title (MKVs).
+- **Channel numbers** for IPTV channels with the remote's number keys; **0** or **PRE-CH** for the
+  last channel.
+- **IPTV:** *One stream at a time* and *Guide time* (OK on a playlist); *Countries first* counts a
+  group's first word, and every copy of a merged channel is in *Select source* (from ediziks'
+  fork, thanks!).
+- **Home:** *See all ›* at the end of an addon's row, your Stremio and Nuvio Libraries under
+  Continue Watching, and an accent color from the artwork.
+- **Settings › About** (the latest version and what changed, with a notice when a new one is
+  out), **Diagnostics › Speed test**, **Screen protection** (dim the screen, move still parts for
+  OLED TVs) and **Player screen › While paused**.
+
+Fixed:
+- **YouTube live channels** play on 2017 TVs again.
+- **The TV's storage filling up with Nuvio plugins:** only the code of plugins turned on is kept.
+- **TMDB on networks that block it:** StremioK uses its other address.
+- **Greek, Turkish, Hebrew and Arabic subtitle files** read right (they showed garbled letters).
+- ***Leave out other subtitle tracks*:** English shown for Spanish on some files, the next source
+  after a failed one playing straight from the server, and Catalan, Galician and Basque counted as
+  Spanish.
+- **A file's tracks read late** go on through StremioK's service, and its header is read over one
+  connection (faster on 2017 TVs).
+
 ## 2.4.14 — 2026-11-26
 New:
 - **Language variants** in Settings › Playback › Subtitles and Audio: *Spanish (Latin America)* /

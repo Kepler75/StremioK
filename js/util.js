@@ -1470,7 +1470,8 @@ var U = (function () {
         rose: [[251, 113, 133], [244, 63, 94], [253, 164, 175]],
         violet: [[167, 139, 250], [139, 92, 246], [196, 181, 253]],
         gray: [[156, 163, 175], [107, 114, 128], [209, 213, 219]],
-        darkgray: [[75, 85, 99], [107, 114, 128], [156, 163, 175]]
+        darkgray: [[75, 85, 99], [107, 114, 128], [156, 163, 175]],
+        art: null   // (From the artwork: the focused title's, set by artFocus; indigo until one's read)
     };
     // Accents too dark for the dark text drawn on them (focused buttons, selected rows):
     // that text turns light instead.
@@ -1478,6 +1479,72 @@ var U = (function () {
     var ON_ACCENT_LIGHT = [[[14, 17, 23], [255, 255, 255]], [[23, 32, 58], [229, 231, 235]], [[38, 48, 74], [209, 213, 219]]];
     function hex(c) { return '#' + c.map(function (n) { return (n < 16 ? '0' : '') + n.toString(16); }).join(''); }
     function accentColor(key) { return hex((ACCENTS[key] || [THEME_BASE.main])[0]); }
+
+    // Accent color › From the artwork: the accent follows the focused title's poster. Once focus
+    // has rested on it ART_REST_MS, the poster is drawn 16×16 and its most vivid color picked
+    // (cached per picture), as three shades like the others; the theme is applied again only when
+    // that color is clearly another (applyTheme rewrites every rule: not at each move, not on a
+    // near-same color). A picture that can't be read (no CORS, not loaded): the accent stays.
+    var ART_REST_MS = 800, ART_NEAR = 48, _art = { on: false, bg: 'dark', cur: null, cache: {}, timer: null };
+    function artPick(data) {
+        var best = null, bestScore = 0, sum = [0, 0, 0], n = 0;
+        for (var i = 0; i < data.length; i += 4) {
+            var r = data[i], g = data[i + 1], b = data[i + 2], mx = Math.max(r, g, b), mn = Math.min(r, g, b);
+            var v = mx / 255, sat = mx ? (mx - mn) / mx : 0;
+            if (data[i + 3] < 200 || v < 0.25 || v > 0.97 || sat < 0.3) { continue; }
+            var score = sat * v;
+            if (score > bestScore * 0.85) { sum[0] += r * score; sum[1] += g * score; sum[2] += b * score; n += score; }
+            if (score > bestScore) { bestScore = score; best = [r, g, b]; }
+        }
+        if (!best) { return null; }
+        return n ? [Math.round(sum[0] / n), Math.round(sum[1] / n), Math.round(sum[2] / n)] : best;
+    }
+    function artShades(c) {   // (main, strong, light: from one color, its hue kept, made bright enough)
+        var r = c[0] / 255, g = c[1] / 255, b = c[2] / 255, mx = Math.max(r, g, b), mn = Math.min(r, g, b), h = 0, d = mx - mn;
+        if (d) { h = mx === r ? ((g - b) / d) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4; h *= 60; if (h < 0) { h += 360; } }
+        var sat = Math.max(0.55, Math.min(0.9, d / (1 - Math.abs(mx + mn - 1) || 1)));
+        function hsl(l) {
+            var k = (1 - Math.abs(2 * l - 1)) * sat, x = k * (1 - Math.abs((h / 60) % 2 - 1)), m = l - k / 2, p = h < 60 ? [k, x, 0] : h < 120 ? [x, k, 0] : h < 180 ? [0, k, x] : h < 240 ? [0, x, k] : h < 300 ? [x, 0, k] : [k, 0, x];
+            return p.map(function (q) { return Math.round((q + m) * 255); });
+        }
+        return [hsl(0.64), hsl(0.54), hsl(0.78)];
+    }
+    function artColor(url, cb) {
+        if (url in _art.cache) { cb(_art.cache[url]); return; }
+        var img = new Image();
+        img.crossOrigin = 'anonymous';
+        img.onload = function () {
+            var c = null;
+            try {
+                var cv = document.createElement('canvas'); cv.width = 16; cv.height = 16;
+                var g = cv.getContext('2d'); g.drawImage(img, 0, 0, 16, 16);
+                c = artPick(g.getImageData(0, 0, 16, 16).data);
+            } catch (e) { c = null; }   // (a picture its server doesn't share: can't be read)
+            _art.cache[url] = c; cb(c);
+        };
+        img.onerror = function () { _art.cache[url] = null; cb(null); };
+        img.src = url;
+    }
+    function setArtAccent(on, bg) {
+        _art.on = !!on; _art.bg = bg; if (!on) { _art.cur = null; ACCENTS.art = null; }
+        var cl = document.body && document.body.classList; if (cl) { cl[on ? 'add' : 'remove']('accent-art'); }   // (Modern: the focused poster's ring in the accent, css/modern.css)
+    }
+    function artFocus(meta) {
+        if (!_art.on) { return; }
+        if (_art.timer) { clearTimeout(_art.timer); _art.timer = null; }
+        var url = meta && (meta.poster || meta.background || meta.logo);
+        if (!url || !/^https?:\/\//i.test(url)) { return; }
+        _art.timer = setTimeout(function () {
+            _art.timer = null;
+            artColor(url, function (c) {
+                if (!c || !_art.on) { return; }
+                var shades = artShades(c), was = _art.cur;
+                if (was && Math.abs(was[0] - shades[0][0]) + Math.abs(was[1] - shades[0][1]) + Math.abs(was[2] - shades[0][2]) < ART_NEAR) { return; }   // (about the same: left as it is)
+                _art.cur = shades[0]; ACCENTS.art = shades;
+                applyTheme('art', _art.bg);
+            });
+        }, ART_REST_MS);
+    }
 
     // Light backgrounds: the dark palette's colors mapped by role. 'bg' colors are
     // changed everywhere except text color, 'text' ones only in text and borders.
@@ -1504,14 +1571,77 @@ var U = (function () {
     // getBoundingClientRect, is scaled; scrolling, offsets and styles aren't: divide by zoom()).
     var _zoom = 1;
     function zoom() { return _zoom; }
+    // The page's transform: the zoom's scale, and pixel shift's few pixels before it (setPixelShift).
+    function bodyTransform() {
+        var s = document.body && document.body.style;
+        if (!s) { return; }
+        var t = [];
+        if (_shift[0] || _shift[1]) { t.push('translate(' + _shift[0] + 'px, ' + _shift[1] + 'px)'); }
+        if (_zoom !== 1) { t.push('scale(' + _zoom + ')'); }
+        s.webkitTransform = s.transform = t.join(' ');
+        s.webkitTransformOrigin = s.transformOrigin = _zoom !== 1 ? '0 0' : '';
+    }
+
+    // Idle dim (Settings › Appearance › Dim the screen after): no key pressed for that long, and
+    // no video playing (a paused one may dim), and the screen darkens: a black layer over all of it,
+    // the video too. Any key brings it back and does nothing else (Keys asks idleKey first).
+    var _idle = { after: 0, level: 70, last: Date.now(), dim: false, el: null, timer: null };
+    function videoPlaying() {
+        try { return typeof PlayerParts !== 'undefined' && PlayerParts.inUse && PlayerParts.inUse() && PlayerParts.isPaused && !PlayerParts.isPaused(); } catch (e) { return false; }
+    }
+    function idleTick() {
+        if (!_idle.after || _idle.dim) { return; }
+        if (videoPlaying()) { _idle.last = Date.now(); return; }   // (counted from when it stops or pauses)
+        if (Date.now() - _idle.last < _idle.after * 60000) { return; }
+        _idle.dim = true;
+        if (!_idle.el && document.body) {
+            _idle.el = el('div', null);
+            _idle.el.id = 'idle-dim';
+            _idle.el.style.cssText = 'position:fixed;left:0;top:0;width:100%;height:100%;background:#000;opacity:0;z-index:2147483000;pointer-events:none;-webkit-transition:opacity 1.5s ease;transition:opacity 1.5s ease';
+            document.body.appendChild(_idle.el);
+        }
+        if (_idle.el) { _idle.el.style.display = ''; setTimeout(function () { if (_idle.dim && _idle.el) { _idle.el.style.opacity = '' + (_idle.level / 100); } }, 30); }
+    }
+    function undim() {
+        _idle.dim = false;
+        if (_idle.el) { _idle.el.style.opacity = '0'; _idle.el.style.display = 'none'; }
+    }
+    // minutes: 0 (off), 5, 10, 20, 30; level: how much darker, 50, 70, 90 or 100 (black)
+    function setIdle(minutes, level) {
+        _idle.after = [5, 10, 20, 30].indexOf(+minutes) !== -1 ? +minutes : 0;
+        _idle.level = [50, 70, 90, 100].indexOf(+level) !== -1 ? +level : 70;
+        _idle.last = Date.now();
+        if (_idle.dim) { undim(); }
+        if (_idle.after && !_idle.timer) { _idle.timer = setInterval(idleTick, 10000); }
+        if (!_idle.after && _idle.timer) { clearInterval(_idle.timer); _idle.timer = null; }
+    }
+    // A key: counted as use; true when it only woke the screen (Keys then drops it).
+    function idleKey() {
+        _idle.last = Date.now();
+        if (_idle.dim) { undim(); return true; }
+        return false;
+    }
+    function idleDimmed() { return _idle.dim; }
+
+    // Pixel shift (Settings › Appearance › Move still parts of the screen), for OLED TVs: once a
+    // minute the whole page moves by up to 2 pixels, round a small square, so nothing that stays
+    // put (bars, menus, the guide) sits on the same pixels for hours (ediziks' idea, for the
+    // whole page). The video isn't moved: it's the TV's own layer, behind the page.
+    var SHIFT_STEPS = [[0, 0], [2, 0], [2, 2], [0, 2], [-2, 2], [-2, 0], [-2, -2], [0, -2]], _shift = [0, 0], _shiftAt = 0, _shiftTimer = null;
+    function setPixelShift(on) {
+        if (on && !_shiftTimer) {
+            _shiftTimer = setInterval(function () { _shiftAt = (_shiftAt + 1) % SHIFT_STEPS.length; _shift = SHIFT_STEPS[_shiftAt]; bodyTransform(); }, 60000);
+        } else if (!on && _shiftTimer) {
+            clearInterval(_shiftTimer); _shiftTimer = null; _shiftAt = 0; _shift = [0, 0]; bodyTransform();
+        }
+    }
     function setZoom(z) {
         _zoom = (z > 1 && z <= 1.4) ? z : 1;
         var s = document.body && document.body.style, on = _zoom !== 1;
         if (!s) { return; }
         s.width = on ? Math.ceil(1920 / _zoom) + 'px' : '';
         s.height = on ? Math.ceil(1080 / _zoom) + 'px' : '';
-        s.webkitTransform = s.transform = on ? 'scale(' + _zoom + ')' : '';
-        s.webkitTransformOrigin = s.transformOrigin = on ? '0 0' : '';
+        bodyTransform();
         var cl = document.body.classList;   // (zoom-110 … zoom-140: the Modern look's room for each, css/modern.css)
         if (cl) { [110, 120, 130, 140].forEach(function (z) { cl.remove('zoom-' + z); }); if (on) { cl.add('zoom-' + Math.round(_zoom * 100)); } }
     }
@@ -1522,19 +1652,55 @@ var U = (function () {
     function canBlur() {
         try { return !!(window.CSS && CSS.supports && (CSS.supports('backdrop-filter', 'blur(2px)') || CSS.supports('-webkit-backdrop-filter', 'blur(2px)'))); } catch (e) { return false; }
     }
+    // Look › Glass on a TV that can't blur what's behind (Tizen 3–5): frosted glass faked. A tiny
+    // copy of the backdrop (24 px wide, then 96: two smooth scalings soften its steps) stretched to
+    // the backdrop's size shows only inside the panel's box, lined up with the picture under it —
+    // a blur for the cost of two small drawImage calls (a picture from another host only taints the
+    // canvas: drawn, never read). host: the backdrop (screen-sized); target: the panel; top: the
+    // picture is aligned to its top (Home's), else centered.
+    function glassFrost(host, src, target, top) {
+        if (!host || !host.querySelector) { return; }
+        var f = host.querySelector('.frost');
+        if (_look !== 'glass' || canBlur() || !src || !target) { if (f) { f.style.display = 'none'; } return; }
+        if (!f) { f = el('div', 'frost'); f.appendChild(document.createElement('canvas')); host.appendChild(f); }
+        var img = new Image();
+        img.onload = function () {
+            try {
+                var z = zoom() || 1, hr = host.getBoundingClientRect(), tr = target.getBoundingClientRect();
+                var W = hr.width / z, H = hr.height / z;
+                if (!(W > 0 && H > 0 && tr.width > 0)) { return; }
+                var small = document.createElement('canvas'), c = f.firstChild;
+                small.width = 24; small.height = Math.max(1, Math.round(24 * H / W));
+                c.width = 96; c.height = Math.max(1, Math.round(96 * H / W));
+                var s = Math.max(small.width / img.naturalWidth, small.height / img.naturalHeight), dw = img.naturalWidth * s, dh = img.naturalHeight * s;
+                small.getContext('2d').drawImage(img, (small.width - dw) / 2, top ? 0 : (small.height - dh) / 2, dw, dh);
+                c.getContext('2d').drawImage(small, 0, 0, c.width, c.height);
+                var L = (tr.left - hr.left) / z, T = (tr.top - hr.top) / z;
+                f.style.cssText = 'display:block;left:' + L + 'px;top:' + T + 'px;width:' + (tr.width / z) + 'px;height:' + (tr.height / z) + 'px';
+                c.style.cssText = 'left:' + (-L) + 'px;top:' + (-T) + 'px;width:' + W + 'px;height:' + H + 'px';
+            } catch (e) { f.style.display = 'none'; }
+        };
+        img.onerror = function () { f.style.display = 'none'; };
+        img.src = src;
+    }
     var _look = 'classic', _menu = 'top';
     function look() { return _look; }
     // The main menu down the left edge (Settings › Appearance › Menu: Side; menu-left, css/modern.css)
     // with either look; modernLook(): Modern's.
-    function modernLook() { return _look === 'modern'; }
+    function modernLook() { return _look !== 'classic'; }   // (Cinema, Stage and Glass are Modern's, each with more of its own: body.look-cinema / look-stage / look-glass)
+    function lookName() { return _look; }
     function sideMenu() { return _menu === 'side'; }
     function setLook(lk, fx, light, menu) {   // (light: Light Gray or White, bg-light: css/modern.css's fills for them)
-        _look = lk === 'modern' ? 'modern' : 'classic';
+        _look = /^(modern|cinema|stage|glass)$/.test(lk || '') ? lk : 'classic';
         _menu = menu === 'side' ? 'side' : 'top';
         var b = document.body;
         if (!b || !b.classList) { return; }
         var full = modernLook() && (fx === 'full' || (fx !== 'light' && canBlur()));
         b.classList[modernLook() ? 'add' : 'remove']('look-modern');
+        b.classList[_look === 'cinema' ? 'add' : 'remove']('look-cinema');
+        b.classList[_look === 'stage' ? 'add' : 'remove']('look-stage');
+        b.classList[_look === 'glass' ? 'add' : 'remove']('look-glass');
+        b.classList[_look === 'glass' && canBlur() ? 'add' : 'remove']('glass-blur');   // (frosted from Tizen 6; tinted, no blur, before)
         b.classList[sideMenu() ? 'add' : 'remove']('menu-left');
         b.classList[full ? 'add' : 'remove']('fx-full');
         b.classList[light ? 'add' : 'remove']('bg-light');
@@ -1751,10 +1917,10 @@ var U = (function () {
         parseUrl: parseUrl, urlProblem: urlProblem, isPlaylistUrl: isPlaylistUrl, isManifestUrl: isManifestUrl,
         isPrivateHost: isPrivateHost, urlIsPrivate: urlIsPrivate, setLocalPolicy: setLocalPolicy, sanitizeHeaders: sanitizeHeaders, drawable: drawable,
         t: t, tn: tn, weekday: weekday, month: month,
-        look: look, modernLook: modernLook, sideMenu: sideMenu, setLook: setLook, canBlur: canBlur, heroImages: heroImages, log: log, logEntries: logEntries, clearLog: clearLog, bigStore: bigStore, diskInfo: diskInfo,
+        look: look, modernLook: modernLook, sideMenu: sideMenu, lookName: lookName, setLook: setLook, canBlur: canBlur, heroImages: heroImages, log: log, logEntries: logEntries, clearLog: clearLog, bigStore: bigStore, diskInfo: diskInfo,
         store: store, toast: toast, spinner: spinner,
         deferImage: deferImage, deferBg: deferBg, cardImage: cardImage, prioritizeImages: prioritizeImages, requeueImages: requeueImages,
         fmtTime: fmtTime, dayLabel: dayLabel, localDate: localDate, setClockShift: setClockShift, clockShiftMs: clockShiftMs, settleAll: settleAll, cancelToken: cancelToken, isHidden: isHidden, whenVisible: whenVisible, crumb: crumb, sessionStart: sessionStart, sessionState: sessionState, mark: mark, startupMarks: startupMarks, loadScript: loadScript, qrModules: qrModules, qrCanvas: qrCanvas, qrScale: qrScale,
-        applyTheme: applyTheme, zoom: zoom, setZoom: setZoom, accentColor: accentColor, ACCENT_KEYS: Object.keys(ACCENTS)
+        applyTheme: applyTheme, zoom: zoom, setIdle: setIdle, idleKey: idleKey, idleDimmed: idleDimmed, setPixelShift: setPixelShift, setZoom: setZoom, accentColor: accentColor, ACCENT_KEYS: Object.keys(ACCENTS), setArtAccent: setArtAccent, artFocus: artFocus, glassFrost: glassFrost, _artPick: artPick, _artShades: artShades
     };
 })();

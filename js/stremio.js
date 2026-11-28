@@ -171,10 +171,13 @@ var Stremio = (function () {
         var p = U.store.get(PREFS_KEY, {}) || {};
         return { lang: typeof p.lang === 'string' && p.lang ? p.lang : 'auto',   // Settings > Appearance > Language (js/i18n.js: 'auto', 'en', 'es', 'pt-BR')
             posterShape: p.posterShape || 'portrait', accent: p.accent || 'indigo', bg: p.bg || 'dark',
-            look: p.look === 'classic' ? 'classic' : 'modern',   // Settings > Appearance: Modern (the default since 2.4.9.4: a backdrop behind Home, the title's logo, rounder posters), or Classic (kept where it's saved)
+            look: /^(classic|cinema|stage|glass)$/.test(p.look || '') ? p.look : 'modern',   // (Settings › Appearance › Look: Cinema and Stage are Modern's, more of it)   // Settings > Appearance: Modern (the default since 2.4.9.4: a backdrop behind Home, the title's logo, rounder posters), or Classic (kept where it's saved)
             menu: p.menu === 'side' || (p.menu === undefined && p.look === 'side') ? 'side' : 'top',   // ...Menu: across the top, or down the left edge (side); the old Side menu look ('side', 2.4.10): Modern with it
             effects: p.effects === 'light' || p.effects === 'full' ? p.effects : 'auto',   // ...Modern's blur and motion: by the TV (auto), off (light) or on (full)
             zoom: [110, 120, 130, 140].indexOf(p.zoom) !== -1 ? p.zoom : 100,   // Settings > Appearance: everything bigger (percent)
+            idleDim: [5, 10, 20, 30].indexOf(p.idleDim) !== -1 ? p.idleDim : 0,   // ...Dim the screen after (minutes; 0: off): U.setIdle
+            idleLevel: [50, 70, 90, 100].indexOf(p.idleLevel) !== -1 ? p.idleLevel : 70,   // ...Dim to (percent darker; 100: black)
+            pixelShift: p.pixelShift === true,   // ...Move still parts of the screen (OLED TVs): U.setPixelShift
             clockShift: p.clockShift === 60 || p.clockShift === -60 ? p.clockShift : 0,   // ...Clock correction: minutes added to the times shown (U.localDate, #35)
             rowCards: p.rowCards === 'all' || [50, 100, 200].indexOf(p.rowCards) !== -1 ? p.rowCards : 30,   // Settings > Home: titles in a Home row ('all': Unlimited)
             formatsAuto: p.formatsAuto !== false,   // Settings > Formats: mark "Not working" on its own
@@ -189,6 +192,8 @@ var Stremio = (function () {
             nextOnFail: p.nextOnFail !== false,          // Settings > Source ranking: a source that doesn't start gives way to the next
             sizeLimits: { movie: sizeLimits(p.sizeLimits, 'movie'), series: sizeLimits(p.sizeLimits, 'series') },   // Settings > Source ranking (GB; 0: none)
             posterRatings: p.posterRatings === true,   // Settings > Appearance: IMDb rating on cards
+            homeLibrary: p.homeLibrary !== false,   // Settings › Home › Library under Continue Watching (on unless turned off): view-home's libraryRow
+            updateNotices: p.updateNotices !== false,   // Settings › About › New version notices (on unless turned off): Views.checkVersion
             watchedCards: p.watchedCards === 'dim' || p.watchedCards === 'hide' ? p.watchedCards : 'show',   // Settings > Appearance: watched titles' cards ticked, dimmed too, or left out of rows
             homePreview: p.homePreview !== false,      // Settings > Home: Continue Watching on the TV's home bar (js/hubpreview.js)
             homePreviewOrder: p.homePreviewOrder === 'watching' ? 'watching' : 'recent',   // ...its tiles: the latest first, or as in Watching
@@ -197,6 +202,9 @@ var Stremio = (function () {
             startTab: /^[a-z]{1,20}$/.test(p.startTab || '') ? p.startTab : 'continue',   // Settings > Home > Start on: the Home tab a launch opens on
             liveBehind: p.liveBehind === true,   // Settings › Playback › Live TV: BACK on a live channel plays it on behind the menus
             iptvLayout: p.iptvLayout === 'browser' || p.iptvLayout === 'preview' ? p.iptvLayout : 'rows',   // Settings › Home › IPTV tab: rows, the channel browser, or the browser with a preview of the focused channel (js/view-iptv.js)
+            sportLayout: p.sportLayout === 'browser' || p.sportLayout === 'preview' ? p.sportLayout : 'rows',   // (the Sports tab and the Radio tab: the same three, js/view-iptv.js)
+            radioLayout: p.radioLayout === 'browser' || p.radioLayout === 'preview' ? p.radioLayout : 'rows',
+            liveTabs: p.liveTabs === 'iptv' ? 'iptv' : 'own',   // Settings › Home › Sports and Radio: their own tabs, or inside IPTV (js/view-home.js catsForTab)
             hideWords: wordList(p.hideWords, 30, 40),     // Settings > Source ranking: sources with these words at the bottom
             watchRegion: /^[A-Z]{2}$/.test(p.watchRegion || '') ? p.watchRegion : '' };   // Settings > Integrations ('' = automatic)
     }
@@ -1459,9 +1467,26 @@ var Stremio = (function () {
     function tmdbKey() { return getIntegrations().tmdb; }
     function tmdbImg(path, size) { return path ? (TMDB_IMG + (size || 'w300') + path) : ''; }
 
+    // TMDB's two addresses: its usual one, and api.tmdb.org — the same service, for a network
+    // that blocks the first (some providers reset every connection to api.themoviedb.org). The
+    // first not answering at all (not a refusal: an HTTP error is TMDB's own answer), the second
+    // is tried, and kept for the rest of the run once it answers.
+    var TMDB_HOSTS = ['https://api.themoviedb.org/3', 'https://api.tmdb.org/3'], _tmdbAt = 0;
+    function tmdbUnreached(e) { return !!e && !e.cancelled && /^(No answer|Timed out|Timeout|Network error)/.test('' + (e.message || '')); }
+    function tmdbAsk(ask) {
+        var at = _tmdbAt;
+        return ask(TMDB_HOSTS[at]).then(null, function (e) {
+            if (at !== _tmdbAt) { return ask(TMDB_HOSTS[_tmdbAt]); }   // (switched while this one was out)
+            if (at > 0 || !tmdbUnreached(e)) { throw e; }
+            return ask(TMDB_HOSTS[1]).then(function (v) {
+                if (_tmdbAt === 0) { _tmdbAt = 1; U.log('tmdb', 'api.themoviedb.org didn’t answer (blocked on this network?): TMDB through api.tmdb.org until StremioK restarts'); }
+                return v;
+            });
+        });
+    }
     function tmdbValidate(key) {
         if (!key) { return Promise.resolve(false); }
-        return U.getJSON('https://api.themoviedb.org/3/configuration?api_key=' + encodeURIComponent(key), 8000)
+        return tmdbAsk(function (base) { return U.getJSON(base + '/configuration?api_key=' + encodeURIComponent(key), 8000); })
             .then(function () { return true; }, function () { return false; });
     }
     function mdblistValidate(key) {
@@ -1474,7 +1499,7 @@ var Stremio = (function () {
     function tmdbGet(path, extra, cancel) {
         var key = tmdbKey();
         if (!key) { return Promise.reject(new Error(U.t('no TMDB key'))); }
-        return U.cachedJSON(_tmdbCache, 'https://api.themoviedb.org/3' + path + '?api_key=' + encodeURIComponent(key) + (extra || ''), 12000, cancel);
+        return tmdbAsk(function (base) { return U.cachedJSON(_tmdbCache, base + path + '?api_key=' + encodeURIComponent(key) + (extra || ''), 12000, cancel); });
     }
 
     // imdb id (tt..) -> TMDB id of a 'movie' or 'tv' title (null: not on TMDB, or unreachable).
@@ -1486,6 +1511,74 @@ var Stremio = (function () {
         }, function () { return null; });
     }
     function tmdbFindTvId(imdbId, cancel) { return tmdbFind(imdbId, 'tv', cancel); }
+
+    // ---- Age ratings (a Kids profile's limit: js/profiles.js, view-detail.js ageGate) ----
+    // A title's rating from TMDB (its release dates for a film, its content ratings for a series):
+    // the US one, else Britain's, Germany's, any other; turned into an age. Kept on the TV
+    // (RATINGS_KEY, the newest RATINGS_MAX) so Home's rows can leave out titles known to be over a
+    // Kids profile's limit, and a title isn't asked again. { rating, age } | { none: true } (TMDB has
+    // none for it) | null (no TMDB key, not on TMDB, unreachable: not known).
+    var RATINGS_KEY = 'stremiok.ratings', RATINGS_MAX = 1500;
+    var CERT_AGE = { 'G': 0, 'PG': 7, 'PG-13': 13, 'R': 17, 'NC-17': 18, 'TV-Y': 0, 'TV-Y7': 7, 'TV-Y7-FV': 7, 'TV-G': 0, 'TV-PG': 10, 'TV-14': 14, 'TV-MA': 17,
+        'U': 0, 'UC': 0, '12A': 12, 'X': 18, 'R18': 18, 'A': 18, 'AL': 0, 'TP': 0, 'APTA': 0, 'L': 0, 'ER': 18 };
+    function certAge(cert) {
+        var c = ('' + (cert || '')).trim().toUpperCase().replace(/^(FSK|USK|AGE|EDAD)\s*/, '');
+        if (!c || c === 'NR' || c === 'UNRATED' || c === 'NOT RATED') { return null; }
+        if (CERT_AGE.hasOwnProperty(c)) { return CERT_AGE[c]; }
+        var m = /^[+]?(\d{1,2})\+?$/.exec(c) || /^[A-Z]{0,3}[- ]?(\d{1,2})[+A-Z]?$/.exec(c);
+        return m ? Math.min(21, +m[1]) : null;
+    }
+    function ratingKey(type, id) { var m = /^(tt\d{5,10}|tmdb:\d{1,10})/.exec('' + (id || '')); return m ? (type === 'series' ? 's:' : 'm:') + m[1] : ''; }
+    function ratingKnown(type, id) { var k = ratingKey(type, id), all = U.store.get(RATINGS_KEY, {}) || {}; return k && all[k] ? all[k] : null; }
+    function keepRating(k, r) {
+        var all = U.store.get(RATINGS_KEY, {}) || {}, keys = Object.keys(all);
+        all[k] = { c: r.rating || '', a: r.age === undefined ? null : r.age, at: Date.now() };
+        if (keys.length >= RATINGS_MAX) { keys.sort(function (x, y) { return (all[x].at || 0) - (all[y].at || 0); }).slice(0, keys.length - RATINGS_MAX + 1).forEach(function (x) { delete all[x]; }); }
+        U.store.set(RATINGS_KEY, all);
+    }
+    function ageRating(type, id, cancel) {
+        var k = ratingKey(type, id), have = k ? ratingKnown(type, id) : null;
+        if (have) { return Promise.resolve(have.a === null ? { none: true, rating: have.c } : { rating: have.c, age: have.a }); }
+        if (!k || !tmdbKey()) { return Promise.resolve(null); }
+        var kind = type === 'series' ? 'tv' : 'movie', base = k.slice(2);
+        var idP = /^tmdb:/.test(base) ? Promise.resolve(+base.slice(5)) : tmdbFind(base, kind, cancel);
+        return idP.then(function (tid) {
+            if (!tid) { _ageMiss[k] = true; return null; }
+            return tmdbGet('/' + kind + '/' + tid + (kind === 'tv' ? '/content_ratings' : '/release_dates'), '', cancel).then(function (d) {
+                var by = {};
+                ((d && d.results) || []).forEach(function (r) {
+                    var c = kind === 'tv' ? r.rating : ((r.release_dates || []).map(function (x) { return x && x.certification; }).filter(Boolean)[0]);
+                    if (c && certAge(c) !== null) { by[r.iso_3166_1] = c; }
+                });
+                var reg = ('' + (watchRegion() || '')).toUpperCase(), pick = by[reg] || by.US || by.GB || by.DE || by[Object.keys(by)[0]] || '';   // (your Where to watch country's first: its own ratings)
+                var out = pick ? { rating: pick, age: certAge(pick) } : { none: true, rating: '' };
+                keepRating(k, out.none ? { rating: '', age: undefined } : out);
+                return out;
+            });
+        }).then(function (r) { if (!r) { _ageMiss[k] = true; } return r; }, function () { _ageMiss[k] = true; return null; });
+    }
+    var _ageMiss = {};   // (asked this run and not known: TMDB unreachable, not on it — not asked again, so not "Checking…" forever)
+    // A title for the active profile: 'ok', or { blocked: true, rating, age | why: 'unrated' }
+    // (Kids profiles only; over the limit, or no rating while those are blocked), or 'ask' (not
+    // known yet: ageRating first). unlocked: a grown-up's PIN given for it this run.
+    var _ageOpen = {};
+    // Outside a Kids profile's limit: live TV and radio (no ratings exist), your own files (USB,
+    // network folders), YouTube. Everything else is under it, whatever an addon calls its type
+    // ("Eporner", "other"…): a title TMDB can't look up (not an IMDb or TMDB id) has no rating.
+    function ageExempt(type, id) { return /^(tv|channel|radio|events)$/.test('' + (type || '')) || /^(iptv:|local:|ytk?:|yt_id:|yt:)/.test('' + (id || '')); }
+    function ageRateable(id) { return /^(tt\d{5,10}|tmdb:\d{1,10})/.test('' + (id || '')); }
+    function ageVerdict(type, id, r) {
+        var lim = typeof Profiles !== 'undefined' && Profiles.kids ? Profiles.kids() : 0;
+        if (!lim || ageExempt(type, id)) { return 'ok'; }
+        var k = ratingKey(type, id);
+        if (k && _ageOpen[k]) { return 'ok'; }
+        if (r === undefined) { var have = ratingKnown(type, id); r = have ? (have.a === null ? { none: true } : { rating: have.c, age: have.a }) : (k && tmdbKey() && !_ageMiss[k] ? 'ask' : null); }
+        if (r === 'ask') { return 'ask'; }
+        var allow = (Profiles.active() || {}).unrated === 'allow';
+        if (!r || r.none) { return allow ? 'ok' : { blocked: true, why: 'unrated' }; }
+        return r.age > lim ? { blocked: true, rating: r.rating, age: r.age } : 'ok';
+    }
+    function ageUnlock(type, id) { var k = ratingKey(type, id); if (k) { _ageOpen[k] = true; } }
 
     // A title's cast, recommendations and collection (Settings > Integrations > TMDB).
     //   type: 'movie' | 'series'; imdbId: tt...
@@ -2550,6 +2643,7 @@ var Stremio = (function () {
         isPlayable: isPlayable, youTubeSource: youTubeSource, torrentSource: torrentSource,
         keptSources: keptSources, torrentFile: torrentFile, server: server, setServer: setServer, testServer: testServer, convertUrl: convertUrl, serverAddressProblem: serverAddressProblem, streamLabel: streamLabel, streamName: streamName,
         streamSize: streamSize, streamDescription: streamDescription,
+        ageRating: ageRating, ageVerdict: ageVerdict, ageRateable: ageRateable, ageUnlock: ageUnlock, certAge: certAge, ratingKnown: ratingKnown,
         streamInfo: streamInfo, formatTags: formatTags, formatKeys: formatKeys, withFileInfo: withFileInfo, recordFormats: recordFormats, setFormat: setFormat,
         resetFormats: resetFormats, badFormats: badFormats, formatList: formatList,
         resList: resList, setResAllowed: setResAllowed, blockedRes: blockedRes,

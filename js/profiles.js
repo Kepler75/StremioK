@@ -1,8 +1,9 @@
 /* Profiles: who's watching. Global namespace: Profiles
    Each profile keeps its own addons, settings, progress, watched marks, history and sign-ins
-   (Trakt, a Stremio account, media servers); what's the TV's — playlists, USB drives and network
-   folders, plugins, API keys, the streaming server, what the TV plays, Diagnostics — every
-   profile shares (TV below).
+   (Trakt, a Stremio account, media servers) and IPTV playlists; what's the TV's — USB drives and
+   network folders, plugins, API keys, the streaming server, what the TV plays, Diagnostics —
+   every profile shares (TV below). A profile can have a PIN, and be a Kids profile with an age
+   limit (view-detail.js ageGate).
    - Kept as one list (stremiok.profiles, the TV's): each profile's id, name, color and slot.
    - A profile's saved state is StremioK's usual keys under its slot: the first profile's are the
      names StremioK has always used (stremiok.progress), another's carry its slot
@@ -17,11 +18,15 @@ var Profiles = (function () {
     var KEY = 'stremiok.profiles', MAX = 5, SLOTS = ['', 'p2', 'p3', 'p4', 'p5'];
     // The TV's own (every profile shares them): stremiok.<name>, or its own keys under <name>.
     var TV = ['profiles', 'manifests', 'discoverempty', 'tmdbproviders', 'integrations', 'server', 'formats', 'resblock',
-        'appshortcuts', 'appsallowed', 'bigdb', 'importurl', 'aspects', 'iptv.playlists', 'iptv.stalkerall', 'iptv.stalkerkeep',
-        'iptv.every', 'iptv.last', 'iptv.tidy', 'iptv.extraguides', 'iptv.guidenames', 'iptv.size', 'iptv.measured', 'liveformat', 'livefix', 'xtvod.cats', 'stvod.cats', 'local.index', 'local.indexes', 'local.matches',
+        'appshortcuts', 'appsallowed', 'bigdb', 'importurl', 'aspects',
+        'iptv.every', 'iptv.size', 'iptv.measured', 'liveformat', 'livefix', 'local.index', 'local.indexes', 'local.matches',
         'local.fixes', 'local.matching', 'local.hidden', 'netfolders', 'plugins', 'downloads', 'homesnap', 'homecache',
-        'homepreview', 'session', 'lastlog', 'startup'];
-    var TV_PREFIX = ['iptv.cache.', 'local.index.', 'plugins.code.'];
+        'homepreview', 'session', 'lastlog', 'startup', 'latest', 'ratings'];   // (ratings: titles' age ratings from TMDB, js/stremio.js ageRating)   // (latest: the newest StremioK on npm, Settings › About — the TV's)
+    var TV_PREFIX = ['iptv.cache.', 'local.index.', 'plugins.code.'];   // (a playlist's channels by its id: a copy of it in two profiles shares them)
+    // A profile's own IPTV (2.4.15: each its own playlists, the TV's before): what's copied into
+    // every other profile once, from the first profile's (where the TV's always were), so no one's
+    // playlists go missing.
+    var IPTV_OWN = ['iptv.playlists', 'iptv.stalkerall', 'iptv.stalkerkeep', 'iptv.tidy', 'iptv.extraguides', 'iptv.guidenames', 'iptv.last', 'xtvod.cats', 'stvod.cats'];
     var SLOT_KEY = /^stremiok\.(p[2-9])\./;   // (a profile's own key, other than the first's)
     var COLORS = ['indigo', 'teal', 'orange', 'pink', 'green', 'red', 'purple', 'amber'];
 
@@ -50,6 +55,18 @@ var Profiles = (function () {
         return _data.list[0];
     }
     var _slot = (active() || { slot: '' }).slot;   // (fixed for this run: switching starts StremioK again)
+    if (_data && !_data.iptvOwn) {
+        _data.list.forEach(function (p) {
+            if (!p.slot) { return; }
+            IPTV_OWN.forEach(function (k) {
+                try {
+                    var v = window.localStorage.getItem('stremiok.' + k), to = 'stremiok.' + p.slot + '.' + k;
+                    if (v !== null && window.localStorage.getItem(to) === null) { window.localStorage.setItem(to, v); }
+                } catch (e) {}
+            });
+        });
+        _data.iptvOwn = 1; save();
+    }
 
     // A key of StremioK's: the TV's own, or a profile's.
     function isTv(k) {
@@ -78,7 +95,66 @@ var Profiles = (function () {
         if (m) { return m[1]; }
         return isTv(physical) ? null : '';
     }
-    function list() { return _data ? _data.list.map(function (p) { return { id: p.id, name: p.name, color: p.color, slot: p.slot, at: p.at, pic: picOf(p) }; }) : []; }
+    function pub(p) { return { id: p.id, name: p.name, color: p.color, slot: p.slot, at: p.at, pic: picOf(p), pin: !!pinOf(p), kids: kidsOf(p), unrated: p.unrated === 'allow' ? 'allow' : 'block' }; }
+    function list() { return _data ? _data.list.map(pub) : []; }
+
+    // ---- PIN and Kids (Settings › Profiles › a profile) ----
+    // A PIN: 4 digits, kept only as a hash of them with the profile's id (it keeps the kids out of
+    // a profile, it isn't a safe: the TV's storage can be read). Asked to start in the profile.
+    // Kids: an age limit (KIDS_AGES); titles rated above it (and, unless allowed, ones with no
+    // rating) aren't played there without a grown-up's PIN, and its Settings ask for one.
+    var KIDS_AGES = [7, 10, 13, 16];
+    function pinHash(id, pin) {
+        var t = 'stremiok-pin:' + id + ':' + pin, h = 0x811c9dc5;
+        for (var i = 0; i < t.length; i++) { h ^= t.charCodeAt(i); h = (h + ((h << 1) + (h << 4) + (h << 7) + (h << 8) + (h << 24))) >>> 0; }
+        return ('0000000' + h.toString(16)).slice(-8);
+    }
+    function pinOf(p) { return p && typeof p.pin === 'string' && /^[0-9a-f]{8}$/.test(p.pin) ? p.pin : ''; }
+    function kidsOf(p) { return p && KIDS_AGES.indexOf(+p.kids) !== -1 ? +p.kids : 0; }
+    function goodPin(pin) { return /^\d{4}$/.test('' + pin); }
+    function setPin(id, pin) {
+        var p = find(id);
+        if (!p || (pin && !goodPin(pin))) { return false; }
+        if (pin) { p.pin = pinHash(p.id, '' + pin); } else { delete p.pin; }
+        return save();
+    }
+    function checkPin(id, pin) { var p = find(id); return !!(p && pinOf(p) && goodPin(pin) && pinOf(p) === pinHash(p.id, '' + pin)); }
+    function hasPin(id) { return !!pinOf(find(id)); }
+    function setKids(id, age) {
+        var p = find(id);
+        if (!p) { return false; }
+        if (KIDS_AGES.indexOf(+age) !== -1) { p.kids = +age; } else { delete p.kids; delete p.unrated; }
+        return save();
+    }
+    function setUnrated(id, v) { var p = find(id); if (!p) { return false; } if (v === 'allow') { p.unrated = 'allow'; } else { delete p.unrated; } return save(); }
+    // A grown-up: a profile that isn't a Kids one, with a PIN. grownUpPin(pin, but): one of theirs
+    // (but: not that profile's — a forgotten PIN cleared with another grown-up's).
+    function grownUps() { return _data ? _data.list.filter(function (p) { return !kidsOf(p) && pinOf(p); }) : []; }
+    function grownUpPin(pin, but) { return grownUps().some(function (p) { return p.id !== but && checkPin(p.id, pin); }); }
+    // The parental PIN (one for the TV, Settings › Profiles): what a Kids profile's limits answer to —
+    // a title over the limit opened, its Settings, any change to a Kids profile. Kept as a hash too.
+    function parentalHash(pin) { return pinHash('parental', pin); }
+    function hasParental() { return !!(_data && typeof _data.parental === 'string' && /^[0-9a-f]{8}$/.test(_data.parental)); }
+    function checkParental(pin) { return hasParental() && goodPin(pin) && _data.parental === parentalHash('' + pin); }
+    function setParental(pin) {
+        if (!_data || (pin && !goodPin(pin))) { return false; }
+        if (pin) { _data.parental = parentalHash('' + pin); } else { delete _data.parental; }
+        return save();
+    }
+    // Who may change a profile's PIN, delete it: its own PIN, the parental PIN, or another
+    // grown-up's (a forgotten PIN).
+    function canManage(id, pin) { return checkPin(id, pin) || checkParental(pin) || grownUpPin(pin, id); }
+    // The value of a profile's own key in every other profile (IPTV: a playlist another profile
+    // still has keeps its channels).
+    function inOthers(k) {
+        var out = [];
+        if (!_data) { return out; }
+        _data.list.forEach(function (p) {
+            if (p.slot === _slot) { return; }
+            try { var v = window.localStorage.getItem(keyFor(p.slot, k)); if (v !== null) { out.push(JSON.parse(v)); } } catch (e) {}
+        });
+        return out;
+    }
     // A profile's picture (Settings › Profiles › Picture): a small JPEG as a data: link (made
     // PIC_PX square by the app or the phone), PIC_MAX characters at most; '' none.
     var PIC_MAX = 120000;
@@ -149,7 +225,7 @@ var Profiles = (function () {
     // order, its settings and its media server sign-ins (not its history, nor its Trakt or Stremio
     // account, nor a server's device id).
     var COPY = ['addons', 'addonsoff', 'addonorigin', 'aiomanager', 'feeds', 'searchfeeds', 'sourcefeeds', 'ranking', 'youtube', 'prefs',
-        'subcfg', 'audiocfg', 'playercfg', 'jellyfin.servers', 'jellyfin.libs', 'plex.servers', 'plex.libs'];
+        'subcfg', 'audiocfg', 'playercfg', 'jellyfin.servers', 'jellyfin.libs', 'plex.servers', 'plex.libs'].concat(IPTV_OWN.filter(function (k) { return k !== 'iptv.last'; }));
     function copyInto(toSlot, fromSlot) {
         var n = 0;
         COPY.forEach(function (k) {
@@ -180,7 +256,12 @@ var Profiles = (function () {
         key: key, keyFor: keyFor, isTv: isTv, slotOf: slotOf,
         slot: function () { return _slot; },
         list: list,
-        active: function () { var a = active(); return a ? { id: a.id, name: a.name, color: a.color, slot: a.slot, pic: picOf(a) } : null; },
+        active: function () { var a = active(); return a ? pub(a) : null; },
+        KIDS_AGES: KIDS_AGES, setPin: setPin, checkPin: checkPin, hasPin: hasPin, setKids: setKids, setUnrated: setUnrated,
+        hasGrownUps: function () { return grownUps().length > 0; }, grownUpPin: grownUpPin,
+        hasParental: hasParental, checkParental: checkParental, setParental: setParental, canManage: canManage,
+        anyKids: function () { return !!(_data && _data.list.some(function (p) { return kidsOf(p); })); }, inOthers: inOthers, IPTV_OWN: IPTV_OWN,
+        kids: function () { return kidsOf(active()); },
         count: function () { return _data ? _data.list.length : 1; },
         justSwitched: justSwitched,
         ask: function () { return !!(_data && _data.list.length > 1 && _data.ask !== false); },

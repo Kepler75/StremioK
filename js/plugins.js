@@ -117,7 +117,11 @@ var Plugins = (function () {
                 if (p.error) { failed++; return was || null; }
                 if (!was) { added++; } else if (was.hash !== p.hash) { changed++; }
                 delete _fetched[CODE + rid + '.' + p.id];
-                writes.push(U.bigStore.set(CODE + rid + '.' + p.id, p.code).then(function (ok) { if (!ok) { unsaved++; } }));   // (not kept: downloaded again when it's needed)
+                // only an on plugin's code kept on the TV (Tizen 3's database holds under 8 MB: three
+                // repositories' worth of plugins filled it); an off one's read for its hash, then
+                // dropped — downloaded again when it's turned on (setPlugin)
+                if (was && was.on) { writes.push(U.bigStore.set(CODE + rid + '.' + p.id, p.code).then(function (ok) { if (!ok) { unsaved++; } })); }   // (not kept: downloaded again when it's needed)
+                else { writes.push(U.bigStore.remove(CODE + rid + '.' + p.id)); }
                 return { id: p.id, name: p.name, version: p.version, file: p.file, types: p.types, on: !!(was && was.on), size: p.size, hash: p.hash, authorOff: !!p.authorOff };   // (authorOff: its repository marks it off, often as broken)
             }).filter(Boolean);
             return Promise.all(writes).then(function () {
@@ -128,7 +132,7 @@ var Plugins = (function () {
                 s2.repos.push(repo);
                 save(s2);
                 reloadAddons();
-                if (unsaved) { U.log('plugins', '“' + repo.name + '”: the TV’s database didn’t keep the code of ' + unsaved + ' of ' + plugins.length + ' plugins (downloaded again when needed)'); }
+                if (unsaved) { U.log('plugins', '“' + repo.name + '”: the TV’s database didn’t keep the code of ' + unsaved + ' of ' + plugins.filter(function (q) { return q.on; }).length + ' plugins turned on (downloaded again when needed)'); }
                 return { repo: repo, added: added, changed: changed, failed: failed, unsaved: unsaved };
             });
         });
@@ -149,12 +153,32 @@ var Plugins = (function () {
         save(s);
         reloadAddons();
     }
+    // On: its code downloaded and kept now (so it's ready for the first title); off: dropped.
     function setPlugin(repoId, pluginId, on) {
-        var s = state();
-        s.repos.forEach(function (r) { if (r.id === repoId) { r.plugins.forEach(function (p) { if (p.id === pluginId) { p.on = !!on; } }); } });
+        var s = state(), hit = null;
+        s.repos.forEach(function (r) { if (r.id === repoId) { r.plugins.forEach(function (p) { if (p.id === pluginId) { p.on = !!on; hit = { repo: r, p: p }; } }); } });
         save(s);
         reloadAddons();
+        if (!hit) { return; }
+        var key = CODE + repoId + '.' + pluginId;
+        if (on) { codeOf(hit).then(null, function (e) { U.log('plugins', hit.p.name + ': ' + ((e && e.message) || 'its code didn’t come')); }); }
+        else { delete _fetched[key]; U.bigStore.remove(key); }
     }
+    // Plugin code the TV keeps for no plugin turned on (kept by versions before 2.4.15 for every
+    // plugin in a repository, or a repository's since gone): cleared, once StremioK has started.
+    function tidyCode() {
+        if (!U.bigStore || !U.bigStore.keys) { return Promise.resolve(0); }
+        var want = {};
+        enabledPlugins().forEach(function (x) { want[CODE + x.repo.id + '.' + x.p.id] = true; });
+        return U.bigStore.keys().then(function (ks) {
+            var gone = (ks || []).filter(function (k) { return k.indexOf(CODE) === 0 && !want[k]; });
+            return Promise.all(gone.map(function (k) { delete _fetched[k]; return U.bigStore.remove(k); })).then(function () {
+                if (gone.length) { U.log('plugins', 'Cleared the code of ' + gone.length + ' plugins not turned on from the TV’s database (downloaded again if one is turned on)'); }
+                return gone.length;
+            });
+        }, function () { return 0; });
+    }
+    if (typeof window !== 'undefined' && window.setTimeout) { window.setTimeout(function () { tidyCode(); }, 20000); }
 
     // ---- The Workers: AT_ONCE on a TV with the WebAssembly runtime (each runs one plugin at a
     // time: a slow plugin no longer holds up the next), one on older TVs (the plain-JavaScript
@@ -375,5 +399,5 @@ var Plugins = (function () {
 
     return { supported: supported, isEnabled: isEnabled, setEnabled: setEnabled, repos: repos, addRepo: addRepo, refreshRepo: refreshRepo, removeRepo: removeRepo,
         setPlugin: setPlugin, addressProblem: addressProblem, manifestUrl: manifestUrl, streams: streams, synthAddon: synthAddon, hasSources: hasSources,
-        toSource: toSource, workerFile: workerFile, experimental: experimental, slower: legacy, MAX_REPOS: MAX_REPOS };
+        toSource: toSource, tidyCode: tidyCode, workerFile: workerFile, experimental: experimental, slower: legacy, MAX_REPOS: MAX_REPOS };
 })();

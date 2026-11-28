@@ -19,9 +19,10 @@ Ordering a list: see [Lists you put in order](USER-GUIDE.md#lists-you-put-in-ord
   [Formats](#formats), [Private viewing](#private-viewing)
 - [Appearance](#appearance)
 - [Home](#home)
-- [Diagnostics](#diagnostics): [Logs](#logs), [Storage](#storage),
+- [Diagnostics](#diagnostics): [Logs](#logs), [Storage](#storage), [Speed test](#speed-test),
   [Installed apps](#installed-apps), [TV guide matches](#tv-guide-matches)
 - [Profiles](#profiles)
+- [About](#about)
 
 ## Content
 
@@ -82,7 +83,7 @@ Your M3U playlists: *Add playlist*, *Add Xtream account* (server, username, pass
 it for *Format*: **MPEG-TS** or HLS), *Add Stalker portal* (its address and MAC address), ▲ / ▼ to order
 them, ↻ to download one again, and OK on one for *Rename*, *Turn off* /
 *Turn on*, *Edit link*, *Guide link* (empty: its own), *Channel groups*, *Remove*; Xtream:
-*Live TV only*, *Catch-up time*. Each says whether its guide was read. See [IPTV and radio](USER-GUIDE.md#iptv-and-radio).
+*Live TV only*, *Catch-up time*, *One stream at a time*, *Guide time*. Each says whether its guide was read. See [IPTV and radio](USER-GUIDE.md#iptv-and-radio).
 
 | Setting | Choices | What it does |
 |---------|---------|--------------|
@@ -91,7 +92,7 @@ them, ↻ to download one again, and OK on one for *Rename*, *Turn off* /
 | *Stalker channels* | **First 100 pages**, Whole portal | How much of a portal is read (100 pages: about 1,400). *Whole portal*: minutes each ↻; a portal may block such a MAC. *Channel groups*: only those. |
 | *Stalker films and series* | **Kept 10 minutes**, Kept 5 minutes, Off | How long a portal's row, category or search is kept. |
 | *Channel list ›* *Merge duplicate channels* | **Off**, On: each copy a source, On: the best copy at once | One tile per channel listed twice or more: copies as sources, best first, or the best at once (the next if it fails). |
-| *Channel list ›* *Countries first* | **None**, your list | These countries' groups (UK, US, DE… or names) first, in order. |
+| *Channel list ›* *Countries first* | **None**, your list | These countries' (UK, US…) or first words' (VIP) groups first. |
 | *Channel list ›* *Hide channels with these words* | **None**, your list | Left out when its name or group has one; adult words suggested. |
 | *TV guide ›* *Extra TV guides* | **None**, epgshare01's by country, a link | Up to 6, for channels your playlists' guides leave empty. |
 | *TV guide ›* *TV guide names* | **As written**, Also other forms | Other forms: "Canal Telefé (Argentina)" is Telefe; a tag like "ENT\|" is left out. |
@@ -222,6 +223,7 @@ Variants (*Spanish (Latin America)*, *English (UK)*…), here and in Audio: thei
 | *Time shown* | **The length, and when it ends**, What's left, Both, Just the time of day | What's left: −42:10 on the bar. |
 | *Progress bar on screen* | **4 seconds**, 8 seconds, Always | |
 | *Clock on screen* | **With the progress bar**, 8 seconds, Always | Time of day, top right. |
+| *While paused* | **The progress bar**, The title's details too | Logo, episode, synopsis, time left |
 
 ### Live TV
 
@@ -306,11 +308,11 @@ them.
 | Setting | Choices | What it does |
 |---------|---------|--------------|
 | *Language* | **Automatic** (the TV's; English where StremioK was already in use), English, or another language | Menus, buttons and messages; StremioK restarts in it. Titles and synopses come from your addons. |
-| *Look* | Classic, **Modern** | Modern: big backdrops, logos, rounder posters. |
+| *Look* | Classic, **Modern**, Cinema, Stage, Glass | Modern: big backdrops, logos. Cinema: full-screen artwork, low rows. Stage: details beside the poster. Glass: frosted panels (Tizen 6). |
 | *Menu* | **Top**, Side | Side: on the left. |
 | *Effects* | **Auto (by the TV)**, Light, Full | Modern's blur, fades and motion. Auto: on from Tizen 6 (2021 TVs), off on older ones, where they'd slow it. |
 | *Background* | Black, **Dark**, Light Gray, White | The light ones have dark text; the player keeps its dark controls. |
-| *Accent color* | **Indigo**, and nine others | |
+| *Accent color* | **Indigo**, nine others, From the artwork (the focused title's) | |
 | *Zoom* | **100%**, 110%, 120%, 130%, 140% | Everything bigger; subtitles keep theirs. |
 | *Clock correction* | **Off**, 1 hour back, 1 hour ahead | Moves times shown ([why](TROUBLESHOOTING.md#home)). |
 | *Poster orientation* | **Portrait**, Landscape | |
@@ -318,14 +320,24 @@ them.
 | *Watched titles* | **Show**, Dim, Hide | Ticked (✓), dimmed too, or left out of Home's and Discover's rows (not Continue Watching). |
 | *Hide spoilers* | **Off**, Pictures, Pictures and synopses | Blurs the stills of episodes you haven't watched (and hides their synopses). |
 
+**Screen protection** (a page of its own, from Appearance):
+
+| Setting | Choices | What it does |
+|---------|---------|--------------|
+| *Dim the screen after* | **Off**, 5, 10, 20, 30 minutes | No key, no video playing; any key wakes it. |
+| *Dim to* | 50%, **70%**, 90% darker, Black | |
+| *Move still parts of the screen* | **Off**, On (OLED TVs) | Everything moves 2 px a minute. |
+
 ## Home
 
 | Setting | Choices | What it does |
 |---------|---------|--------------|
-| *Start on* | **Watching** (Continue Watching), any Home tab, Last IPTV / Guide channel | The tab StremioK opens on (the Guide once its guide is read; Watching for a hidden tab), or the last channel playing. |
-| *IPTV tab* | **Rows**, Channel browser, with preview | The IPTV tab as rows, or a browser: groups, channels, now and next; with preview, the focused channel plays in a box. |
-| *Titles in a Home row* | **30**, 50, 100, 200, Unlimited | Per Home row (catalogs, IPTV groups). More load slower; with *Unlimited* an addon may refuse so many requests. ★ Favorites shows all. |
-| *Home bar preview* | **Most recent first**, As in Watching, Off | Continue Watching on the TV's home bar (StremioK on it: Apps › StremioK › *Add to Home*): up to 8 tiles. Sideloaded app, Tizen 4 and later. |
+| *Start on* | **Watching** (Continue Watching), any Home tab, Last IPTV / Guide channel | The tab StremioK opens on (the Guide once its guide is read; Watching for a hidden tab), or the last channel. |
+| *IPTV tab*, *Sports tab*, *Radio tab* | **Rows**, Channel browser, with preview | A browser: groups, channels, now and next; preview: the focused one plays in a box. |
+| *Sports and Radio* | **Own tabs**, inside IPTV | Inside: TV, Sports, Radio. |
+| *Titles in a Home row* | **30**, 50, 100, 200, Unlimited | Per Home row. More load slower; *Unlimited*: an addon may refuse. ★ Favorites shows all. |
+| *Library under Continue Watching* | **On**, Off | Your Stremio and Nuvio Libraries. |
+| *Home bar preview* | **Most recent first**, As in Watching, Off | Continue Watching on the TV's home bar (Apps › StremioK › *Add to Home*): up to 8 tiles. Tizen 4 on. |
 | *Menu ›* | ⇈ ▲ ▼ ⇊, OK to show or hide | The top menu's order between Watching (first) and Settings (last), and which Home tabs show. Discover and Search always show. |
 | *Home feeds ›* | ▲ / ▼, OK to show or hide | The order of the Home rows, and which show. |
 | *Search results ›* | ▲ / ▼, OK to show or hide | The same for Search's rows; a hidden one isn't asked. |
@@ -333,7 +345,7 @@ them.
 ## Diagnostics
 
 The Diagnostics page also says how StremioK was installed (sideloaded `.wgt` or TizenBrew) and
-whether its YouTube service is running. Nothing in Diagnostics leaves the TV.
+whether its YouTube service is running. Nothing here leaves the TV.
 
 ### Logs
 
@@ -354,6 +366,10 @@ with its last steps. *Startup* shows how long this launch and the one before too
 | *Tidy up the TV's database* | | Gives back the space of old versions the TV hasn't cleared out. |
 | *Clear saved copies* | | Deletes copies that can be made again (Home rows, playlists, TV guides, Xtream lists, the USB index). |
 
+### Speed test
+
+Ten seconds of Cloudflare downloads: the speed, and how big a film or episode plays well.
+
 ### Installed apps
 
 The TV's apps with their IDs (hidden system apps on request). OK on one opens it: a check of
@@ -371,7 +387,11 @@ See the user guide's [Profiles](USER-GUIDE.md#profiles).
 
 | Setting | Choices | What it does |
 |---------|---------|--------------|
-| Each profile | *Switch to it*, *Rename*, *Color*, *Picture*, *Delete* | Picture: from your phone. Delete: not the one in use. |
+| Each profile | *Switch to it*, *Rename*, *Color*, *Picture*, *PIN*, *Kids profile*, *Delete* | Kids: up to 7, 10, 13 or 16; unrated: blocked or allowed. |
 | *+ Add a profile* | a copy, empty, a Stremio account, a Nuvio account's profile | Up to 5. Nuvio: kept in step, Library too. |
 | *Import profiles from Nuvio* | its profiles, ticked | Once: addons, watched marks, recent progress. |
 | *When StremioK opens* | **Ask who's watching**, the last profile used, always one | |
+
+## About
+
+Versions, updating, changes; *New version notices* (**On**, Off).

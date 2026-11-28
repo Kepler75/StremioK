@@ -400,8 +400,32 @@ var PlayerParts = {};
         var left = !S.isLive && S.dur > 0 ? S.dur - S.cur : 0;
         if (left > 30 && timeShown() !== 'left' && timeShown() !== 'clock') { ck.appendChild(U.el('div', 'osd-ends', U.t('Ends {time}', { time: clock(Date.now() / 1000 + left / (S.speed || 1)) }))); }
     }
+    // While paused (Settings › Playback › Player screen › While paused: The title's details): the
+    // title (its logo when it has one), the episode, the synopsis and the time left, over the
+    // paused picture; ctx.info from the title page (view-detail's pauseInfo). Not for live.
+    function renderPause() {
+        var el = U.byId('osd-pause');
+        if (!el) { return; }
+        var info = S.ctx && S.ctx.info, on = !!(info && S.active && !S.isLive && P.playerCfg().pause === 'details' && isPaused() && S.playStarted);
+        el.className = on ? '' : 'hidden';
+        if (!on) { if (el.__for) { U.clear(el); el.__for = null; } return; }
+        var key = S.ctx.id + '|' + Math.round(S.cur / 60);
+        if (el.__for === key) { return; }
+        el.__for = key;
+        U.clear(el);
+        if (info.logo) { var img = U.el('img', 'op-logo'); img.onerror = function () { img.parentNode && img.parentNode.replaceChild(U.el('div', 'op-title', info.title || ''), img); }; img.src = info.logo; el.appendChild(img); }
+        else if (info.title) { el.appendChild(U.el('div', 'op-title', info.title)); }
+        if (info.line) { el.appendChild(U.el('div', 'op-line', info.line)); }
+        if (info.overview) { el.appendChild(U.el('div', 'op-text', info.overview)); }
+        if (S.dur > 0) {
+            var left = Math.max(0, S.dur - S.cur);
+            el.appendChild(U.el('div', 'op-time', U.t('{time} left', { time: U.fmtTime(left) }) + '   ·   ' + U.t('Ends {time}', { time: clock(Date.now() / 1000 + left / (S.speed || 1)) })));
+        }
+    }
+    P.renderPause = renderPause;
     function renderOSD() {
         U.byId('osd-title').textContent = S.ctx ? S.ctx.name : '';
+        renderPause();
         var ck = U.byId('osd-clock');   // (the time of day, top right while the bar is on screen)
         if (ck) { fillClock(ck); }
         renderTags();
@@ -484,7 +508,8 @@ var PlayerParts = {};
     // is what's learned from it (s.stream, through ctx.learnFor); the title, its episodes and
     // whether it's private stay.
     var SOURCE_FIELDS = ['url', 'variantUrl', 'initialQualityHeight', 'yt', 'ytLang', '_headers', 'localSubs', 'localFile', 'subExtra', 'sourceSubs', 'formatInfo', 'onStarted', 'onFailed', 'stream',
-        '_reported', 'fromStart', 'resumeSec', 'switching', 'viaService', '_relay', '_relayFor', '_relayCc', '_relayFix', '_ownUrl', '_av', '_played', '_svcTried', '_svcRetry', '_gaveUp'];   // (_ownUrl: each copy its own link, see formatStart; _played: this source has played a second, reloads or not)
+        '_reported', 'fromStart', 'resumeSec', 'switching', 'viaService', '_relay', '_relayFor', '_relayCc', '_relayFix', '_ownUrl', '_av', '_played', '_svcTried', '_svcRetry', '_gaveUp',
+        '_blank', '_blankOf', '_blankChecked', '_audioOrder', '_sub2'];   // (_ownUrl: each copy its own link, see formatStart; _played: this source has played a second, reloads or not; _blank…: Leave out other subtitle tracks, each file its own — the next source read anew)
     // keep: a source that didn't start gives way to the next (nextSourceOnFail): the same place to
     // resume, and Play from the start as it was.
     function replaceSource(s, keep) {
@@ -514,7 +539,7 @@ var PlayerParts = {};
     // asked once for the source as it opens, never for a list of them; the last MI_KEEP kept.
     // S.mi: the answer for what's playing, else null (not asked yet, not read, or not a file:
     // HLS, DASH, YouTube, a live channel, a trailer).
-    var MI_KEEP = 40, _miSeen = U.lru(MI_KEEP), _miLook = null;
+    var MI_KEEP = 40, _miSeen = U.lru(MI_KEEP), _miLook = null, _miFlight = {};   // (_miFlight: a read under way, by its key: fileInfoAsk)
     function fileInfoAsk(ctx, force) {
         if (!ctx || ctx.yt || ctx.trailer || S.isLive) { return null; }
         // (Settings › Playback › Seeking & buffering › Read the file's details: a USB drive's only
@@ -531,7 +556,17 @@ var PlayerParts = {};
         if (ctx.formatInfo && ctx.formatInfo.container === 'hls') { return null; }
         if (typeof YTPlay === 'undefined' || !YTPlay.mediaInfo || YTPlay.installMode() === 'browser') { return null; }
         var lan = typeof Stremio !== 'undefined' && Stremio.getPrefs ? !!Stremio.getPrefs().allowLocal : false;
-        return { key: 'link:' + url.split(/[?#]/)[0] + ':' + (size || url), ask: function (c) { return YTPlay.mediaInfo(url, U.sanitizeHeaders(ctx._headers), lan, c).then(function (m) { return miReal(ctx, m, size); }); } };   // (the link without its query, and the file's size: a new token, the same file)
+        var key = 'link:' + url.split(/[?#]/)[0] + ':' + (size || url);   // (the link without its query, and the file's size: a new token, the same file)
+        return { key: key, ask: function (c) {
+            // (one read a file at a time: Leave out's before it starts and Read the file's details' as it
+            // plays asked the same at once — three requests to the host with the link check, one
+            // refused or too slow, seen on the 2017 TV; the second waits for the first's answer)
+            var f = _miFlight[key];
+            if (f) { return f; }
+            f = _miFlight[key] = YTPlay.mediaInfo(url, U.sanitizeHeaders(ctx._headers), lan, c).then(function (m) { return miReal(ctx, m, size); });
+            f.then(function () { if (_miFlight[key] === f) { delete _miFlight[key]; } }, function () { if (_miFlight[key] === f) { delete _miFlight[key]; } });
+            return f;
+        } };
     }
     // What the host sent may not be the file: a debrid service that refuses a request (too many
     // at once, say) can answer with a short stand-in clip instead (Real-Debrid: an 8 s, 0.4 MB
@@ -578,6 +613,7 @@ var PlayerParts = {};
     // the player shows (its tags, Stream info) and what Formats learns from it are the file's.
     function fileInfoIn(ctx, mi) {
         S.mi = mi;
+        if (P.subsMiIn) { setTimeout(function () { if (S.ctx === ctx && S.active) { P.subsMiIn(); } }, 0); }   // (the file's tracks known, however they were read: a built-in second subtitle may be one of them — a network folder's file too)
         if (typeof Stremio !== 'undefined' && Stremio.withFileInfo) { ctx.formatInfo = Stremio.withFileInfo(ctx.formatInfo || (Stremio.streamInfo ? Stremio.streamInfo({ url: ctx.url, name: ctx.name }) : null), mi); }
         if (!osdHidden()) { renderOSD(); }
     }
@@ -589,18 +625,28 @@ var PlayerParts = {};
         var what = P.fileSummary(S.mi);
         return what ? U.t('This TV didn’t play this file: {what}', { what: what }) : why;
     }
-    P.miPending = function () { return !!_miLook && !_miLook.cancelled && !S.mi; };
+    P.miPending = function () { return !S.mi && ((!!_miLook && !_miLook.cancelled) || (!!_miBlank && _miBlank.ctx === S.ctx && !_miBlank.look.cancelled)); };
     P.fileInfoFor = function (ctx) { var j = fileInfoAsk(ctx); return j ? _miSeen.get(j.key) || null : null; };
 
     function play(ctx, onExit) {
+        // A Kids profile: a film or a series over its age limit (or with no rating, while those are
+        // blocked) isn't played from anywhere — a title page says why and offers the parental PIN
+        // (view-detail.js ageGate); this is the net under every other way in. Not known yet: asked
+        // first.
+        var age = ctx && !ctx.preview && !ctx.localFile && !ctx.yt && typeof Stremio !== 'undefined' && Stremio.ageVerdict ? Stremio.ageVerdict(ctx.type, ctx.id) : 'ok';   // (your own files, YouTube: no limit)
+        if (age === 'ask') { Stremio.ageRating(ctx.type, ctx.id).then(function () { if (Stremio.ageVerdict(ctx.type, ctx.id) !== 'ask') { play(ctx, onExit); } }); return; }
+        if (age !== 'ok') { U.toast(U.t('Not for this profile: open the title to unlock it with the parental PIN'), 5000); U.log('kids', 'Kept from playing ' + (ctx.name || ctx.id) + ': ' + (age.why === 'unrated' ? 'no age rating' : 'rated ' + age.rating)); return; }
         // Replacing a YouTube stream that's playing (CH+/CH− to the next channel): the TV's
         // player can freeze on an open straight after closing it, so settle first (startAV).
-        var settle = (S.active && S.ctx && S.ctx.yt) ? true : (S.active && S.isLive && S.ctx && !S.ctx.trailer) ? LIVE_SETTLE_MS : 0;   // (a live channel replaced, CH+/CH−: stopped, then a short wait, or this TV can freeze the picture)
+        var settle = (S.active && S.ctx && S.ctx.yt) ? true : (S.active && S.isLive && S.ctx && !S.ctx.trailer) ? LIVE_SETTLE_MS : 0;
+        if (settle === LIVE_SETTLE_MS && oneStreamSwitch(S.ctx, ctx)) { settle = ONE_CONN_MS; }   // (a one-stream account: its provider lets the last channel go first)   // (a live channel replaced, CH+/CH−: stopped, then a short wait, or this TV can freeze the picture)
         // (CH+ / CH− from behind the menus: the next channel stays behind them; anything else full screen)
         var stayBehind = !!(S.active && S.behind && _stayBehind > Date.now());
         _stayBehind = 0;
         if (S.behind) { S.behind = false; behindLook(false); }
         if (S.pip) { pipClosed(false); }   // (a preview replaced: by another, or by what's opened)
+        // (the IPTV channel playing, replaced by another: the last channel, for 0 / PRE-CH)
+        if (S.active && S.isLive && S.ctx && ctx && S.ctx.id !== ctx.id && /^iptv:/.test(S.ctx.id || '') && /^iptv:/.test(ctx.id || '')) { _lastLive = S.ctx.id; }
         if (S.ctx !== ctx) { stopLiveLook(); }   // (another channel: the look at the one before stopped)
         stopFileLook();
         S.ctx = ctx; _onExit = onExit;
@@ -652,6 +698,7 @@ var PlayerParts = {};
         engineFor(ctx);   // (the TV's player, or a ClearKey channel's own: see startShaka)
         linkCheck(ctx);   // (meanwhile: a dead link or a web page given up on at once)
         // (a TorrServer torrent that doesn't say which of its files: its file list asked for first)
+        ctx._delay = canDelay(ctx) ? savedDelay(ctx) : 0;   // (this title's Audio delay, kept)
         var go = function () { blankBefore(ctx, function () {
             if (ctx._gaveUp) { return; }   // (its link found dead meanwhile: linkCheck)
             var bj = !ctx._blank && fileInfoAsk(ctx, true), bmi = bj && _miSeen.get(bj.key);   // (its tracks known: see blankFits)
@@ -839,11 +886,25 @@ var PlayerParts = {};
     // settle: a re-open of what's playing (a quality switch, or its retry). This TV's player
     // tends to fail the first open straight after closing a playing stream (YouTube
     // especially), so stop it properly and give it a moment before opening again.
-    var SETTLE_MS = 300, LIVE_SETTLE_MS = 120;
+    var SETTLE_MS = 300, LIVE_SETTLE_MS = 120, ONE_CONN_MS = 2000, _lastLive = '';
+    P.lastLive = function () { return _lastLive; };
+    P.oneStreamSwitch = function (a, b) { return oneStreamSwitch(a, b); };
+    // Two channels of one playlist whose account allows one stream at a time (IPTV.oneConn): the
+    // second opened ONE_CONN_MS after the first stopped, or the provider refuses it (still counting
+    // the first). Another account's, or anything else: as usual.
+    function oneStreamSwitch(was, next) {
+        if (!was || !next || typeof IPTV === 'undefined' || !IPTV.oneConn || !IPTV.channelPlaylist) { return false; }
+        var a = IPTV.channelPlaylist(was.parent || was.id), b = IPTV.channelPlaylist(next.parent || next.id);
+        return !!a && a === b && IPTV.oneConn(a);
+    }
     // A file on a USB drive over 2 GB: through StremioK's service (LocalMedia.openUrl), the
     // only way the 2017 TV's player jumps in one.
+    var NET_FILE = /^http:\/\/(localhost|127\.0\.0\.1):\d+\/net\/[0-9a-f]{32}\/f\?/;   // (a network folder's file through the service)
     function opened(url) {
-        return (typeof LocalMedia !== 'undefined' && LocalMedia.openUrl) ? LocalMedia.openUrl(url, S.ctx && S.ctx.localFile && S.ctx.localFile.size) : url;
+        var u = (typeof LocalMedia !== 'undefined' && LocalMedia.openUrl) ? LocalMedia.openUrl(url, S.ctx && S.ctx.localFile && S.ctx.localFile.size) : url;
+        // (a network folder's file through the service, a built-in second subtitle asked for: its track on the link, #37)
+        if (S.ctx && S.ctx.localFile && S.ctx._sub2 >= 0 && NET_FILE.test('' + u)) { u = ('' + u).replace(/&sub2=\d+/, '') + '&sub2=' + S.ctx._sub2; }
+        return u;
     }
     function startAV(url, settle) {
         url = (S.ctx && S.ctx._relay && S.ctx._relayFor === url) ? S.ctx._relay : opened(url);   // (a live channel's sound repacked: see liveCheck)
@@ -1398,8 +1459,9 @@ var PlayerParts = {};
             if ((S.speed || 1) !== 1) { applySpeed(true); }   // (the TV's player can go back to 1× after a pause)
         } else { S.videoEl.play(); }
         screenSaver(false);
+        renderPause();
     }
-    function pause_() { _pausedOnce = true; _pausedSince = Date.now(); jfTell('pause'); if (useAV) { try { avplay.pause(); } catch (e) {} } else { S.videoEl.pause(); } screenSaver(true); }
+    function pause_() { _pausedOnce = true; _pausedSince = Date.now(); jfTell('pause'); if (useAV) { try { avplay.pause(); } catch (e) {} } else { S.videoEl.pause(); } screenSaver(true); setTimeout(renderPause, 50); }
 
     // The TV's screensaver stays off while a video plays and is allowed again when it's
     // paused or stopped. No-op where the Samsung appcommon API isn't available.
@@ -1456,7 +1518,7 @@ var PlayerParts = {};
     // Never. A file whose tracks are known plays through it from the start in the first three.
     // Kept: your subtitle languages' tracks (a choice made for the title first), BLANK_KEEP at
     // most; with none to keep, its first track. Not USB files, network folders, YouTube, DRM or live.
-    var BLANK_MIN = 5, BLANK_KEEP = 4, BLANK_ASK_MS = 6000, BLANK_ASK_OLD_MS = 10000, _blankAsk = null;
+    var BLANK_MIN = 5, BLANK_KEEP = 4, BLANK_ASK_MS = 6000, BLANK_ASK_OLD_MS = 10000, _blankAsk = null, _miBlank = null;
     // (a Tizen 3 / 4 TV: 10 s — there it's what keeps a file with many tracks from breaking up, and
     // a slow host took 4.6 s for #30's 50-track file, close to 6)
     function blankAskMs() { return P.oldPlayer && P.oldPlayer() ? BLANK_ASK_OLD_MS : BLANK_ASK_MS; }
@@ -1510,7 +1572,11 @@ var PlayerParts = {};
         });
         return out;
     }
-    function setBlank(ctx, mi) { ctx._blank = blankKeep(ctx, mi); ctx._blankOf = mi.subs.length; ctx._audioOrder = audioOrder(ctx, mi); }
+    function setBlank(ctx, mi) {
+        ctx._blank = blankKeep(ctx, mi); ctx._blankOf = mi.subs.length; ctx._audioOrder = audioOrder(ctx, mi);
+        var s2 = P.sub2For ? P.sub2For(mi) : -1;
+        if (s2 >= 0 && ctx._sub2 === undefined) { ctx._sub2 = s2; }   // (a built-in second subtitle: its text kept in the same go, #37)
+    }
     // Always / More than 5: an MKV's tracks read before it starts (when not known yet); then(): on.
     function blankBefore(ctx, then) {
         var mode = P.playerCfg().blank;
@@ -1522,12 +1588,101 @@ var PlayerParts = {};
         if (!S.behind) { spinner(true, READING_HEADERS); }   // (what it waits for now: the file's tracks, not the stream)
         function on(m) {
             if (done) { return; } done = true;
-            if (m && m.container) { _miSeen.set(job.key, m); }
             if (S.ctx === ctx && S.active && !ctx._gaveUp) { if (!S.behind) { spinner(true, U.t('Opening stream…')); } then(); }
         }
-        job.ask(look).then(on, function (e) { if (!done && stillOn(ctx)) { U.log('player', 'The file\'s tracks couldn\'t be read: ' + whyRead(ctx, e)); } on(null); });
-        setTimeout(function () { if (!done && stillOn(ctx)) { U.log('player', 'The file\'s tracks couldn\'t be read: ' + whyRead(ctx, { message: 'timed out' }) + ' (' + (blankAskMs() / 1000) + ' s)'); } look.cancel(); on(null); }, blankAskMs());
+        // (its answer kept whenever it comes: in time, the relay leaves the others out; later, it
+        // still names the built-in tracks — a 2017 TV states no language for them — and a subtitle
+        // in your language, the variant chosen first, waits for it rather than taking an addon's
+        // file: P.miPending)
+        var late = _miBlank = { ctx: ctx, look: look };
+        function kept(m) {
+            if (_miBlank === late) { _miBlank = null; }
+            if (m && m.container) { _miSeen.set(job.key, m); if (S.ctx === ctx && S.active && !S.mi) { fileInfoIn(ctx, m); } }
+            if (done && P.subsMiIn && S.ctx === ctx && S.active) { P.subsMiIn(); }
+            // (late, after it opened straight from the server: through the service now, where it is,
+            // its other subtitle tracks left out — a slow host's header no longer means never)
+            if (done && m && m.container && S.ctx === ctx && S.active && !ctx._gaveUp && !ctx._relay && !ctx._blank && blankFits(ctx, m)) {
+                U.log('player', 'The file\'s tracks came in late: playing on through StremioK\'s service from ' + U.fmtTime(S.cur) + ' (' + whyLate(ctx) + ')');
+                reopenBlank(ctx, m, S.cur);
+            }
+        }
+        job.ask(look).then(function (m) { kept(m); on(m); }, function (e) { if (!done && stillOn(ctx)) { U.log('player', 'The file\'s tracks couldn\'t be read: ' + whyRead(ctx, e)); } kept(null); on(null); });
+        setTimeout(function () { if (!done && stillOn(ctx)) { U.log('player', 'The file\'s tracks couldn\'t be read: ' + whyRead(ctx, { message: 'timed out' }) + ' (' + (blankAskMs() / 1000) + ' s; kept if it comes later)'); } on(null); }, blankAskMs());
     }
+    // Audio delay (the player's menu › Audio delay): an MKV played through StremioK's service with its
+    // sound's blocks moved by that many ms (the service's mkvBlanker: the TV's player has no delay of
+    // its own). Kept per title (its id; a series': each episode its own). Not live, YouTube, USB.
+    var DELAY_KEY = 'stremiok.audiodelay', DELAY_KEEP = 300, DELAY_STEP = 20, DELAY_MAX = 500;
+    function savedDelay(ctx) { var all = U.store.get(DELAY_KEY, {}) || {}, v = ctx && all[ctx.id]; return typeof v === 'number' && v >= -DELAY_MAX && v <= DELAY_MAX ? v : 0; }
+    function saveDelay(ctx, ms) {
+        var all = U.store.get(DELAY_KEY, {}) || {};
+        delete all[ctx.id];
+        if (ms) { all[ctx.id] = ms; }
+        var ks = Object.keys(all);
+        if (ks.length > DELAY_KEEP) { ks.slice(0, ks.length - DELAY_KEEP).forEach(function (k) { delete all[k]; }); }
+        U.store.set(DELAY_KEY, all);
+    }
+    function canDelay(ctx) {
+        if (!ctx || !useAV || S.isLive || ctx.yt || ctx.trailer || ctx.localFile || (ctx.stream && ctx.stream._drm)) { return false; }
+        if (typeof YTPlay === 'undefined' || !YTPlay.fileOpen || YTPlay.installMode() === 'browser') { return false; }
+        var url = '' + (ctx.url || '');
+        return /^https?:\/\//i.test(url) && !/^http:\/\/(localhost|127\.0\.0\.1)[:\/]/i.test(url) && maybeMkv(ctx);
+    }
+    P.canDelay = function () { return canDelay(S.ctx); };
+    P.audioDelay = function () { return (S.ctx && S.ctx._delay) || 0; };
+    P.DELAY_STEP = DELAY_STEP; P.DELAY_MAX = DELAY_MAX;
+    // A new delay: kept for the title, and the file opened again through the service where it is.
+    P.setAudioDelay = function (ms) {
+        var ctx = S.ctx;
+        if (!ctx || !canDelay(ctx)) { return false; }
+        ms = Math.max(-DELAY_MAX, Math.min(DELAY_MAX, Math.round(ms / DELAY_STEP) * DELAY_STEP));
+        saveDelay(ctx, ms);
+        if ((ctx._delay || 0) === ms) { return true; }
+        ctx._delay = ms;
+        U.log('player', 'Audio delay: ' + (ms > 0 ? '+' : '') + ms + ' ms (the file through StremioK\'s service)');
+        ctx._relay = null; ctx._relayFor = null;
+        ctx.resumeSec = Math.floor(S.cur); _stall.t = -1; _stall.since = 0; _stall.bufSince = 0;
+        clearStartNote(); spinner(true);
+        startFileRelay(ctx, false);
+        return true;
+    };
+    // The second subtitle from one of the file's own text tracks (#37: the TV shows one built-in
+    // subtitle at a time): the file played on through StremioK's service, which keeps that track's
+    // text as it passes (its /live/<id>/cues: P.sub2Cues). i: its place among the file's subtitle
+    // tracks. Opened again where it is, once; asked again for the same track: nothing to do.
+    // (a network folder's file plays through the service already, /net/<ticket>/f?p=…: its address
+    // with &sub2=, opened again there — a share's (SMB) MKV; others answer with no text)
+    // (its own address — smb://… — is turned into the service's when it's opened: opened)
+    function netSub2(ctx) { return !!(ctx && ctx.localFile && useAV && !S.isLive && NET_FILE.test('' + opened(ctx.url || ''))); }
+    P.canSub2 = function () { return canDelay(S.ctx) || netSub2(S.ctx); };
+    P.sub2Open = function (i) {
+        var ctx = S.ctx;
+        if (!ctx || !(i >= 0)) { return false; }
+        if (netSub2(ctx)) {
+            if (ctx._sub2 === i) { return true; }
+            ctx._sub2 = i;   // (on the link it's opened with: opened)
+            U.log('player', 'Second subtitle: the file\'s subtitle track ' + (i + 1) + ', read as the share\'s file passes');
+            reopen();
+            return true;
+        }
+        if (!canDelay(ctx)) { return false; }
+        if (ctx._sub2 === i) { return true; }
+        ctx._sub2 = i;
+        U.log('player', 'Second subtitle: the file\'s subtitle track ' + (i + 1) + ', through StremioK\'s service (' + where(ctx.url) + ')');
+        ctx._relay = null; ctx._relayFor = null;
+        ctx.resumeSec = Math.floor(S.cur); _stall.t = -1; _stall.since = 0; _stall.bufSince = 0;
+        clearStartNote(); spinner(true);
+        startFileRelay(ctx, false);
+        return true;
+    };
+    // Where the service's kept text is asked for ('' not through it yet).
+    P.sub2Cues = function () {
+        var ctx = S.ctx;
+        if (netSub2(ctx) && ctx._sub2 >= 0) { return ('' + opened(ctx.url)).replace(/\/f\?/, '/cues?'); }
+        var r = ctx && ctx._sub2 >= 0 && ctx._relay && ctx._relayFor === ctx.url ? '' + ctx._relay : '';
+        return /\/live\/[0-9a-f]{32}\/f$/.test(r) ? r.replace(/\/f$/, '/cues') : '';
+    };
+    function whyLate(ctx) { return ctx && ctx.private ? 'private playback' : hostOf(ctx && ctx.url) || '?'; }
     // (an addon's file name may carry more after it: "…4kHdHub.Com.mkv|^|1080pMKVWEB-DL…", #30's)
     function maybeMkv(ctx) {
         var bh = (ctx.stream && ctx.stream.behaviorHints) || {};
@@ -1925,7 +2080,7 @@ var PlayerParts = {};
         var url = ctx.url || '';
         if (!/^https?:\/\//i.test(url) || /^http:\/\/(localhost|127\.0\.0\.1)[:\/]/i.test(url)) { return false; }
         if (HLS_LINK.test(url) || (ctx.formatInfo && ctx.formatInfo.container === 'hls') || /\.mpd(?:[?#]|$)/i.test(url)) { return false; }
-        if (ctx.viaService || ctx._blank) { return true; }   // (its other subtitle tracks blanked: blankFits)
+        if (ctx.viaService || ctx._blank || ctx._delay || ctx._sub2 >= 0) { return true; }   // (its other subtitle tracks blanked: blankFits; its sound moved: Audio delay; a built-in second subtitle: P.sub2Open)
         var h = U.sanitizeHeaders(ctx._headers);
         return !!h && (!useAV || !!(h.origin || h.accept || h.lang));
     }
@@ -1935,7 +2090,7 @@ var PlayerParts = {};
             if (S.ctx !== ctx || !S.active || ctx._gaveUp) { return; }
             if (useAV) { startLive(ctx, settle); } else { startHTML5(ctx._relay && ctx._relayFor === ctx.url ? ctx._relay : ctx.url); }
         }
-        YTPlay.fileOpen(ctx.url, U.sanitizeHeaders(ctx._headers), lan, ctx._blank || null, ctx._blank ? ctx._audioOrder : null).then(function (r) {
+        YTPlay.fileOpen(ctx.url, U.sanitizeHeaders(ctx._headers), lan, ctx._blank || null, ctx._blank ? ctx._audioOrder : null, ctx._delay || 0, ctx._sub2 >= 0 ? ctx._sub2 : -1).then(function (r) {
             if (S.ctx === ctx && S.active && relayed(ctx, r, null, false)) {
                 U.log('player', ctx._blank ? 'Through StremioK\'s service: ' + ctx._blankOf + ' subtitle tracks, ' + ctx._blank.length + ' kept, the others left out (jumps stay clean; ' + where(ctx.url) + ')' : 'Through StremioK\'s service, with the source\'s headers (' + where(ctx.url) + ')');
             }

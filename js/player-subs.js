@@ -224,6 +224,14 @@
     function subtitleSummary() {
         return _subOn ? (_subLabel + (_subDelay ? '  (' + fmtDelay(_subDelay) + ')' : '')) : (_embSub != null ? (_embLang || U.t('on')) + '  ' + U.t('(built-in)') : U.t('Off'));
     }
+    // The second subtitle, as the Info panel says it (Blue / INFO): its language, and where it comes
+    // from (an addon's file, or the file's own track read by the service: built-in); '' when none is
+    // on screen (off, nothing loaded, or the language already at the bottom).
+    function secondSummary() {
+        var want = getSubCfg().second;
+        if (!_cues2 || !want || want === 'off' || langKey(want) === mainKey()) { return ''; }
+        return langName(langKey(want)) + (/^emb:/.test(_sub2Label) ? '  ' + U.t('(built-in)') : '');
+    }
 
     // ---------- subtitles ----------
     // Parses SRT or VTT: HH:MM:SS,mmm / HH:MM:SS.mmm timing lines, or WebVTT's MM:SS.mmm
@@ -575,11 +583,57 @@
         _subLoad = null;
         if (l) { clearInterval(l.timer); l.cancel.cancel(); }
     }
+    // A subtitle file in an old Windows encoding, read as UTF-8, has lost its letters (�). Its bytes
+    // again, the encoding worked out from them (as the service does for files it reads: service
+    // oldEncoding), and decoded by the TV's browser (TextDecoder): Western, Central European,
+    // Cyrillic, Greek, Turkish, Hebrew or Arabic.
+    function oldCharset(buf) {
+        var high = 0, ascii = 0, ce = 0, we = 0, tr = 0, alLam = 0, n = Math.min(buf.length, 262144), c = [], k;
+        for (k = 0; k < 256; k++) { c[k] = 0; }
+        function letter(b) { return (b >= 0x41 && b <= 0x5A) || (b >= 0x61 && b <= 0x7A) || b >= 0xC0; }
+        for (var i = 0; i < n; i++) {
+            var b = buf[i], prev = i ? buf[i - 1] : 0x20, next = i + 1 < n ? buf[i + 1] : 0x20;
+            if ((b >= 0x41 && b <= 0x5A) || (b >= 0x61 && b <= 0x7A)) { ascii++; continue; }
+            if (b < 0x80) { continue; }
+            c[b]++;
+            if (b === 0xC7 && next === 0xE1) { alLam++; }
+            if (b === 0xD0 || b === 0xDD || b === 0xDE || b === 0xF0 || b === 0xFD || b === 0xFE) { tr++; }
+            if (b >= 0xC0) { high++; }
+            if (b === 0x8C || b === 0x8D || b === 0x8F || b === 0x9C || b === 0x9D || b === 0x9F || b === 0xA5 || b === 0xB9 || b === 0xB3) { ce += 3; }
+            else if (b === 0xBF) { if (letter(prev)) { ce += 3; } else if (letter(next)) { we += 2; } }
+            else if (b === 0xA3) { if (letter(next)) { ce += 1; } }
+            else if (b === 0xF8 || b === 0xD8 || b === 0xEC || b === 0xF9) { ce += 1; }
+            else if (b === 0xE0 || b === 0xC0 || b === 0xA1) { we += 2; }
+        }
+        function sum(bs) { var t = 0; for (var j = 0; j < bs.length; j++) { t += c[bs[j]]; } return t; }
+        if (high > 20 && high > (high + ascii) * 0.45) {
+            var lowHigh = 0, all = 0;
+            for (k = 0xC0; k <= 0xFF; k++) { all += c[k]; if (k < 0xE0) { lowHigh += c[k]; } }
+            var s = [[sum([0xEE, 0xE5, 0xE0, 0xE8, 0xED, 0xF2]), 'windows-1251'],
+                [sum([0xE1, 0xEF, 0xE9, 0xE5, 0xF4, 0xED]) + 2 * sum([0xDC, 0xDD, 0xDE, 0xDF, 0xFC, 0xFD, 0xFE]), 'windows-1253'],
+                [sum([0xC7, 0xE1, 0xED, 0xE3, 0xE6, 0xE4]) + 3 * alLam, 'windows-1256'],
+                [lowHigh > all * 0.1 ? 0 : sum([0xE9, 0xE5, 0xE4, 0xEC, 0xE0, 0xEE]), 'windows-1255']];
+            s.sort(function (x, y) { return y[0] - x[0]; });
+            return s[0][1];
+        }
+        if (tr >= 3 && tr > ce) { return 'windows-1254'; }
+        return ce >= 2 && ce > we ? 'windows-1250' : 'windows-1252';
+    }
+    function oldText(bytes) {
+        try { return new TextDecoder(oldCharset(bytes)).decode(bytes); } catch (e) { return null; }
+    }
     // A subtitle file: from those kept, else downloaded (the same one shared by whoever asks).
     function subText(track, cancel) {
         var kept = subFile(track.url);
         if (kept !== null) { return Promise.resolve(kept); }
-        return U.getText(track.url, SUB_FILE_MS, undefined, cancel || null, false, track.headers || null).then(function (text) { keepSubFile(track.url, text); return text; });   // (a USB file's: the service's header where there's no token)
+        return U.getText(track.url, SUB_FILE_MS, undefined, cancel || null, false, track.headers || null).then(function (text) {   // (a USB file's: the service's header where there's no token)
+            if (('' + text).indexOf('\uFFFD') === -1 || track.headers || typeof TextDecoder === 'undefined' || !U.getBytes) { return text; }
+            return U.getBytes(track.url, SUB_FILE_MS).then(function (bytes) {
+                var t2 = bytes && bytes.length ? oldText(bytes) : null;
+                if (t2) { U.log('subs', 'A subtitle file in an old encoding: read as ' + oldCharset(bytes)); }
+                return t2 || text;
+            }, function () { return text; });
+        }).then(function (text) { keepSubFile(track.url, text); return text; });
     }
     function loadTrack(track, onDone) {
         if (!U.parseUrl(track.url)) { U.toast(U.t('That subtitle track has no usable link')); return; }   // (http(s) only)
@@ -621,18 +675,84 @@
         return el;
     }
     function secondOff() {
-        _sub2Gen++; _cues2 = null; _sub2Label = '';
+        _sub2Gen++; _cues2 = null; _sub2Label = ''; sub2Stop();
         var el = U.byId('subs2');
         if (el) { el.className = 'hidden'; U.clear(el); }
     }
     // The language at the bottom (not shown twice).
     function mainKey() { return _subOn ? langKey(_subLabel) : (_embSub != null ? langKey(_embLang) : ''); }
-    // Load the second language's first addon track (when it's set and isn't what's at the bottom).
+    // The file's own text track in a language (#37), the variant chosen first: its place among
+    // the file's subtitle tracks, or -1 (not an MKV through the service, none in it).
+    function fileSub2(want, mi) {
+        mi = mi || S.mi;
+        var subs = (mi && mi.container === 'mkv' && mi.subs) || [], k = langKey(want), best = -1;
+        if (!P.canSub2 || !P.canSub2() || !k) { return -1; }
+        subs.forEach(function (t, i) {
+            if (t.text === false || t.forced || !langMatches(k, t.lang || '')) { return; }
+            if (best < 0 || (P.variantRank && P.variantRank(want, t) < P.variantRank(want, subs[best]))) { best = i; }
+        });
+        return best;
+    }
+    // Has the file text tracks a second subtitle can come from (#37: the menu offers it then too)?
+    function fileSub2Any() {
+        var mi = S.mi;
+        return !!(P.canSub2 && P.canSub2() && mi && mi.container === 'mkv' && (mi.subs || []).some(function (t) { return t.text !== false && !t.forced; }));
+    }
+    // (the file opened through the service anyway, its other subtitle tracks left out: the second
+    // subtitle's track asked for in the same go — no addon track in that language known yet)
+    P.sub2For = function (mi) {
+        var want = getSubCfg().second;
+        if (!want || want === 'off' || _subTracks.some(function (t) { return t.url && langMatches(want, t.lang); })) { return -1; }
+        return fileSub2(want, mi);
+    };
+    // Its text from StremioK's service, asked for near the playing time as playback goes
+    // (SUB2_POLL_MS), each answer merged into the second subtitle's cues.
+    var SUB2_POLL_MS = 2500, _sub2Poll = null;
+    function sub2Stop() { if (_sub2Poll) { clearTimeout(_sub2Poll); _sub2Poll = null; } }
+    function sub2Fetch(i, forCtx, gen) {
+        sub2Stop();
+        if (!S.active || S.ctx !== forCtx || gen !== _sub2Gen) { return; }
+        var url = P.sub2Cues ? P.sub2Cues() : '';
+        function again() { _sub2Poll = setTimeout(function () { sub2Fetch(i, forCtx, gen); }, SUB2_POLL_MS); }
+        if (!url) { if (!(S.ctx && S.ctx._sub2 >= 0)) { _sub2Label = ''; _cues2 = null; return; } again(); return; }   // (the file not through the service yet; another source: asked anew by startSecond)
+        U.getJSON(url + (url.indexOf('?') === -1 ? '?' : '&') + 'from=' + Math.max(0, Math.floor(S.cur - _subDelay)), 4000, 1048576).then(function (r) {
+            if (!S.active || S.ctx !== forCtx || gen !== _sub2Gen) { return; }
+            var got = (r && r.cues) || [];
+            if (got.length) {
+                var have = _cues2 || [], seen = {};
+                have.forEach(function (c) { seen[c.start + '|' + c.text] = 1; });
+                got.forEach(function (c) { var cue = { start: +c.s, end: +c.e, text: '' + c.t }; if (!seen[cue.start + '|' + cue.text] && cue.end > cue.start) { have.push(cue); seen[cue.start + '|' + cue.text] = 1; } });
+                have.sort(function (a, b) { return a.start - b.start; });
+                if (have.length > 6000) { var t = S.cur; have = have.filter(function (c) { return Math.abs(c.start - t) < 1800; }); }
+                _cues2 = have; _sub2Label = 'emb:' + i; _cue2Idx = 0; _cue2T = 0;
+                secondEl(); renderSecond();
+            }
+            again();
+        }, function (e) {
+            if (/HTTP 404/.test((e && e.message) || '')) { U.log('subs', 'Second subtitle: the file\'s own track can\'t be read here (not an MKV from a share or a source)'); return; }   // (a folder kind the service doesn't read: not asked again)
+            again();
+        });
+    }
+    // Load the second language's first addon track (when it's set and isn't what's at the bottom);
+    // none: the file's own track in it, through StremioK's service (fileSub2).
     function startSecond() {
         var want = getSubCfg().second;
         if (!want || want === 'off') { secondOff(); return; }
         var track = _subTracks.filter(function (t) { return t.url && langMatches(want, t.lang); })[0];
-        if (!track || (_cues2 && _sub2Label === track.url)) { if (!track) { secondOff(); } return; }
+        if (!track) {
+            var i = fileSub2(want);
+            if (i < 0) { secondOff(); return; }
+            if (!S.playing) { setTimeout(function () { if (S.active) { startSecond(); } }, 1500); return; }   // (opened again only once it plays: not in the middle of its start)
+            if (_sub2Label === 'emb:' + i && _sub2Poll) { return; }
+            if (_sub2Label !== 'emb:' + i) { _cues2 = null; }
+            var g2 = ++_sub2Gen;
+            _sub2Label = 'emb:' + i;
+            P.sub2Open(i);
+            sub2Fetch(i, S.ctx, g2);
+            return;
+        }
+        if (_cues2 && _sub2Label === track.url) { return; }
+        sub2Stop();
         var forCtx = S.ctx, gen = ++_sub2Gen;
         subText(track).then(function (text) {
             if (!S.active || S.ctx !== forCtx || gen !== _sub2Gen) { return; }
@@ -673,6 +793,10 @@
     function secondMenu() {
         var keys = [], cur = getSubCfg().second;
         _subTracks.forEach(function (t) { var k = langKey(t.lang); if (t.url && k && keys.indexOf(k) === -1) { keys.push(k); } });
+        // (and the file's own text tracks' languages, when it can play through StremioK's service: #37)
+        if (P.canSub2 && P.canSub2() && S.mi && S.mi.container === 'mkv') {
+            (S.mi.subs || []).forEach(function (t) { var k = langKey(t.lang || ''); if (t.text !== false && !t.forced && k && keys.indexOf(k) === -1) { keys.push(k); } });
+        }
         var items = [{ label: U.t('Off'), sel: cur === 'off', run: function () { var c = getSubCfg(); c.second = 'off'; setSubCfg(c); secondOff(); popMenu(); } }];
         keys.forEach(function (k) {
             items.push({ label: langName(k), sel: langKey(cur) === k, run: function () {
@@ -731,7 +855,7 @@
     function noBuiltIn() { return !P.useAV || !!(S.ctx && S.ctx.yt) || !!(S.mi && S.mi.container && !(S.mi.subs || []).length); }
     function wantEmbedded(w) { _embWant = w; if (_ticked || noBuiltIn()) { applyEmbeddedWant(); } }
     // The file's details in (or not to be had): a pick that waited for them, now.
-    P.subsMiIn = function () { if (_embWant && _ticked) { try { applyEmbeddedWant(); } catch (e) {} } };
+    P.subsMiIn = function () { if (_embWant && _ticked) { try { applyEmbeddedWant(); } catch (e) {} } try { startSecond(); } catch (e2) {} };   // (the file's tracks known: a built-in second subtitle may be one of them)
     function applyEmbeddedWant() {
         var w = _embWant; _embWant = null;
         if (!w || _subOn) { return; }   // an addon track was chosen meanwhile
@@ -986,7 +1110,7 @@
         });
         if (hidden) { items.push({ label: U.t('Other languages'), detail: U.t('{n} more', { n: hidden }), run: function () { pushMenu(langMenu(true)); } }); }
         var sec = getSubCfg().second;
-        if (_subTracks.length) { items.push({ label: U.t('Second subtitle:') + ' ' + (sec === 'off' ? U.t('Off') : langName(sec)), detail: U.t('At the top, at the same time'), run: function () { pushMenu(secondMenu()); } }); }
+        if (_subTracks.length || fileSub2Any()) { items.push({ label: U.t('Second subtitle:') + ' ' + (sec === 'off' ? U.t('Off') : langName(sec)), detail: U.t('At the top, at the same time'), run: function () { pushMenu(secondMenu()); } }); }
         var idx = 0;
         for (var i = 0; i < items.length; i++) { if (items[i].sel) { idx = i; break; } }
         return { title: all ? U.t('All subtitle languages') : U.t('Subtitle language'), items: items, idx: idx, rebuild: function () { return langMenu(all); } };
@@ -1091,11 +1215,11 @@
         if (_embSub != null) { return { embedded: true }; }
         return null;
     }
-    P.activeSub = activeSub;
+    P.activeSub = activeSub; P._oldCharset = oldCharset;
     P.subsKey = subsKey;
     P.fileHints = fileHints; P.parseCues = parseCues; P.drawCues = drawCues; P.loadTrack = loadTrack; P.subsOff = subsOff;
     P.resetSubs = resetSubs; P.closeSubs = closeSubs; P.startSubtitles = startSubtitles;
-    P.subsBeforeOpen = subsBeforeOpen; P.subsOnTick = subsOnTick; P.subtitleSummary = subtitleSummary;
+    P.subsBeforeOpen = subsBeforeOpen; P.subsOnTick = subsOnTick; P.subtitleSummary = subtitleSummary; P.secondSummary = secondSummary;
     P.wantEmbedded = wantEmbedded;
     P.renderSubs = renderSubs; P.showEmbeddedText = showEmbeddedText; P.subConfigMenu = subConfigMenu; P.langMenu = langMenu;
 })(PlayerParts);

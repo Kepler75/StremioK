@@ -190,7 +190,8 @@
 
     // Appearance: background and accent color, applied right away and at every launch.
     var ACCENT_NAMES = { indigo: U.t('Indigo (default)'), sky: U.t('Sky'), teal: U.t('Teal'), emerald: U.t('Emerald'),
-        amber: U.t('Amber'), orange: U.t('Orange'), rose: U.t('Rose'), violet: U.t('Violet'), gray: U.t('Gray'), darkgray: U.t('Dark gray') };
+        amber: U.t('Amber'), orange: U.t('Orange'), rose: U.t('Rose'), violet: U.t('Violet'), gray: U.t('Gray'), darkgray: U.t('Dark gray'),
+        art: U.t('From the artwork (the focused title’s)') };
     // darkest to lightest (Dark is the default)
     var BACKGROUNDS = [['black', U.t('Black'), null, '#000000'], ['dark', U.t('Dark'), null, '#0e1117'],
         ['gray', U.t('Light Gray'), null, '#e4e6ea'], ['white', U.t('White'), null, '#ffffff']];
@@ -206,17 +207,26 @@
     // Look: Classic (the stylesheet as it is) or Modern (css/modern.css, its rules only under
     // body.look-modern). Effects, Modern's blur and motion: Auto turns them on where the TV's
     // browser can blur behind a panel (Tizen 6 and later), Light keeps them off, Full on.
-    var LOOKS = [['classic', U.t('Classic')], ['modern', U.t('Modern')]];
+    // Cinema: Modern with the focused title's artwork filling the screen, a bigger logo, the rows
+    // low. Stage: Modern with the focused poster's details beside it, not above the rows.
+    var LOOKS = [['classic', U.t('Classic')], ['modern', U.t('Modern')], ['cinema', U.t('Cinema')], ['stage', U.t('Stage')], ['glass', U.t('Glass')]];
     // Menu: the main menu across the top, or down the left edge (Side), with either look.
     var MENUS = [['top', U.t('Top')], ['side', U.t('Side')]];
     var EFFECTS = [['auto', U.t('Auto (by the TV)')], ['light', U.t('Light')], ['full', U.t('Full')]];
     function applyAppearance() {
         var a = appearance(), p = Stremio.getPrefs();
+        U.setArtAccent(a.accent === 'art', a.bg);   // (From the artwork: it follows the focused title, U.artFocus)
         U.applyTheme(a.accent, a.bg);
         U.setLook(p.look, p.effects, a.bg === 'gray' || a.bg === 'white', p.menu);
         U.setZoom(zoomPct() / 100);
         U.setClockShift(p.clockShift);
+        U.setIdle(p.idleDim, p.idleLevel);
+        U.setPixelShift(p.pixelShift);
     }
+    // Idle dim: the screen darkens after a while without a key (not while a video plays); any key
+    // brings it back. Pixel shift: for OLED TVs, everything moves a couple of pixels once a minute.
+    var IDLE_AFTER = [['0', U.t('Off')], ['5', U.t('5 minutes')], ['10', U.t('10 minutes')], ['20', U.t('20 minutes')], ['30', U.t('30 minutes')]];
+    var IDLE_LEVELS = [['50', U.t('50% darker')], ['70', U.t('70% darker')], ['90', U.t('90% darker')], ['100', U.t('Black')]];
     // Clock correction (#35): a TV whose web engine keeps old timezone rules (Brazil's summer time,
     // dropped in 2019) shows every time an hour off; this moves them all (clock, Ends, Guide, Calendar).
     var CLOCK_SHIFTS = [['0', U.t('Off')], ['-60', U.t('1 hour back')], ['60', U.t('1 hour ahead')]];
@@ -262,6 +272,8 @@
             get: function () { return { clockShift: '' + Stremio.getPrefs().clockShift }; },
             set: function (cfg) { Stremio.setPref('clockShift', +cfg.clockShift); applyAppearance(); markHomeDirty(); }   // (Home's Calendar days, drawn again)
         }));
+        var saver = sectionRow(U.t('Screen protection  ›'), U.t('Dim the screen when nothing’s pressed; move still parts of it (OLED TVs)'), 'screenprotect');   // (its own page: settingsScreenProtect)
+        wrap.appendChild(saver);
         wrap.appendChild(subPickRow(U.t('Poster orientation'), POSTER_SHAPES, 'posterShape', {
             get: function () { return { posterShape: Stremio.getPrefs().posterShape }; },
             set: function (cfg) { Stremio.setPref('posterShape', cfg.posterShape); markHomeDirty(); }   // Home redraws on return
@@ -278,7 +290,7 @@
             get: function () { return { spoilers: Stremio.getPrefs().spoilers }; },
             set: function (cfg) { Stremio.setPref('spoilers', cfg.spoilers); }
         }));
-        focusSettings();
+        if (_focusChild === 'screenprotect') { _focusChild = null; Focus.setScope(scr('settings'), saver); } else { focusSettings(); }
     }
     // Home: the tab a launch opens on, how many titles a row holds, the TV's home bar, and the
     // pages ordering the top menu, the Home rows and the Search rows.
@@ -288,16 +300,33 @@
             get: function () { return { startTab: Stremio.getPrefs().startTab }; },
             set: function (cfg) { Stremio.setPref('startTab', cfg.startTab); }   // (the next launch: Home stays where it is now)
         }));
-        if (typeof IPTV !== 'undefined' && IPTV.getPlaylists().length) {   // (the IPTV tab: rows, or the channel browser, js/view-iptv.js)
-            wrap.appendChild(subPickRow(U.t('IPTV tab'), [['rows', U.t('Rows (default)')], ['browser', U.t('Channel browser: groups, channels, what’s on')], ['preview', U.t('Channel browser: groups, channels, what’s on, preview')]], 'v', {
-                get: function () { return { v: Stremio.getPrefs().iptvLayout }; },
-                set: function (c) { Stremio.setPref('iptvLayout', c.v); if (V.homeDirty) { V.homeDirty(); } }
+        // The IPTV, Sports and Radio tabs: rows, or the channel browser (js/view-iptv.js); Sports and
+        // Radio: their own tabs, or inside IPTV (then IPTV's layout is theirs)
+        var LAYOUTS = [['rows', U.t('Rows (default)')], ['browser', U.t('Channel browser: groups, channels, what’s on')], ['preview', U.t('Channel browser: groups, channels, what’s on, preview')]];
+        function layoutRow(label, pref) {
+            wrap.appendChild(subPickRow(label, LAYOUTS, 'v', {
+                get: function () { var o = {}; o.v = Stremio.getPrefs()[pref]; return o; },
+                set: function (c) { Stremio.setPref(pref, c.v); if (V.homeDirty) { V.homeDirty(); } }
             }));
+        }
+        var tabsNow = (V.availableTabs ? V.availableTabs() : []).map(function (t) { return t.key; }), inIptv = Stremio.getPrefs().liveTabs === 'iptv';
+        var hasLive = (typeof IPTV !== 'undefined' && IPTV.getPlaylists().length) || tabsNow.indexOf('sport') !== -1 || tabsNow.indexOf('radio') !== -1 || inIptv;
+        if (hasLive) {
+            layoutRow(inIptv ? U.t('IPTV tab (with Sports and Radio)') : U.t('IPTV tab'), 'iptvLayout');
+            wrap.appendChild(subPickRow(U.t('Sports and Radio'), [['own', U.t('Their own tabs (default)')], ['iptv', U.t('Inside the IPTV tab: TV, then Sports, then Radio')]], 'v', {
+                get: function () { return { v: Stremio.getPrefs().liveTabs }; },
+                set: function (c) { Stremio.setPref('liveTabs', c.v); if (V.homeDirty) { V.homeDirty(); } renderSettings(); }
+            }));
+            if (!inIptv) { layoutRow(U.t('Sports tab'), 'sportLayout'); layoutRow(U.t('Radio tab'), 'radioLayout'); }
         }
         wrap.appendChild(subPickRow(U.t('Titles in a Home row'), [['30', '30'], ['50', '50'], ['100', '100'], ['200', '200'], ['all', U.t('Unlimited')]], 'rowCards', {
             warning: U.t('Unlimited: Home can take much longer to load, an addon may refuse so many requests, and very long rows can slow an older TV'),
             get: function () { return { rowCards: '' + Stremio.getPrefs().rowCards }; },
             set: function (cfg) { Stremio.setPref('rowCards', cfg.rowCards === 'all' ? 'all' : +cfg.rowCards); clearCatalogCache(); }   // (the rows read again, with more pages or fewer)
+        }));
+        wrap.appendChild(subPickRow(U.t('Library under Continue Watching'), [['on', U.t('On')], ['off', U.t('Off')]], 'homeLibrary', {
+            get: function () { return { homeLibrary: Stremio.getPrefs().homeLibrary ? 'on' : 'off' }; },
+            set: function (cfg) { Stremio.setPref('homeLibrary', cfg.homeLibrary === 'on'); markHomeDirty(); }
         }));
         if (typeof HubPreview !== 'undefined' && HubPreview.available()) {   // (the sideloaded app: see js/hubpreview.js)
             // one choice: the tiles' order, or none (sent at once, whatever the wait)
@@ -441,6 +470,7 @@
         diagnostics: { title: U.t('Diagnostics'), rows: [
             [U.t('Logs'), U.t('Recent problems (failed downloads, playback and script errors), secrets masked; how long launches took'), 'logs'],
             [U.t('Storage'), U.t('What StremioK keeps on the TV; the TV’s database: on or off, tidying it up; clearing saved copies'), 'storage'],
+            [U.t('Speed test'), U.t('How fast this TV downloads, and how big a source plays smoothly'), 'speedtest'],
             [U.t('Installed apps'), U.t('The TV’s apps with their IDs; OK on one opens it'), 'tvapps'],
             [U.t('TV guide matches'), U.t('Which TV guide channel each IPTV channel got, and which got none'), 'guidematches']] }
     };
@@ -449,7 +479,7 @@
     // BACK goes up one level, onto the row it came from: from a section to its group (on
     // that section, not the first one), from Menu / Home feeds / Search results to Home,
     // from a group to the Settings list (on that group).
-    var SECTION_PARENT = { menuorder: 'home', feeds: 'home', searchfeeds: 'home', aiomanager: 'addons', subtitlelook: 'subtitles', rankfilters: 'ranking', rankplay: 'ranking', iptvlist: 'iptv', iptvguide: 'iptv' };
+    var SECTION_PARENT = { menuorder: 'home', feeds: 'home', searchfeeds: 'home', aiomanager: 'addons', subtitlelook: 'subtitles', screenprotect: 'appearance', rankfilters: 'ranking', rankplay: 'ranking', iptvlist: 'iptv', iptvguide: 'iptv' };
     Object.keys(SETTINGS_GROUPS).forEach(function (g) {
         SETTINGS_GROUPS[g].rows.forEach(function (row) { SECTION_PARENT[row[2]] = g; });
     });
@@ -477,10 +507,12 @@
         else if (_settingsSection === 'audio') { settingsAudio(wrap); }
         else if (_settingsSection === 'subtitles') { settingsSubtitles(wrap); }
         else if (_settingsSection === 'subtitlelook') { settingsSubtitleLook(wrap); }
+        else if (_settingsSection === 'screenprotect') { settingsScreenProtect(wrap); }
         else if (_settingsSection === 'skipping') { settingsSkipping(wrap); }
         else if (_settingsSection === 'seeking') { settingsSeeking(wrap); }
         else if (_settingsSection === 'playerscreen') { settingsPlayerScreen(wrap); }
         else if (_settingsSection === 'livetv') { settingsLiveTv(wrap); }
+        else if (_settingsSection === 'speedtest') { settingsSpeedTest(wrap); }
         else if (_settingsSection === 'iptvlist') { settingsIptvList(wrap); }
         else if (_settingsSection === 'iptvguide') { settingsIptvGuide(wrap); }
         else if (_settingsSection === 'menuorder') { settingsFeeds(wrap, 'menu'); }
@@ -508,6 +540,7 @@
         else if (_settingsSection === 'home') { settingsHome(wrap); }
         else if (_settingsSection === 'formats') { settingsFormats(wrap); }
         else if (_settingsSection === 'profiles') { settingsProfiles(wrap); }
+        else if (_settingsSection === 'about') { settingsAbout(wrap); }
         else { settingsMenu(wrap); }
         var ver = appVersion();
         if (ver) { s.appendChild(U.el('div', 'settings-version', 'StremioK ' + ver)); }
@@ -578,15 +611,83 @@
             nm.appendChild(V.profileBadge(p, 'small'));
             nm.appendChild(document.createTextNode('  ' + p.name + (mine ? '   ·   ' + U.t('in use') : '')));
             r.appendChild(nm);
+            var tags = [];
+            if (p.pin) { tags.push('🔒 ' + U.t('PIN')); }
+            if (p.kids) { tags.push(U.t('Kids: up to {age}', { age: p.kids }) + (p.unrated === 'allow' ? '' : '   ·   ' + U.t('no rating: blocked'))); }
+            if (tags.length) { r.appendChild(U.el('div', 'a-url', tags.join('   ·   '))); }
             r.__onselect = function () {
+                // (a Kids profile: profiles switched to, never changed — from a grown-up's profile)
+                if (Profiles.kids()) {
+                    if (mine) { U.toast(U.t('Profiles are changed from a grown-up’s profile, not a Kids one'), 4000); return; }
+                    pickList(p.name, [['switch', U.t('Switch to it')]], null, function () { _focusChild = 'pf:' + p.id; V.switchProfile(p.id); });
+                    return;
+                }
                 var opts = [];
                 if (!mine) { opts.push(['switch', U.t('Switch to it')]); }
                 opts.push(['rename', U.t('Rename')], ['color', U.t('Color')], ['picture', U.t('Picture')]);
                 if (p.pic) { opts.push(['nopic', U.t('Remove picture')]); }
+                opts.push(['pin', p.pin ? U.t('Change PIN') : U.t('Set a PIN')]);
+                if (p.pin) { opts.push(['nopin', U.t('Remove PIN')]); }
+                opts.push(['kids', U.t('Kids profile')]);
+                if (p.kids) { opts.push(['unrated', U.t('Titles with no rating')]); }
                 if (!mine && list.length > 1) { opts.push(['delete', U.t('Delete')]); }
                 pickList(p.name, opts, null, function (v) {
                     _focusChild = 'pf:' + p.id;
-                    if (v === 'switch') { V.switchProfile(p.id); }
+                    function go() { profileAction(p, v, mine, list); }
+                    // Changing or removing its PIN, deleting it: its PIN, the parental PIN or another
+                    // grown-up's (a forgotten PIN), each time. Its Kids settings, or deleting a Kids
+                    // profile with no PIN: the parental PIN (made first when there's none).
+                    if (p.pin && /^(pin|nopin|delete)$/.test(v)) {
+                        V.askPin({ title: U.t('PIN for “{name}”', { name: p.name }), note: U.t('Its PIN, the parental PIN, or another grown-up’s'), check: function (pin) { return Profiles.canManage(p.id, pin); }, ok: go });
+                    } else if (/^(kids|unrated)$/.test(v) || (v === 'delete' && p.kids)) {
+                        if (!Profiles.hasParental()) { newParental(go); return; }
+                        V.askPin({ title: U.t('Parental PIN'), check: function (pin) { return Profiles.checkParental(pin); }, ok: go });
+                    } else { go(); }
+                });
+            };
+            if (_focusChild === 'pf:' + p.id) { focus = r; }
+            wrap.appendChild(r);
+        });
+        settingsProfilesRest(wrap, list, focus);
+    }
+    // A new parental PIN (twice, the same), then(); BACK: none set.
+    function newParental(then) {
+        profileEnsure();
+        V.askPin({ title: U.t('A parental PIN, for Kids profiles'), note: U.t('It unlocks titles over a Kids profile’s limit and its Settings, and changes Kids profiles.'), ok: function (pin) {
+            V.askPin({ title: U.t('The same PIN again'), check: function (again) { return again === pin; }, ok: function () {
+                Profiles.setParental(pin);
+                U.toast(U.t('Parental PIN set'), 3000);
+                if (then) { then(); } else { renderSettings(); }
+            } });
+        } });
+    }
+    function profileAction(p, v, mine, list) {
+                    if (v === 'pin') {
+                        profileEnsure();
+                        var pid = p.id || Profiles.active().id;
+                        V.askPin({ title: U.t('A new PIN for “{name}”', { name: p.name }), ok: function (pin) {
+                            V.askPin({ title: U.t('The same PIN again'), check: function (again) { return again === pin; }, ok: function () {
+                                Profiles.setPin(pid, pin);
+                                U.toast(U.t('PIN set: asked to open “{name}”', { name: p.name }), 4000); renderSettings();
+                            } });
+                        } });
+                    }
+                    else if (v === 'nopin') { Profiles.setPin(p.id, null); U.toast(U.t('PIN removed')); renderSettings(); }
+                    else if (v === 'kids') {
+                        var ages = [['0', U.t('Off')]].concat(Profiles.KIDS_AGES.map(function (a) { return ['' + a, U.t('Up to {age}', { age: a })]; }));
+                        pickList(U.t('Kids profile: titles rated up to'), ages, '' + (p.kids || 0), function (a) {
+                            profileEnsure();
+                            Profiles.setKids(p.id || Profiles.active().id, +a);
+                            var open = Profiles.list().filter(function (q) { return !q.kids && !q.pin; });
+                            if (+a && open.length) { U.toast(U.t('Profiles with no PIN stay open to “{name}”: {names}', { name: p.name, names: open.map(function (q) { return q.name; }).join(', ') }), 7000); }
+                            else if (+a && !Stremio.hasTmdb()) { U.toast(U.t('Age ratings come from TMDB: add a TMDB key (Settings › Content › Integrations)'), 7000); }
+                            renderSettings();
+                        });
+                    }
+                    else if (v === 'unrated') {
+                        pickList(U.t('Titles with no rating'), [['block', U.t('Blocked (the parental PIN plays one)')], ['allow', U.t('Allowed')]], p.unrated, function (u) { Profiles.setUnrated(p.id, u); renderSettings(); });
+                    }
+                    else if (v === 'switch') { V.switchProfile(p.id); }
                     else if (v === 'rename') { profileName(U.t('Rename “{name}”', { name: p.name }), p.name, function (name) { profileEnsure(); Profiles.rename(p.id || Profiles.active().id, name); renderSettings(); }); }
                     else if (v === 'color') {
                         pickList(U.t('Color'), Profiles.COLORS.map(function (c) { return [c, PROFILE_COLOR_NAMES[c] || c, null, V.PROFILE_COLORS[c]]; }), p.color, function (c) { profileEnsure(); Profiles.recolor(p.id || Profiles.active().id, c); renderSettings(); });
@@ -599,11 +700,27 @@
                             renderSettings();
                         });
                     }
+    }
+    function settingsProfilesRest(wrap, list, focus) {
+        var now = Profiles.active();
+        // The parental PIN (not in a Kids profile: nothing's changed from there)
+        if (!Profiles.kids()) {
+            var par = U.el('div', 'addon-item focusable cfg-row'), has = Profiles.hasParental();
+            par.appendChild(U.el('div', 'a-name', U.t('Parental PIN') + '   ·   ' + (has ? U.t('Set') : U.t('Not set'))));
+            par.appendChild(U.el('div', 'a-url', U.t('For Kids profiles: titles over their limit, their Settings, changes to them')));
+            par.__onselect = function () {
+                _focusChild = 'pf:parental';
+                if (!has) { newParental(null); return; }
+                pickList(U.t('Parental PIN'), [['change', U.t('Change PIN')], ['remove', U.t('Remove PIN')]], null, function (v) {
+                    if (v === 'remove' && Profiles.anyKids()) { U.toast(U.t('Turn the Kids profiles off first'), 4000); return; }
+                    V.askPin({ title: U.t('Parental PIN'), note: U.t('The parental PIN, or a grown-up’s'), check: function (pin) { return Profiles.checkParental(pin) || Profiles.grownUpPin(pin); }, ok: function () {
+                        if (v === 'remove') { Profiles.setParental(null); U.toast(U.t('PIN removed')); renderSettings(); } else { newParental(null); }
+                    } });
                 });
             };
-            if (_focusChild === 'pf:' + p.id) { focus = r; }
-            wrap.appendChild(r);
-        });
+            if (_focusChild === 'pf:parental') { focus = par; }
+            wrap.appendChild(par);
+        }
         if (list.length < Profiles.MAX) {
             var add = U.el('div', 'addon-item focusable cfg-row');
             add.appendChild(U.el('div', 'a-name', U.t('+ Add a profile')));
@@ -852,6 +969,85 @@
 
     // The app version, from the ?v= cache-buster build.sh stamps on every script tag
     // (kept in sync with package.json / config.xml; works on TizenBrew and desktop too).
+    // ----- Settings › About, and the new-version notice -----
+    // The latest StremioK, from npm (what TizenBrew installs from): asked when StremioK opens (the
+    // notice, once a version, as new episodes are: a toast, nothing to dismiss) and when About opens.
+    // Its changelog: the npm package's CHANGELOG.md, through jsDelivr. Nothing about you is sent.
+    var NPM_LATEST = 'https://registry.npmjs.org/stremiok/latest', CHANGELOG_AT = 'https://cdn.jsdelivr.net/npm/stremiok@{v}/CHANGELOG.md';
+    var LATEST_KEY = 'stremiok.latest', _changelog = null;
+    function newer(a, b) {   // (is version a newer than b: "2.4.16" > "2.4.15")
+        var x = String(a || '').split('.').map(Number), y = String(b || '').split('.').map(Number);
+        for (var i = 0; i < Math.max(x.length, y.length); i++) { var d = (x[i] || 0) - (y[i] || 0); if (d) { return d > 0; } }
+        return false;
+    }
+    function latestKnown() { var l = U.store.get(LATEST_KEY, null); return l && typeof l.v === 'string' ? l : null; }
+    // opening: true when StremioK opens (the notice, if on and not told for that version yet)
+    function checkVersion(opening) {
+        if (opening && !Stremio.getPrefs().updateNotices) { return Promise.resolve(null); }
+        return U.getJSON(NPM_LATEST, 8000, 65536, null, null, null, true).then(function (j) {
+            var v = j && typeof j.version === 'string' && /^\d+\.\d+\.\d+$/.test(j.version) ? j.version : '';
+            if (!v) { return null; }
+            var was = latestKnown() || {}, l = { v: v, at: Date.now(), told: was.told || '' };
+            if (opening && newer(v, appVersion()) && l.told !== v && !(typeof Player !== 'undefined' && Player.isActive())) {
+                l.told = v;
+                U.toast(U.t('StremioK {version} is out: Settings › About', { version: v }), 8000);
+            }
+            U.store.set(LATEST_KEY, l);
+            return l;
+        }, function () { return null; });
+    }
+    V.checkVersion = checkVersion;
+    function changelogLines(text, max) {   // (its headings and bullets, plain: the last few versions)
+        var out = [], vers = 0;
+        String(text || '').split('\n').forEach(function (l) {
+            if (vers > max) { return; }
+            var h = /^##\s+(.+)$/.exec(l);
+            if (h) { vers++; if (vers <= max) { out.push({ head: h[1].trim() }); } return; }
+            if (!vers || vers > max) { return; }
+            var t = l.replace(/\*\*|\*|\x60/g, '').replace(/\[([^\]]+)\]\([^)]*\)/g, '$1');
+            if (/^\s*-\s+/.test(t)) { out.push({ text: t.replace(/^\s*-\s+/, '• ') }); }
+            else if (/^\s{2,}\S/.test(t) && out.length && out[out.length - 1].text) { out[out.length - 1].text += ' ' + t.trim(); }
+            else if (/^[A-Z][^:]{0,40}:\s*$/.test(t.trim())) { out.push({ text: t.trim() }); }
+        });
+        return out;
+    }
+    function settingsAbout(wrap) {
+        wrap.appendChild(U.el('h2', null, U.t('About')));
+        var ver = appVersion(), l = latestKnown(), tb = typeof YTPlay !== 'undefined' && YTPlay.installMode && YTPlay.installMode() === 'tizenbrew';
+        var row = function (name, val, el) { var r = el || U.el('div', 'addon-item focusable diag-row'); r.appendChild(U.el('div', 'a-name', name)); if (val) { r.appendChild(U.el('div', 'a-url', val)); } wrap.appendChild(r); return r; };
+        row(U.t('Installed version'), 'StremioK ' + (ver || '?') + (typeof YTPlay !== 'undefined' && YTPlay.installLabel ? '   ·   ' + YTPlay.installLabel() : ''));
+        var up = l && newer(l.v, ver);
+        row(U.t('Latest version'), !l ? U.t('Not checked yet') : up ? U.t('StremioK {version}: {how}', { version: l.v, how: tb ? U.t('TizenBrew gets it on its own; open StremioK again in a while') : U.t('install its .wgt from your computer, as before') }) : U.t('StremioK {version}: you have it', { version: l.v }));
+        wrap.appendChild(subPickRow(U.t('New version notices'), [['on', U.t('On')], ['off', U.t('Off')]], 'updateNotices', {
+            get: function () { return { updateNotices: Stremio.getPrefs().updateNotices ? 'on' : 'off' }; },
+            set: function (cfg) { Stremio.setPref('updateNotices', cfg.updateNotices === 'on'); }
+        }));
+        wrap.appendChild(U.el('div', 'hint', U.t('When StremioK opens, it asks npm for the latest version and says once when there’s a newer one.')));
+        wrap.appendChild(U.el('h2', 'about-changes', U.t('What changed')));
+        var box = U.el('div', null);
+        wrap.appendChild(box);
+        function fill() {
+            U.clear(box);
+            if (_changelog === null) { box.appendChild(U.el('div', 'hint', U.t('Loading…'))); return; }
+            if (!_changelog.length) { box.appendChild(U.el('div', 'hint', U.t('The changelog couldn’t be read'))); return; }
+            _changelog.forEach(function (x) {
+                var r = U.el('div', 'addon-item focusable diag-row');
+                r.appendChild(U.el('div', 'a-name', x.head || x.text));
+                box.appendChild(r);
+            });
+        }
+        fill();
+        // (the newest published one's changelog: npm's latest — a version installed before it's
+        // published, a test build, isn't there; not known yet: jsDelivr's latest)
+        var at = l ? l.v : 'latest';
+        if (_changelog === null || !_changelog.length) {
+            _changelog = null; fill();
+            U.getText(CHANGELOG_AT.replace('{v}', at), 10000, 1048576, null, true).then(function (t) { _changelog = changelogLines(t, 6); }, function () { _changelog = []; })
+                .then(function () { if (_settingsSection === 'about') { fill(); } });
+        }
+        checkVersion(false).then(function (n) { if (n && _settingsSection === 'about' && (!l || n.v !== l.v)) { renderSettings(); } });   // (asked again: the latest now)
+        focusSettings();
+    }
     function appVersion() {
         var tag = document.querySelector('script[src*="views.js"]');
         var m = tag && /[?&]v=([0-9][0-9.]*)/.exec(tag.getAttribute('src') || '');
@@ -889,6 +1085,7 @@
         wrap.appendChild(sectionRow(U.t('Home'), U.t('The tab it opens on, the top menu, Home feeds, Search results'), 'home'));
         wrap.appendChild(sectionRow(U.t('Diagnostics'), U.t('Logs, storage, installed apps; how StremioK was installed'), 'diagnostics'));
         if (typeof Profiles !== 'undefined') { wrap.appendChild(sectionRow(U.t('Profiles'), U.t('Who watches: each profile its own addons, settings, progress and accounts'), 'profiles')); }
+        wrap.appendChild(sectionRow(U.t('About'), U.t('The version installed, the latest one, what changed'), 'about'));
         if (typeof YTPlay !== 'undefined' && YTPlay.installMode && YTPlay.installMode() === 'tizenbrew') { wrap.appendChild(U.el('div', 'hint', TIZENBREW_NOTE)); }
         focusBack(wrap);
     }
@@ -2651,6 +2848,16 @@
         wrap.appendChild(look);
         if (_focusChild === 'subtitlelook') { _focusChild = null; Focus.setScope(scr('settings'), look); } else { focusSettings(); }
     }
+    // Appearance › Screen protection: dim after a while without a key, how dark, and pixel shift.
+    function settingsScreenProtect(wrap) {
+        wrap.appendChild(U.el('h2', null, U.t('Appearance  ›  Screen protection')));
+        var idle = { get: function () { var p = Stremio.getPrefs(); return { idleDim: '' + p.idleDim, idleLevel: '' + p.idleLevel, pixelShift: p.pixelShift ? 'on' : 'off' }; },
+            set: function (cfg) { Stremio.setPref('idleDim', +cfg.idleDim); Stremio.setPref('idleLevel', +cfg.idleLevel); Stremio.setPref('pixelShift', cfg.pixelShift === 'on'); applyAppearance(); } };
+        wrap.appendChild(subPickRow(U.t('Dim the screen after'), IDLE_AFTER, 'idleDim', idle));
+        wrap.appendChild(subPickRow(U.t('Dim to'), IDLE_LEVELS, 'idleLevel', idle));
+        wrap.appendChild(subPickRow(U.t('Move still parts of the screen'), [['off', U.t('Off')], ['on', U.t('On (OLED TVs)')]], 'pixelShift', idle));
+        focusSettings();
+    }
     // Subtitles › Appearance: how subtitles look.
     function settingsSubtitleLook(wrap) {
         wrap.appendChild(U.el('h2', null, U.t('Subtitle appearance')));
@@ -2700,12 +2907,13 @@
     var CLOCK_TIMES = [['bar', U.t('With the progress bar (default)')], ['double', U.t('8 seconds')], ['always', U.t('Always')]];
     function settingsPlayerScreen(wrap) {
         wrap.appendChild(U.el('h2', null, U.t('Player screen')));
-        var store = { get: function () { var c = Player.playerCfg(); return { back: c.back, time: c.time, osd: c.osd, clock: c.clock }; },
-            set: function (cfg) { Player.setPlayerCfg({ back: cfg.back, time: cfg.time, osd: cfg.osd, clock: cfg.clock }); } };
+        var store = { get: function () { var c = Player.playerCfg(); return { back: c.back, time: c.time, osd: c.osd, clock: c.clock, pause: c.pause }; },
+            set: function (cfg) { Player.setPlayerCfg({ back: cfg.back, time: cfg.time, osd: cfg.osd, clock: cfg.clock, pause: cfg.pause }); } };
         wrap.appendChild(subPickRow(U.t('BACK while a video plays'), BACKS, 'back', store));
         wrap.appendChild(subPickRow(U.t('Time shown'), TIMES, 'time', store));
         wrap.appendChild(subPickRow(U.t('Progress bar on screen'), OSD_TIMES, 'osd', store));
         wrap.appendChild(subPickRow(U.t('Clock on screen'), CLOCK_TIMES, 'clock', store));
+        wrap.appendChild(subPickRow(U.t('While paused'), [['bar', U.t('The progress bar')], ['details', U.t('The title’s details too')]], 'pause', store));
         wrap.appendChild(U.el('div', 'hint', U.t('Press twice: BACK only says “Press BACK again to leave”, and leaves if pressed again within 3 seconds. A live channel kept behind the menus isn’t asked.')));
         focusSettings();
     }
@@ -2775,6 +2983,44 @@
             wrap.appendChild(toUsb);
         }
         startupLines(wrap);
+        focusSettings();
+    }
+    // ----- Diagnostics › Speed test: StremioK's service downloads for 10 s (YTPlay.speedTest); what
+    // plays smoothly is put at three quarters of that (room for the video's peaks, and for others on
+    // the network), as a film's or an episode's size. The last result kept until StremioK closes. -----
+    var _speed = null, _speedBusy = false;
+    function speedFigures(r) {
+        var mbps = r.bytes * 8 / Math.max(1, r.ms) / 1000, ok = mbps * 0.75, gbHour = ok * 3600 / 8 / 1024;
+        return { mbps: mbps, ok: ok, film: gbHour * 2, episode: gbHour };
+    }
+    function settingsSpeedTest(wrap) {
+        wrap.appendChild(U.el('h2', null, U.t('Diagnostics  ›  Speed test')));
+        wrap.appendChild(U.el('div', 'hint hint-gap', U.t('StremioK’s service downloads test files from Cloudflare for about 10 seconds (nothing about you is sent). Your debrid service or addon may be slower or faster than this; a source slower than your connection still stutters.')));
+        var go = U.el('div', 'addon-item focusable');
+        go.appendChild(U.el('div', 'a-name', _speedBusy ? U.t('Testing… (about 10 seconds)') : _speed ? U.t('▶  Test again') : U.t('▶  Start the test')));
+        go.__onselect = function () {
+            if (_speedBusy) { return; }
+            if (typeof YTPlay === 'undefined' || !YTPlay.speedTest || YTPlay.installMode() === 'browser') { U.toast(U.t('The speed test needs StremioK’s service (the installed app)'), 5000); return; }
+            _speedBusy = true; renderSettings();
+            YTPlay.speedTest().then(function (r) { _speed = r && !r.error && r.bytes ? { r: r, at: Date.now() } : { error: (r && r.error) || 'no answer' }; },
+                function (e) { _speed = { error: U.problem(e) }; }).then(function () {
+                _speedBusy = false;
+                if (_speed.r) { var f0 = speedFigures(_speed.r); U.log('speed', 'Speed test: ' + f0.mbps.toFixed(1) + ' Mbps (' + Math.round(_speed.r.bytes / 1048576) + ' MB in ' + (_speed.r.ms / 1000).toFixed(1) + ' s; first byte after ' + _speed.r.firstMs + ' ms)'); }
+                else { U.log('speed', 'Speed test failed: ' + _speed.error); }
+                if (_settingsSection === 'speedtest') { renderSettings(); }
+            });
+        };
+        wrap.appendChild(go);
+        if (_speed && _speed.error) {
+            wrap.appendChild(U.el('div', 'hint', U.t('The test didn’t work: {why}', { why: _speed.error })));
+        } else if (_speed && _speed.r) {
+            var f = speedFigures(_speed.r);
+            var row = function (name, val) { var r = U.el('div', 'addon-item focusable diag-row'); r.appendChild(U.el('div', 'a-name', name)); r.appendChild(U.el('div', 'a-url', val)); wrap.appendChild(r); };
+            row(U.t('Download speed'), U.t('{n} Mbps', { n: f.mbps.toFixed(1) }));
+            row(U.t('Plays smoothly'), U.t('Sources up to about {n} Mbps', { n: Math.max(1, Math.round(f.ok)) }));
+            row(U.t('A 2-hour film'), U.t('Up to about {n} GB', { n: f.film < 10 ? f.film.toFixed(1) : Math.round(f.film) }));
+            row(U.t('A 1-hour episode'), U.t('Up to about {n} GB', { n: f.episode < 10 ? f.episode.toFixed(1) : Math.round(f.episode) }));
+        }
         focusSettings();
     }
     // ----- Diagnostics › Storage: the database on or off, what's using the storage, tidying the
