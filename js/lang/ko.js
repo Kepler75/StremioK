@@ -301,6 +301,7 @@ I18N.add("ko", {
     "Change PIN": "PIN 변경",
     "Change the words": "단어 변경",
     "Changing channels: a 2-second wait, so the provider lets the last one go": "채널 전환: 제공업체가 이전 스트림을 해제하도록 2초 대기",
+    "Changing the audio…": "오디오 변경 중…",
     "Channel": "채널",
     "Channel browser: groups, channels, what’s on": "채널 브라우저: 그룹, 채널, 방송 중인 프로그램",
     "Channel browser: groups, channels, what’s on, preview": "채널 브라우저: 그룹, 채널, 방송 중인 프로그램, 미리보기",

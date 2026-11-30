@@ -3,6 +3,20 @@
 What changed in each version of StremioK, newest first. How everything works is in the
 [user guide](docs/USER-GUIDE.md).
 
+## 2.4.16 — 2026-11-30
+Fixed:
+- **Two built-in subtitles: sound cutting out, lagging, or a slow audio switch** (#37): StremioK's
+  service no longer reads extra parts of the file before each request of the player, the file
+  opens once (not again once it plays), and a share's (SMB) file is read a piece ahead.
+- **Your audio language ignored** (#40): it's now matched by the file's own track languages (some
+  TVs label every track differently). Files through StremioK's service, shares and media servers
+  included, start on your track. None of your languages: the file's default track. On TVs from
+  2018, a DTS or TrueHD track only when the language has no other.
+- **Freezes when changing the audio** of a file through StremioK's service (#37): it now opens again
+  where it is with that track, instead of the TV switching in place.
+- **USB downloads retried over and over** after the drive was refused (#41); the refusal now says
+  what StremioK sees of the drives, to look into USB writing on Tizen 8.
+
 ## 2.4.15 — 2026-11-28
 New:
 - **Two built-in subtitles at once** (#37): the second subtitle (at the top) can be one of an

@@ -301,6 +301,7 @@ I18N.add("hi", {
     "Change PIN": "PIN बदलें",
     "Change the words": "शब्द बदलें",
     "Changing channels: a 2-second wait, so the provider lets the last one go": "चैनल बदलना: 2 सेकंड का इंतज़ार, ताकि प्रोवाइडर पिछली स्ट्रीम छोड़ दे",
+    "Changing the audio…": "ऑडियो बदल रहे हैं…",
     "Channel": "चैनल",
     "Channel browser: groups, channels, what’s on": "चैनल ब्राउज़र: ग्रुप, चैनल, क्या चल रहा है",
     "Channel browser: groups, channels, what’s on, preview": "चैनल ब्राउज़र: ग्रुप, चैनल, क्या चल रहा है, प्रीव्यू",

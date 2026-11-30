@@ -301,6 +301,7 @@ I18N.add("ca", {
     "Change PIN": "Canvia el PIN",
     "Change the words": "Canvia les paraules",
     "Changing channels: a 2-second wait, so the provider lets the last one go": "Canvi de canals: espera de 2 segons perquè el proveïdor alliberi l’anterior",
+    "Changing the audio…": "Canviant l’àudio…",
     "Channel": "Canal",
     "Channel browser: groups, channels, what’s on": "Navegador de canals: grups, canals, què fan",
     "Channel browser: groups, channels, what’s on, preview": "Navegador de canals: grups, canals, què fan, previsualització",

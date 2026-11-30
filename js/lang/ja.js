@@ -301,6 +301,7 @@ I18N.add("ja", {
     "Change PIN": "PINを変更",
     "Change the words": "ワードを変更",
     "Changing channels: a 2-second wait, so the provider lets the last one go": "チャンネル切り替え: プロバイダが前のストリームを解放するよう2秒待ちます",
+    "Changing the audio…": "音声を切り替えています…",
     "Channel": "チャンネル",
     "Channel browser: groups, channels, what’s on": "チャンネルブラウザー：グループ、チャンネル、放送中の番組",
     "Channel browser: groups, channels, what’s on, preview": "チャンネルブラウザー：グループ、チャンネル、放送中の番組、プレビュー",

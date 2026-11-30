@@ -126,7 +126,7 @@ var YTPlay = (function () {
     function fileOpen(url, h, lan, keep, audio, delay, sub2) {
         if (MODE === 'browser') { return Promise.reject(new Error('no service')); }
         return ensureService().then(entryAuth).then(function (a) {
-            return U.getJSON(PROXY + '/live/file?u=' + encodeURIComponent(url) + headerQuery(h) + (lan ? '&lan=1' : '') + (keep ? '&blank=1&keep=' + keep.join(',') + (audio && audio.length ? '&audio=' + audio.join(',') : '') : '') + (delay ? '&delay=' + Math.round(delay) : '') + (sub2 >= 0 ? '&sub2=' + sub2 : '') + a.q, 5000, 65536, null, a.h);
+            return U.getJSON(PROXY + '/live/file?u=' + encodeURIComponent(url) + headerQuery(h) + (lan ? '&lan=1' : '') + (keep ? '&blank=1&keep=' + keep.join(',') : '') + (audio && audio.length ? '&audio=' + audio.join(',') : '') + (delay ? '&delay=' + Math.round(delay) : '') + (sub2 >= 0 ? '&sub2=' + sub2 : '') + a.q, 5000, 65536, null, a.h);
         });
     }
     // What's in a source's file, from its header (the service's /live/mi: its container, codecs,

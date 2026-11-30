@@ -301,6 +301,7 @@ I18N.add("fi", {
     "Change PIN": "Vaihda PIN",
     "Change the words": "Muuta sanoja",
     "Changing channels: a 2-second wait, so the provider lets the last one go": "Kanavanvaihto: 2 sekunnin odotus, jotta palveluntarjoaja vapauttaa edellisen",
+    "Changing the audio…": "Vaihdetaan ääntä…",
     "Channel": "Kanava",
     "Channel browser: groups, channels, what’s on": "Kanavaselain: ryhmät, kanavat, mitä tulee",
     "Channel browser: groups, channels, what’s on, preview": "Kanavaselain: ryhmät, kanavat, mitä tulee, esikatselu",

@@ -509,7 +509,7 @@ var PlayerParts = {};
     // whether it's private stay.
     var SOURCE_FIELDS = ['url', 'variantUrl', 'initialQualityHeight', 'yt', 'ytLang', '_headers', 'localSubs', 'localFile', 'subExtra', 'sourceSubs', 'formatInfo', 'onStarted', 'onFailed', 'stream',
         '_reported', 'fromStart', 'resumeSec', 'switching', 'viaService', '_relay', '_relayFor', '_relayCc', '_relayFix', '_ownUrl', '_av', '_played', '_svcTried', '_svcRetry', '_gaveUp',
-        '_blank', '_blankOf', '_blankChecked', '_audioOrder', '_sub2'];   // (_ownUrl: each copy its own link, see formatStart; _played: this source has played a second, reloads or not; _blank…: Leave out other subtitle tracks, each file its own — the next source read anew)
+        '_blank', '_blankOf', '_blankChecked', '_audioOrder', '_sub2', '_audioServed'];   // (_ownUrl: each copy its own link, see formatStart; _played: this source has played a second, reloads or not; _blank…: Leave out other subtitle tracks, each file its own — the next source read anew)
     // keep: a source that didn't start gives way to the next (nextSourceOnFail): the same place to
     // resume, and Play from the start as it was.
     function replaceSource(s, keep) {
@@ -699,13 +699,14 @@ var PlayerParts = {};
         linkCheck(ctx);   // (meanwhile: a dead link or a web page given up on at once)
         // (a TorrServer torrent that doesn't say which of its files: its file list asked for first)
         ctx._delay = canDelay(ctx) ? savedDelay(ctx) : 0;   // (this title's Audio delay, kept)
-        var go = function () { blankBefore(ctx, function () {
+        var go = function () { blankBefore(ctx, function () { sub2Before(ctx, function () {
             if (ctx._gaveUp) { return; }   // (its link found dead meanwhile: linkCheck)
             var bj = !ctx._blank && fileInfoAsk(ctx, true), bmi = bj && _miSeen.get(bj.key);   // (its tracks known: see blankFits)
             if (bmi && blankFits(ctx, bmi)) { setBlank(ctx, bmi); }
+            sub2Preset(ctx);
             if (fileViaService(ctx)) { startFileRelay(ctx, settle); return; }
             if (useAV) { startLive(ctx, settle); } else { startHTML5(ctx.url); }
-        }); };
+        }); }); };
         // (a network folder's file that plays through the service — Digest sign-in: its ticket
         // first, LocalMedia.prepare; asked or not, it then plays)
         var prep = ctx.localFile && typeof LocalMedia !== 'undefined' && LocalMedia.prepare ? LocalMedia.prepare(ctx.url) : null;
@@ -904,6 +905,8 @@ var PlayerParts = {};
         var u = (typeof LocalMedia !== 'undefined' && LocalMedia.openUrl) ? LocalMedia.openUrl(url, S.ctx && S.ctx.localFile && S.ctx.localFile.size) : url;
         // (a network folder's file through the service, a built-in second subtitle asked for: its track on the link, #37)
         if (S.ctx && S.ctx.localFile && S.ctx._sub2 >= 0 && NET_FILE.test('' + u)) { u = ('' + u).replace(/&sub2=\d+/, '') + '&sub2=' + S.ctx._sub2; }
+        // (and its audio tracks in the order wanted, yours first: the TV starts on it, #40)
+        if (S.ctx && S.ctx.localFile && S.ctx._audioOrder && S.ctx._audioOrder.length && NET_FILE.test('' + u)) { u = ('' + u).replace(/&audio=[\d,]+/, '') + '&audio=' + S.ctx._audioOrder.join(','); S.ctx._audioServed = true; }
         return u;
     }
     function startAV(url, settle) {
@@ -931,6 +934,7 @@ var PlayerParts = {};
     // Tizen 5 and later take its session in one call, earlier ones in three. ClearKey: Shaka's (see
     // startShaka); one whose keys can't be read, or another system: said so, not opened.
     function tizenMajor() { try { return parseInt(tizen.systeminfo.getCapability('http://tizen.org/feature/platform.version'), 10) || 0; } catch (e) { return 0; } }
+    P.tizenMajor = tizenMajor;
     function drmSetup(drm) {
         try {
             if (drm.sys === 'playready') {
@@ -1578,6 +1582,50 @@ var PlayerParts = {};
         if (s2 >= 0 && ctx._sub2 === undefined) { ctx._sub2 = s2; }   // (a built-in second subtitle: its text kept in the same go, #37)
     }
     // Always / More than 5: an MKV's tracks read before it starts (when not known yet); then(): on.
+    // A built-in second subtitle (#37): wanted (its language set) for a file that can play through
+    // the service with it (an MKV from a source, a share, a media server): its tracks read before
+    // it opens when not known yet (as blankBefore; BLANK_ASK_MS at most, a late answer still kept),
+    // and that track asked for in the first open (sub2Preset) — not opened again once it plays,
+    // where the TV started over on its first audio track (the 5.1 one chosen again: #37).
+    function sub2Wanted(ctx) {
+        var want = P.getSubCfg().second;
+        return !!(want && want !== 'off' && ctx._sub2 === undefined && useAV && maybeMkv(ctx) && (canDelay(ctx) || netSub2(ctx)));
+    }
+    // (a share's or a media server's MKV, through the service anyway, an audio language set: its
+    // tracks read first too, so the service can put yours first and the TV start on it — the TV
+    // plays a file's first track whatever it flags, #40)
+    function audioWanted(ctx) {
+        var c = P.getAudioCfg ? P.getAudioCfg() : {};
+        return !!(c.lang && c.lang !== 'default' && !ctx._audioOrder && useAV && maybeMkv(ctx) && netSub2(ctx));
+    }
+    function sub2Before(ctx, then) {
+        if (!sub2Wanted(ctx) && !audioWanted(ctx)) { then(); return; }
+        var job = fileInfoAsk(ctx, true);
+        if (!job || _miSeen.get(job.key)) { then(); return; }
+        var done = false;
+        if (!S.behind) { spinner(true, READING_HEADERS); }
+        function on() {
+            if (done) { return; } done = true;
+            if (S.ctx === ctx && S.active && !ctx._gaveUp) { if (!S.behind) { spinner(true, U.t('Opening stream…')); } then(); }
+        }
+        setTimeout(on, blankAskMs());
+        job.ask(U.cancelToken()).then(function (m) {
+            if (m && m.container) { _miSeen.set(job.key, m); if (S.ctx === ctx && S.active && !S.mi) { fileInfoIn(ctx, m); } }
+            on();
+        }, function () { on(); });
+    }
+    function sub2Preset(ctx) {
+        var job0 = fileInfoAsk(ctx, true), mi0 = job0 && _miSeen.get(job0.key);
+        // (the audio order, for a file that goes through the service: yours first, when it isn't already)
+        if (mi0 && !ctx._audioOrder && mi0.container === 'mkv' && (netSub2(ctx) || fileViaService(ctx))) {
+            var ao = audioOrder(ctx, mi0);
+            if (ao.length && ao[0] !== 0) { ctx._audioOrder = ao; U.log('player', 'Audio: the file\'s track ' + (ao[0] + 1) + ' put first by StremioK\'s service, so the TV starts on it'); }
+        }
+        if (!sub2Wanted(ctx) || !P.sub2For) { return; }
+        var job = fileInfoAsk(ctx, true), mi = job && _miSeen.get(job.key);
+        var i = mi ? P.sub2For(mi) : -1;
+        if (i >= 0) { ctx._sub2 = i; U.log('player', 'Second subtitle: the file\'s subtitle track ' + (i + 1) + ', asked for as it opens'); }
+    }
     function blankBefore(ctx, then) {
         var mode = P.playerCfg().blank;
         if ((mode !== 'always' && mode !== 'many') || ctx._blank || ctx._blankChecked || !useAV || !maybeMkv(ctx)) { then(); return; }
@@ -1672,6 +1720,27 @@ var PlayerParts = {};
         ctx._relay = null; ctx._relayFor = null;
         ctx.resumeSec = Math.floor(S.cur); _stall.t = -1; _stall.since = 0; _stall.bufSince = 0;
         clearStartNote(); spinner(true);
+        startFileRelay(ctx, false);
+        return true;
+    };
+    // An audio track chosen for a file that plays through the service (#37: the TV's own switch froze
+    // on a share's MKV with five AC3 tracks, a TV reboot needed): not switched in place but opened
+    // again where it is with that track first. index: the TV's track; true when done so.
+    P.audioReopen = function (index) {
+        var ctx = S.ctx, mi = S.mi;
+        if (!ctx || !useAV || S.isLive || !mi || mi.container !== 'mkv' || !mi.audio || mi.audio.length < 2) { return false; }
+        var net = netSub2(ctx), relay = !!(ctx._relay && ctx._relayFor === ctx.url && /\/live\/[0-9a-f]{32}\/f$/.test('' + ctx._relay));
+        if (!net && !relay) { return false; }
+        var tracks = P.getAudioTracks ? P.getAudioTracks() : [], own = P.fileTracks ? P.fileTracks('audio', tracks) : null, k = -1;
+        for (var i = 0; i < tracks.length; i++) { if (tracks[i].index === index) { k = i; break; } }
+        var f = own && k >= 0 ? own[k] : null, fi = f ? mi.audio.indexOf(f) : -1;
+        if (fi < 0) { return false; }
+        ctx._audioOrder = [fi].concat((ctx._audioOrder || []).filter(function (x) { return x !== fi; }));
+        U.log('player', 'Audio: the file\'s track ' + (fi + 1) + ' first, the file opened again where it is (not switched in place)');
+        if (net) { reopen(U.t('Changing the audio…')); return true; }
+        ctx._relay = null; ctx._relayFor = null;
+        ctx.resumeSec = Math.floor(S.cur); _stall.t = -1; _stall.since = 0; _stall.bufSince = 0;
+        clearStartNote(); spinner(true, U.t('Changing the audio…'));
         startFileRelay(ctx, false);
         return true;
     };
@@ -2090,7 +2159,8 @@ var PlayerParts = {};
             if (S.ctx !== ctx || !S.active || ctx._gaveUp) { return; }
             if (useAV) { startLive(ctx, settle); } else { startHTML5(ctx._relay && ctx._relayFor === ctx.url ? ctx._relay : ctx.url); }
         }
-        YTPlay.fileOpen(ctx.url, U.sanitizeHeaders(ctx._headers), lan, ctx._blank || null, ctx._blank ? ctx._audioOrder : null, ctx._delay || 0, ctx._sub2 >= 0 ? ctx._sub2 : -1).then(function (r) {
+        ctx._audioServed = !!(ctx._audioOrder && ctx._audioOrder.length);   // (the service puts them in that order: P.fileTracks follows it)
+        YTPlay.fileOpen(ctx.url, U.sanitizeHeaders(ctx._headers), lan, ctx._blank || null, ctx._audioOrder || null, ctx._delay || 0, ctx._sub2 >= 0 ? ctx._sub2 : -1).then(function (r) {
             if (S.ctx === ctx && S.active && relayed(ctx, r, null, false)) {
                 U.log('player', ctx._blank ? 'Through StremioK\'s service: ' + ctx._blankOf + ' subtitle tracks, ' + ctx._blank.length + ' kept, the others left out (jumps stay clean; ' + where(ctx.url) + ')' : 'Through StremioK\'s service, with the source\'s headers (' + where(ctx.url) + ')');
             }

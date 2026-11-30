@@ -66,6 +66,15 @@ var Downloads = (function () {
             var mine = kept();
             mine.forEach(function (y) { if (keyOf(y) === keyOf(k)) { y.id = x.id; y.state = x.state; y.err = ''; } });
             keep(mine);
+        }, function (e) {
+            // (refused — no drive there, a folder that isn't one: failed, with why; not asked again at
+            // every look, 16 times in a row on a Tizen 8 TV, #41)
+            if (/^HTTP 4\d\d/.test((e && e.message) || '')) {
+                var mine = kept();
+                mine.forEach(function (y) { if (keyOf(y) === keyOf(k)) { y.state = 'failed'; y.err = String(e.message).replace(/^HTTP \d+ for [^:]*:\s*/, '').slice(0, 200); } });
+                keep(mine);
+            }
+            throw e;
         });
     }
     // Asked every few seconds while the list is on screen or one is under way.

@@ -301,6 +301,7 @@ I18N.add("ar", {
     "Change PIN": "تغيير PIN",
     "Change the words": "تغيير الكلمات",
     "Changing channels: a 2-second wait, so the provider lets the last one go": "تغيير القنوات: انتظار ثانيتين ليحرّر المزوّد البث السابق",
+    "Changing the audio…": "جارٍ تغيير الصوت…",
     "Channel": "القناة",
     "Channel browser: groups, channels, what’s on": "متصفح القنوات: المجموعات والقنوات وما يُعرض",
     "Channel browser: groups, channels, what’s on, preview": "متصفح القنوات: المجموعات والقنوات وما يُعرض والمعاينة",

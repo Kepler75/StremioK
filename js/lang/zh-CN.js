@@ -301,6 +301,7 @@ I18N.add("zh-CN", {
     "Change PIN": "更改 PIN 码",
     "Change the words": "更改词语",
     "Changing channels: a 2-second wait, so the provider lets the last one go": "换台：等待 2 秒，让服务商释放上一路",
+    "Changing the audio…": "正在切换音频…",
     "Channel": "频道",
     "Channel browser: groups, channels, what’s on": "频道浏览器：分组、频道、正在播出",
     "Channel browser: groups, channels, what’s on, preview": "频道浏览器：分组、频道、正在播出、预览",

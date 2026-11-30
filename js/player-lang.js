@@ -260,7 +260,7 @@
         if (!list || !tracks || !list.length || !tracks.length) { return null; }
         var bl = kind === 'subs' && P.S.ctx && P.S.ctx._relay && P.S.ctx._blank;   // (the others blanked by the service: the kept ones, in order)
         if (bl) { list = bl.map(function (i) { return list[i]; }).filter(Boolean); }   // (in the order the service put them in)
-        var ao = kind === 'audio' && P.S.ctx && P.S.ctx._relay && P.S.ctx._blank && P.S.ctx._audioOrder;   // (the audio reordered by the service too: yours first)
+        var ao = kind === 'audio' && P.S.ctx && P.S.ctx._audioServed && P.S.ctx._audioOrder;   // (the audio reordered by the service: yours first)
         if (ao && ao.length) { var all = list; list = ao.map(function (i) { return all[i]; }).filter(Boolean).concat(all.filter(function (t, i) { return ao.indexOf(i) === -1; })); }
         var got = byPosition(list, tracks);
         if (!got && list.length > tracks.length) {

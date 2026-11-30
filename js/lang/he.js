@@ -301,6 +301,7 @@ I18N.add("he", {
     "Change PIN": "שינוי PIN",
     "Change the words": "שינוי המילים",
     "Changing channels: a 2-second wait, so the provider lets the last one go": "החלפת ערוצים: המתנה של 2 שניות כדי שהספק ישחרר את הקודם",
+    "Changing the audio…": "מחליף שמע…",
     "Channel": "ערוץ",
     "Channel browser: groups, channels, what’s on": "דפדפן ערוצים: קבוצות, ערוצים, מה משודר",
     "Channel browser: groups, channels, what’s on, preview": "דפדפן ערוצים: קבוצות, ערוצים, מה משודר, תצוגה מקדימה",

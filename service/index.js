@@ -2075,6 +2075,19 @@ function dfOf(dir, cb) {
     } catch (e) { cb(null); }
 }
 // A USB drive that's actually mounted (in /proc/mounts, its mount point's escapes undone).
+// What the service sees of the TV's drives, said with a refusal (#41: a Tizen 8 TV's USB drive
+// read fine by the app, every write refused as "not a USB drive"): the folder asked, and the
+// mounts that look like a drive's (under /opt/media, /media, /mnt, or named usb / sd*).
+function usbSeen(asked) {
+    var seen = [];
+    try {
+        String(require('fs').readFileSync('/proc/mounts', 'utf8')).split('\n').forEach(function (l) {
+            var f = l.split(' '), at = (f[1] || '').replace(/\\([0-7]{3})/g, function (a, o) { return String.fromCharCode(parseInt(o, 8)); });
+            if (/^\/(opt\/media|media|mnt|run\/media|storage)\//.test(at) || /usb|\/sd[a-z]/i.test(at)) { seen.push(at + ' (' + (f[2] || '?') + ')'); }
+        });
+    } catch (e) { seen.push('mounts not readable: ' + (e.code || e.message)); }
+    return ' (asked: ' + String(asked || '').split('/').slice(0, 4).join('/') + '; the service sees: ' + (seen.length ? seen.slice(0, 6).join(', ') : 'no drive mounted') + ')';
+}
 function isMounted(mount) {
     try {
         return String(require('fs').readFileSync('/proc/mounts', 'utf8')).split('\n').some(function (l) {
@@ -2121,14 +2134,14 @@ function dlControl(path, query, res) {
     if (path === '/fsdl/list') { send(res, 200, 'application/json', JSON.stringify({ items: _dls.map(dlView) })); return; }
     if (path === '/fsdl/space') {
         var m = mountOf(q.path || '');
-        if (!m || !fsDirOk(m) || !isMounted(m)) { send(res, 400, 'text/plain', 'not a USB drive'); return; }
+        if (!m || !fsDirOk(m) || !isMounted(m)) { send(res, 400, 'text/plain', 'not a USB drive' + usbSeen(m)); return; }
         dfOf(m, function (df) { send(res, 200, 'application/json', JSON.stringify({ free: df ? df.free : null, total: df ? df.total : null, fs: fsTypeOf(m) })); });
         return;
     }
     if (path === '/fsdl/add') {
         var dir = q.dir || '', name = dlName(q.name), u = q.url || '', pu = null;
         try { pu = urllib.parse(u); } catch (e) {}
-        if (!fsDirOk(dir) || dir.split('/').length > 6 || !isMounted(mountOf(dir))) { send(res, 400, 'text/plain', 'not a folder on a USB drive'); return; }
+        if (!fsDirOk(dir) || dir.split('/').length > 6 || !isMounted(mountOf(dir))) { send(res, 400, 'text/plain', 'not a folder on a USB drive' + usbSeen(dir)); return; }
         if (!name) { send(res, 400, 'text/plain', 'no file name'); return; }
         if (!pu || (pu.protocol !== 'https:' && pu.protocol !== 'http:') || !dlHostOk(pu.hostname)) { send(res, 400, 'text/plain', 'not a link it can download'); return; }
         var same = _dls.filter(function (x) { return x.dir === dir && x.name === name && (x.state === 'queued' || x.state === 'downloading' || x.state === 'waiting'); })[0];
@@ -2458,7 +2471,7 @@ function bakRead(drive, cb) {
 }
 function bakControl(req, res, path, query, body) {
     var q = davQ(query), drive = bakDrive(q);
-    if (!drive) { send(res, 400, 'text/plain', 'not a USB drive'); return; }
+    if (!drive) { send(res, 400, 'text/plain', 'not a USB drive' + usbSeen(q.drive)); return; }
     function answer(err, r) {
         if (err) { send(res, err.status && err.status < 600 ? err.status : 500, 'text/plain', 'failed: ' + (err.message || 'unknown')); return; }
         send(res, 200, 'application/json', JSON.stringify(r));
@@ -3747,9 +3760,24 @@ function blankPlan(s, cb) {
         done(null, plan);
     }
 }
+// Only the second subtitle's text read (nothing left out, nothing moved: no byte changes): no
+// reading back to a cluster's start for a range from the middle of one — that was read before
+// anything was sent, at every request of the player (a jump, buffering, an audio switch), and cut
+// the sound short on a 12 Mbps file over SMB (#37). The text is kept from the next cluster on.
+function tapOnly(plan) { return !!(plan && plan.cue && noBack(plan)); }
+// (nothing in the clusters changes — only the track list reordered (your audio first) and/or the
+// second subtitle read: no reading back for a range from the middle of a cluster)
+function noBack(plan) { return !!(plan && !plan.blanked && !plan.shift); }
+function nextCluster(plan, x) {
+    var lo = 0, hi = plan.clusters.length - 1, best = -1;
+    while (lo <= hi) { var mid = (lo + hi) >> 1; if (plan.clusters[mid] >= x) { best = plan.clusters[mid]; hi = mid - 1; } else { lo = mid + 1; } }
+    return best;
+}
 // Where to start reading for a range from x: a cluster's start at or before it (the blocks are
-// read from there), else as asked (before the clusters, or past them: offsets only).
+// read from there), else as asked (before the clusters, or past them: offsets only); only the
+// second subtitle's text read (tapOnly): as asked.
 function blankFrom(plan, x) {
+    if (noBack(plan)) { return x; }
     if (x < plan.firstCluster || x >= plan.clustersEnd) { return x; }
     var lo = 0, hi = plan.clusters.length - 1, best = plan.firstCluster;
     while (lo <= hi) { var mid = (lo + hi) >> 1; if (plan.clusters[mid] <= x) { best = plan.clusters[mid]; lo = mid + 1; } else { hi = mid - 1; } }
@@ -3762,7 +3790,10 @@ function mkvBlanker(plan, start) {
     var pend = allocBuffer(0), base = start, mode, skipTo = 0, afterSkip = '', clusterEnd = Infinity, pi = 0, ended = false, clusterTc = -1;
     while (pi < plan.patches.length && plan.patches[pi] < start) { pi++; }
     if (start < plan.firstCluster) { mode = 'skip'; skipTo = plan.firstCluster; afterSkip = 'seg'; }
-    else if (start >= plan.clustersEnd || plan.clusters.indexOf(start) === -1) { mode = 'skip'; skipTo = Infinity; afterSkip = ''; }
+    else if (start >= plan.clustersEnd || plan.clusters.indexOf(start) === -1) {
+        var nx = tapOnly(plan) && start < plan.clustersEnd ? nextCluster(plan, start) : -1;   // (in the middle of a cluster, only text read: from the next one on)
+        if (nx > start && nx < plan.clustersEnd) { mode = 'skip'; skipTo = nx; afterSkip = 'seg'; } else { mode = 'skip'; skipTo = Infinity; afterSkip = ''; }
+    }
     else { mode = 'seg'; }
     var out = [];
     var rw = plan.rewrite || null;
@@ -3917,7 +3948,7 @@ function isLanName(host) {
 // outside it, unless Local-network links from internet addons allows it.
 function fileHopOk(firstHost, nextHost, lan) { return lan || isLanName(firstHost) || !isLanName(nextHost); }
 function liveFile(s, req, res) {
-    if ((s.keep || s.delay || s.sub2 >= 0) && s.plan === undefined) {   // (blanking or the sound moved: the plan first, once; meanwhile the player's requests wait)
+    if ((s.keep || s.delay || s.sub2 >= 0 || (s.audio && s.audio.length)) && s.plan === undefined) {   // (blanking or the sound moved: the plan first, once; meanwhile the player's requests wait)
         if (s.planWait) { s.planWait.push(function () { liveFile(s, req, res); }); return; }
         s.planWait = [function () { liveFile(s, req, res); }];
         blankPlan(s, function (err, plan) {
@@ -4130,7 +4161,7 @@ function liveControl(req, res, path, query, leaving) {
         var fu = q.u || '';
         if (!/^https?:\/\/[^\s]+$/i.test(fu) || fu.length > 2000) { send(res, 400, 'text/plain', 'bad link'); return; }
         var keep = q.blank === '1' ? String(q.keep || '').split(',').filter(function (k) { return /^\d{1,3}$/.test(k); }).map(Number).slice(0, 16) : null;
-        var aorder = q.blank === '1' ? String(q.audio || '').split(',').filter(function (k) { return /^\d{1,3}$/.test(k); }).map(Number).slice(0, 16) : [];
+        var aorder = String(q.audio || '').split(',').filter(function (k) { return /^\d{1,3}$/.test(k); }).map(Number).slice(0, 16);   // (your audio first in the track list, the TV starting on it: also without blanking, #40)
         // (delay: the sound moved by that many ms, -1000 to 1000, its blocks' times: see mkvBlanker)
         var dly = /^-?\d{1,4}$/.test(q.delay || '') ? Math.max(-1000, Math.min(1000, +q.delay)) : 0;
         var sub2 = /^\d{1,3}$/.test(q.sub2 || '') ? +q.sub2 : -1;   // (a subtitle track's text kept: the second subtitle, by its place among the file's subtitle tracks)
@@ -5079,19 +5110,37 @@ function smbFileRelay(f, rel, req, res, plan) {
         var h = { 'Content-Type': 'application/octet-stream', 'Content-Length': String(end - start + 1), 'Accept-Ranges': 'bytes', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' };
         if (partial) { h['Content-Range'] = 'bytes ' + start + '-' + end + '/' + size; }
         res.writeHead(partial ? 206 : 200, h);
-        var pos = plan ? blankFrom(plan, start) : start, tap = plan ? mkvBlanker(plan, pos) : null;
-        (function pump() {
+        var pos = plan ? blankFrom(plan, start) : start, tap = plan ? mkvBlanker(plan, pos) : null, outAt = pos;
+        var changes = !!(plan && (plan.rewrite || plan.patches.length));   // (bytes that change: the walker's output sent, not what was read)
+        // (one piece read ahead while the one before is sent: the next read already under way, so
+        // the file comes steadily — one at a time, each waited for, left little room at 12 Mbps)
+        function readFrom(p) {
+            var slot = { pos: p, len: Math.min(SMB_READ, end - p + 1), done: false, err: null, data: null, then: null };
+            readAt(p, slot.len, function (re, data) { slot.done = true; slot.err = re; slot.data = data; if (slot.then) { var f = slot.then; slot.then = null; f(); } });
+            return slot;
+        }
+        (function pump(slot) {
             if (gone || pos > end) { done(); if (!gone) { try { res.end(); } catch (e) {} } return; }
-            readAt(pos, Math.min(SMB_READ, end - pos + 1), function (re, data) {
+            slot = slot && slot.pos === pos ? slot : readFrom(pos);
+            var ahead = slot.pos + slot.len <= end ? readFrom(slot.pos + slot.len) : null;
+            function got() {
+                var re = slot.err, data = slot.data;
                 if (gone) { done(); return; }
-                if (re || !data.length) { done(); try { res.destroy(); } catch (e) {} return; }   // (cut short: the connection dropped, so the player knows; ended, it would wait for the rest)
-                if (tap) { try { tap.push(data); } catch (eT) { tap = null; } }
+                if (re || !data || !data.length) { done(); try { res.destroy(); } catch (e) {} return; }   // (cut short: the connection dropped, so the player knows; ended, it would wait for the rest)
                 var from = pos; pos += data.length;
-                if (pos <= start) { pump(); return; }   // (before the range: read only to follow the blocks)
+                var nextSlot = ahead && ahead.pos === pos ? ahead : null;   // (a short read: the one ahead no longer follows on, read again)
+                if (tap) {
+                    var outb;
+                    try { outb = tap.push(data); if (pos > end) { outb = Buffer.concat([outb, tap.end()]); } } catch (eT) { tap = null; outb = null; }
+                    if (changes && outb) { data = outb; from = outAt; outAt += outb.length; }   // (the track list reordered: what the walker gives, which may hold a few bytes back)
+                }
+                if (from + data.length <= start) { pump(nextSlot); return; }   // (before the range: read only to follow the blocks)
                 if (from < start) { data = data.slice(start - from); }
-                if (res.write(data)) { pump(); } else { res.once('drain', pump); }
-            });
-        })();
+                if (from + data.length > end + 1) { data = data.slice(0, Math.max(0, end + 1 - Math.max(from, start))); }
+                if (res.write(data)) { pump(nextSlot); } else { res.once('drain', function () { pump(nextSlot); }); }
+            }
+            if (slot.done) { got(); } else { slot.then = got; }
+        })(null);
     });
 }
 function smbProblem(err) { return { why: err.why || 'other', message: String(err.message || 'unknown').slice(0, 300) }; }
@@ -5484,14 +5533,15 @@ function netKey(kind, f) { return kind + '\n' + crypto.createHash('sha256').upda
 // as the player's ranges pass (smbFileRelay with a tap), asked for at /net/<ticket>/cues?p=…&sub2=n.
 // One per file and track, NET_CUES_MAX kept, dropped after LIVE_FILM_IDLE_MS unused.
 var NET_CUES_MAX = 8, _netCues = {};
-function netCueSession(tid, t, rel, sub2) {
-    var now = Date.now(), key = 'c:' + tid + '\n' + rel + '\n' + sub2, ids = Object.keys(_netCues);
+function netCueSession(tid, t, rel, sub2, aud) {
+    aud = aud || [];
+    var now = Date.now(), key = 'c:' + tid + '\n' + rel + '\n' + sub2 + '\n' + aud.join(','), ids = Object.keys(_netCues);
     ids.forEach(function (k) { if (now - _netCues[k].last > LIVE_FILM_IDLE_MS) { delete _netCues[k]; } });
     var cs = _netCues[key];
     if (!cs) {
         ids = Object.keys(_netCues);
         if (ids.length >= NET_CUES_MAX) { ids.sort(function (a, b) { return _netCues[a].last - _netCues[b].last; }); delete _netCues[ids[0]]; }
-        cs = _netCues[key] = { sub2: sub2, cues: [], keep: null, audio: [], delay: 0, last: now, reader: smbLazyReader(t.f, rel) };
+        cs = _netCues[key] = { sub2: sub2, cues: [], keep: null, audio: aud, delay: 0, last: now, reader: smbLazyReader(t.f, rel) };
     }
     cs.last = now;
     return cs;
@@ -5522,6 +5572,7 @@ function netCuePlan(cs, then) {
     blankPlan(cs, function (err, plan) {
         cs.plan = err ? null : plan;
         if (plan && plan.cue) { plan.onCue = function (c) { addCue(cs, c); }; log('share file: track ' + plan.cue.no + ' (' + plan.cue.codec + ') read for the second subtitle'); }
+        if (plan && plan.rewrite) { log('share file: its audio tracks put in the order asked (' + cs.audio.join(',') + ')'); }
         else if (err) { log('share file: its subtitle tracks couldn\'t be read (' + err.message + ')'); }
         var w = cs.planWait; cs.planWait = null;
         w.forEach(function (f) { f(); });
@@ -5530,10 +5581,11 @@ function netCuePlan(cs, then) {
 // A media server's (DLNA) MKV with a second subtitle: not handed to the player at the server's own
 // link (dlnaFileRedirect) but through the file relay (liveFile, a home-network link allowed), its
 // track read as it passes; one relay session per file and track, kept with the share ones.
-function dlnaCueRelay(tid, t, rel, sub2, cues, q, req, res) {
+function dlnaCueRelay(tid, t, rel, sub2, cues, q, req, res, aud) {
+    aud = aud || [];
     var dr = dlnaRel(rel);
     if (dr === null) { send(res, 400, 'text/plain', 'not a path on the server'); return; }
-    var key = 'd:' + tid + '\n' + rel + '\n' + sub2, now = Date.now();
+    var key = 'd:' + tid + '\n' + rel + '\n' + sub2 + '\n' + aud.join(','), now = Date.now();
     Object.keys(_netCues).forEach(function (k) { if (now - _netCues[k].last > LIVE_FILM_IDLE_MS) { delete _netCues[k]; } });
     var ent = _netCues[key];
     function go(s) {
@@ -5546,12 +5598,12 @@ function dlnaCueRelay(tid, t, rel, sub2, cues, q, req, res) {
         liveFile(s, req, res);
     }
     if (ent && _live[ent.s.id] === ent.s) { ent.last = now; go(ent.s); return; }
-    if (cues) { send(res, 200, 'application/json', JSON.stringify({ ready: false, codec: '', cues: [] })); return; }   // (not played yet)
+    if (cues) { send(res, sub2 >= 0 ? 200 : 404, 'application/json', JSON.stringify({ ready: false, codec: '', cues: [] })); return; }   // (not played yet)
     dlnaFileUrl(t.f.control, dr, function (err, url) {
         if (err) { send(res, err.status || 502, 'text/plain', 'failed: ' + (err.message || 'unknown')); return; }
         var to = dlnaLanUrl(url), from = dlnaLanUrl(t.f.control);
         if (!to || !from || to.hostname !== from.hostname) { send(res, 403, 'text/plain', 'a link off the server'); return; }
-        var s = liveFileSession(url, { ua: 'StremioK' }, true, null, [], 0, sub2);
+        var s = liveFileSession(url, { ua: 'StremioK' }, true, null, aud, 0, sub2);
         if (Object.keys(_netCues).length >= NET_CUES_MAX * 2) { var ks = Object.keys(_netCues).sort(function (a, b) { return _netCues[a].last - _netCues[b].last; }); delete _netCues[ks[0]]; }
         _netCues[key] = { s: s, last: Date.now() };
         go(s);
@@ -5563,17 +5615,19 @@ function netControl(req, res, path, query) {
     t.last = Date.now();
     var q = davQ(query), rel = String(q.p || '');
     if (!VIDEO_EXT.test(rel)) { send(res, 400, 'text/plain', 'not a video in the folder'); return; }
-    var sub2 = (t.kind === 'smb' || t.kind === 'dlna') && /^\d{1,3}$/.test(q.sub2 || '') && /\.mkv$/i.test(rel) ? +q.sub2 : -1;   // (a share's or a media server's MKV: its second subtitle's track read as it passes)
-    if (t.kind === 'dlna' && sub2 >= 0) { dlnaCueRelay(m[1], t, rel, sub2, m[2] === 'cues', q, req, res); return; }
+    var mkvNet = (t.kind === 'smb' || t.kind === 'dlna') && /\.mkv$/i.test(rel);
+    var sub2 = mkvNet && /^\d{1,3}$/.test(q.sub2 || '') ? +q.sub2 : -1;   // (a share's or a media server's MKV: its second subtitle's track read as it passes)
+    var aud = mkvNet ? String(q.audio || '').split(',').filter(function (k) { return /^\d{1,3}$/.test(k); }).map(Number).slice(0, 16) : [];   // (its audio tracks in that order, yours first: the TV starts on it, #40)
+    if (t.kind === 'dlna' && (sub2 >= 0 || aud.length)) { dlnaCueRelay(m[1], t, rel, sub2, m[2] === 'cues', q, req, res, aud); return; }
     if (m[2] === 'cues') {
         if (sub2 < 0) { send(res, 404, 'text/plain', 'not found'); return; }
-        var cs0 = netCueSession(m[1], t, rel, sub2), from = /^\d{1,6}(\.\d+)?$/.test(q.from || '') ? +q.from : 0;
+        var cs0 = netCueSession(m[1], t, rel, sub2, aud), from = /^\d{1,6}(\.\d+)?$/.test(q.from || '') ? +q.from : 0;
         send(res, 200, 'application/json', JSON.stringify({ ready: cs0.plan !== undefined, codec: cs0.plan && cs0.plan.cue ? cs0.plan.cue.codec : '', cues: cuesNear(cs0, from) }));
         return;
     }
-    if (sub2 >= 0) {
-        var cs = netCueSession(m[1], t, rel, sub2);
-        netCuePlan(cs, function () { smbFileRelay(t.f, rel, req, res, cs.plan && cs.plan.cue ? cs.plan : null); });
+    if (sub2 >= 0 || aud.length) {
+        var cs = netCueSession(m[1], t, rel, sub2, aud);
+        netCuePlan(cs, function () { smbFileRelay(t.f, rel, req, res, cs.plan || null); });
         return;
     }
     if (t.kind === 'dav') {

@@ -157,17 +157,31 @@
             for (var k = 0; k < tracks.length; k++) { if (tracks[k].index === _audioIdx) { playing = k; break; } }
             // (a variant chosen, English (UK): its tracks first, by the TV's language or the file's tag / name)
             var vr = function (pref, i) { var f = (own && own[i]) || {}; return P.variantRank(pref, { lang: infoLang(trackInfo(tracks[i])), bcp: f.bcp, name: f.name }); };
+            // (a track's language: the file's own when its header names it — a TV can label them all
+            // wrongly, Tizen 8 said "rus" for an English one, #37 / #40 — else the TV's)
+            var langOf = function (i) { var f = own && own[i]; return (f && f.lang && f.lang !== 'und') ? f.lang : infoLang(trackInfo(tracks[i])); };
+            // (DTS / TrueHD on a TV that can't play them — Samsung's from 2018, Tizen 4 on: another track
+            // in the language first, #40)
+            var unplayable = function (i) { return noDts() && DTS_LIKE.test(((own && own[i] && own[i].codec) || '') + ' ' + (trackInfo(tracks[i]).fourCC || '')); };
             for (var p = 0; p < prefs.length && pos < 0; p++) {
                 var cand = [];
-                for (var i = 0; i < tracks.length; i++) { if (langMatches(prefs[p], infoLang(trackInfo(tracks[i])))) { cand.push(i); } }
+                for (var i = 0; i < tracks.length; i++) { if (langMatches(prefs[p], langOf(i))) { cand.push(i); } }
                 if (!cand.length) { continue; }
-                var score = function (i) { return (talk(i) ? 10 : 0) + vr(prefs[p], i); };
+                var score = function (i) { return (talk(i) ? 10 : 0) + (unplayable(i) ? 5 : 0) + vr(prefs[p], i); };
                 var top = cand.slice().sort(function (a, b) { return score(a) - score(b) || a - b; })[0];
                 pos = playing >= 0 && cand.indexOf(playing) !== -1 && score(playing) === score(top) ? playing : top;
+            }
+            // (neither language in it, or none set: the track the file marks as its default — the TV
+            // plays its first whatever the file says, #40 — unless that's one it can't play)
+            if (pos < 0 && own) {
+                for (var d = 0; d < tracks.length; d++) { if (own[d] && own[d].default && !unplayable(d)) { pos = d; break; } }
+                if (pos >= 0 && tracks[pos].index === _audioIdx) { pos = -1; }
             }
         }
         return pos;
     }
+    var DTS_LIKE = /\bdts|truehd|mlp|audio\/x-dts/i;
+    function noDts() { return !!(P.tizenMajor && P.tizenMajor() >= 4); }
 
     // The audio track the player is on: AVPlay reports it (a file can flag a track
     // other than the first as its default); otherwise assume the first track.
@@ -213,6 +227,13 @@
     // it switch for real (the manual workaround, in one press).
     function selectAudio(index, message, force) {
         S.avCheckFrom = Date.now();   // (the sound settles first: see the player's checkLiveAV; not settleFrom, which times this switch's own reload)
+        // (a file through StremioK's service: opened again where it is with that track first, not
+        // switched in place — the TV's switch froze there, #37; the TV then starts on it)
+        if (P.useAV && index !== _audioIdx && P.audioReopen && P.audioReopen(index)) {
+            _held = null; _audioIdx = null; _audioPending = false;
+            U.toast(message || U.t('Audio track changed'));
+            return;
+        }
         if (P.useAV) {
             var why = busyWhy();
             if (why) { hold(index, message, force, why); return; }

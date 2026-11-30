@@ -301,6 +301,7 @@ I18N.add("de", {
     "Change PIN": "PIN ändern",
     "Change the words": "Wörter ändern",
     "Changing channels: a 2-second wait, so the provider lets the last one go": "Senderwechsel: 2 Sekunden Wartezeit, damit der Anbieter den letzten freigibt",
+    "Changing the audio…": "Audio wird gewechselt…",
     "Channel": "Sender",
     "Channel browser: groups, channels, what’s on": "Senderbrowser: Gruppen, Sender, was läuft",
     "Channel browser: groups, channels, what’s on, preview": "Senderbrowser: Gruppen, Sender, was läuft, Vorschau",
