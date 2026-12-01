@@ -1720,20 +1720,26 @@
         var hls = /\.m3u8?(?:[?#]|$)/i.test(url) || Stremio.streamInfo(stream).container === 'hls';
         return !hls || YTPlay.installMode() !== 'tizenbrew';
     }
-    function sourceMenu(stream) {
-        var canStart = !howHere() && savedPlace(_d.streamId);
-        var canDownload = typeof Downloads !== 'undefined' && Downloads.available() && (Downloads.isFileLink ? Downloads.isFileLink(stream) : /^https?:\/\//i.test(stream.url || '')) && !stream._localFile && !stream._yt;
-        var canService = serviceHlsOk(stream);
-        if (!canStart && !canDownload && !canService) { toggleUnsuitable(stream); return; }
+    function sourceMenu(stream, cantPlay) {   // (cantPlay: a torrent without a streaming server — only Send to … and Not suitable)
+        var canStart = !cantPlay && !howHere() && savedPlace(_d.streamId);
+        var canDownload = !cantPlay && typeof Downloads !== 'undefined' && Downloads.available() && (Downloads.isFileLink ? Downloads.isFileLink(stream) : /^https?:\/\//i.test(stream.url || '')) && !stream._localFile && !stream._yt;
+        var canService = !cantPlay && serviceHlsOk(stream);
+        var canSend = !(typeof Profiles !== 'undefined' && Profiles.kids()) && !!Stremio.canSendTorrent && Stremio.canSendTorrent(stream);   // (a torrent, to your download client: #39)
+        if (!canStart && !canDownload && !canService && !canSend) { toggleUnsuitable(stream); return; }
         var unsuit = isUnsuitable(_d.id, stream), opts = [];
         if (canStart) { opts.push(['start', U.t('Play from the start')]); }
         if (canService) { opts.push(['service', U.t('Play through StremioK’s service')]); }
         if (canDownload) { opts.push(['download', U.t('⬇  Download to USB drive')]); }
+        if (canSend) { opts.push(['send', U.t('⬇  Send to {client}', { client: Stremio.dlClient().name })]); }
         opts.push(['suit', unsuit ? U.t('Put back among the sources') : U.t('Not suitable')]);
         pickList(Stremio.streamName(stream), opts, null, function (k) {
             if (k === 'start') { startPlayback(stream, _d.streamId, _d.streamLabel || _d.meta.name, { fromStart: true }); }
             else if (k === 'service') { startPlayback(stream, _d.streamId, _d.streamLabel || _d.meta.name, { viaService: true, fromStart: !!howHere() }); }
             else if (k === 'download') { downloadSource(stream); }
+            else if (k === 'send') {
+                U.toast(U.t('Sending to {client}…', { client: Stremio.dlClient().name }));
+                Stremio.sendTorrent(stream).then(function (r) { U.toast((r.ok ? '✓ ' : '✗ ') + r.text, r.ok ? undefined : 6000); });
+            }
             else { toggleUnsuitable(stream); }
         });
     }
@@ -2146,8 +2152,9 @@
             if (!playable && !opens) { node.style.opacity = '0.55'; }
             // hold OK: "not suitable" (or back), for a title's own sources (not a live channel's);
             // with a place to resume, Play from the start too
-            if (playable && !isSubscriptionStream(stream) && _d && !_d.live) {
-                node.__onlongpress = function () { sourceMenu(stream); };
+            // (a torrent that can't play here, without a streaming server: Send to … your download client)
+            if ((playable ? !isSubscriptionStream(stream) : (!opens && Stremio.canSendTorrent && Stremio.canSendTorrent(stream))) && _d && !_d.live) {
+                node.__onlongpress = function () { sourceMenu(stream, !playable); };
             }
             node.__onselect = function () {
                 if (opens) { openWhere(opens); return; }

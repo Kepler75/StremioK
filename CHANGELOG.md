@@ -3,6 +3,18 @@
 What changed in each version of StremioK, newest first. How everything works is in the
 [user guide](docs/USER-GUIDE.md).
 
+## 2.4.17 — 2026-12-01
+New:
+- **Send a torrent to your qBittorrent or Transmission** (#39): set it up in Settings › Content ›
+  Download client (address, sign-in, a category or folder), then hold OK on a torrent source and
+  pick *⬇ Send to …*. The whole torrent goes to your client, which downloads it to its own folders.
+
+Fixed:
+- **USB downloads, logs and backups refused on Tizen 8** (#41): StremioK now finds the drive there
+  another way.
+- **A USB drive plugged in while StremioK runs** didn't always show in Local (#41) until it was
+  started again.
+
 ## 2.4.16 — 2026-11-30
 Fixed:
 - **Two built-in subtitles: sound cutting out, lagging, or a slow audio switch** (#37): StremioK's

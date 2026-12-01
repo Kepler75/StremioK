@@ -319,6 +319,16 @@ var YTPlay = (function () {
             });
         });
     }
+    // Your qBittorrent or Transmission, through the service (see service/index.js, dlcControl):
+    // ask { kind, u, user, pass, do: 'test'|'add', magnet, cat, dir } -> { ok, text } or { why }.
+    function dlcAsk(ask) {
+        if (MODE === 'browser') { return Promise.reject(new Error('no service')); }
+        return ensureService().then(entryAuth).then(function (a) {
+            return (a.q ? Promise.resolve(a.q) : ticketOf(a)).then(function (cred) {
+                return U.postJSON(PROXY + '/dlc/ask' + (cred ? '?' + cred.replace(/^&/, '') : ''), JSON.stringify(ask), 50000, 65536, a.h);
+            });
+        });
+    }
     // Settings › Storage: the saved guides ({ count, bytes }), and deleting them all.
     function epgFiles() {
         if (MODE === 'browser') { return Promise.resolve(null); }
@@ -426,6 +436,6 @@ var YTPlay = (function () {
         return MODE === 'tizenbrew' ? U.t('TizenBrew module') : MODE === 'wgt' ? U.t('Sideloaded app (.wgt)') : U.t('Browser (development)');
     }
 
-    return { ensureService: ensureService, resolverUrl: resolverUrl, infoUrl: infoUrl, canPlay: canPlay, liveOpen: liveOpen, fileOpen: fileOpen, mediaInfo: mediaInfo, linkProbe: linkProbe, speedTest: speedTest, pluginNet: pluginNet, hlsMaster: hlsMaster, aiomAddons: aiomAddons, stalkerList: stalkerList, stalkerVod: stalkerVod, drmLicense: drmLicense, stalkerPlayUrl: stalkerPlayUrl, stalkerArchiveUrl: stalkerArchiveUrl, stalkerGenres: stalkerGenres, stalkerLink: stalkerLink, xtvodAsk: xtvodAsk, iptvRead: iptvRead, iptvText: iptvText, iptvForget: iptvForget, epgLoad: epgLoad, epgGet: epgGet, epgFiles: epgFiles, epgClear: epgClear, entryOpen: entryOpen, imageBytes: imageBytes, entryGive: entryGive, bakWrite: bakWrite, bakRead: bakRead, entrySeen: entrySeen, entryPoll: entryPoll, entryClose: entryClose, subsUrl: subsUrl, audioLang: audioLang, setAudioLang: setAudioLang, installMode: function () { return MODE; },
+    return { ensureService: ensureService, resolverUrl: resolverUrl, infoUrl: infoUrl, canPlay: canPlay, liveOpen: liveOpen, fileOpen: fileOpen, mediaInfo: mediaInfo, linkProbe: linkProbe, speedTest: speedTest, pluginNet: pluginNet, hlsMaster: hlsMaster, aiomAddons: aiomAddons, stalkerList: stalkerList, stalkerVod: stalkerVod, drmLicense: drmLicense, dlcAsk: dlcAsk, stalkerPlayUrl: stalkerPlayUrl, stalkerArchiveUrl: stalkerArchiveUrl, stalkerGenres: stalkerGenres, stalkerLink: stalkerLink, xtvodAsk: xtvodAsk, iptvRead: iptvRead, iptvText: iptvText, iptvForget: iptvForget, epgLoad: epgLoad, epgGet: epgGet, epgFiles: epgFiles, epgClear: epgClear, entryOpen: entryOpen, imageBytes: imageBytes, entryGive: entryGive, bakWrite: bakWrite, bakRead: bakRead, entrySeen: entrySeen, entryPoll: entryPoll, entryClose: entryClose, subsUrl: subsUrl, audioLang: audioLang, setAudioLang: setAudioLang, installMode: function () { return MODE; },
         installLabel: installLabel, unavailableMessage: unavailableMessage, isRunning: isRunning, port: PORT };
 })();

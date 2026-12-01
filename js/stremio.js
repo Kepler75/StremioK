@@ -2323,6 +2323,61 @@ var Stremio = (function () {
             return pick ? st.url.replace(/&play$/, '&index=' + pick.id + '&play') : st.url;
         }, function (e) { U.log('sources', 'The streaming server didn’t list the torrent’s files: ' + U.problem(e)); return st.url; });
     }
+    // ---- Download client (Settings › Content › Download client, #39) ----
+    // Your qBittorrent or Transmission: a torrent source sent to it (a source's menu: Send to …)
+    // as a magnet link, the whole torrent, downloaded to its own folders (through the service:
+    // YTPlay.dlcAsk). The TV's, like the streaming server; its password kept on the TV.
+    // { kind: '' (off) | 'qbit' | 'trans', url, user, pass, cat (qBittorrent's category), dir (Transmission's folder) }
+    var DLC_KEY = 'stremiok.dlclient', DLC_KINDS = { qbit: 'qBittorrent', trans: 'Transmission' };
+    function dlClient() {
+        var x = U.store.get(DLC_KEY, {}) || {};
+        function s(v, max) { return typeof v === 'string' ? v.slice(0, max) : ''; }
+        var kind = DLC_KINDS[x.kind] ? x.kind : '';
+        return { kind: kind, name: kind ? DLC_KINDS[kind] : '', url: s(x.url, 500), user: s(x.user, 200), pass: s(x.pass, 200), cat: s(x.cat, 100), dir: s(x.dir, 500) };
+    }
+    // cfg: what changes. Returns null, or what's wrong with the address (nothing changed then).
+    function setDlClient(cfg) {
+        var cur = dlClient(), next = {};
+        ['kind', 'url', 'user', 'pass', 'cat', 'dir'].forEach(function (k) { next[k] = cfg[k] !== undefined ? ('' + cfg[k]).trim() : cur[k]; });
+        if (!DLC_KINDS[next.kind]) { next.kind = ''; }
+        if (cfg.url !== undefined) { next.url = serverAddress(cfg.url); }
+        if (next.kind && U.urlProblem(next.url)) { return U.urlProblem(next.url); }
+        U.store.set(DLC_KEY, next);
+        return null;
+    }
+    function dlcAsk(what, extra) {
+        var c = dlClient();
+        if (!c.kind || !c.url) { return Promise.resolve({ ok: false, text: U.t('No download client set') }); }
+        if (typeof YTPlay === 'undefined' || !YTPlay.dlcAsk) { return Promise.resolve({ ok: false, text: U.t('This needs StremioK’s service (not in a desktop browser)') }); }
+        var ask = { kind: c.kind, u: c.url, user: c.user, pass: c.pass, cat: c.cat, dir: c.dir, do: what };
+        Object.keys(extra || {}).forEach(function (k) { ask[k] = extra[k]; });
+        return YTPlay.dlcAsk(ask).then(function (r) {
+            if (r && r.ok) { return { ok: true, text: '' + (r.text || '') }; }
+            return { ok: false, text: '' + ((r && r.why) || U.t('No answer')) };
+        }, function (e) { return { ok: false, text: U.problem(e) }; });
+    }
+    // Does it answer? { ok, text } (its version).
+    function testDlClient() {
+        return dlcAsk('test').then(function (r) { return r.ok ? r : { ok: false, text: U.t('The download client didn’t answer: {why}', { why: r.text }) }; });
+    }
+    // A source's magnet link: its hash, name and trackers (Torrentio's "tracker:" sources); '' for
+    // a source without a torrent's hash.
+    function magnetOf(s) {
+        if (!s || typeof s.infoHash !== 'string' || !HASH.test(s.infoHash)) { return ''; }
+        var name = ('' + ((s.behaviorHints && s.behaviorHints.filename) || s.title || s.name || '')).split('\n')[0].trim().slice(0, 200);
+        var tr = (Array.isArray(s.sources) ? s.sources : []).filter(function (x) { return typeof x === 'string' && x.indexOf('tracker:') === 0; }).slice(0, 20);
+        return 'magnet:?xt=urn:btih:' + s.infoHash.toLowerCase() + (name ? '&dn=' + encodeURIComponent(name) : '') + tr.map(function (x) { return '&tr=' + encodeURIComponent(x.slice(8)); }).join('');
+    }
+    function canSendTorrent(s) { return !!dlClient().kind && !!magnetOf(s); }
+    // { ok, text }: what to say ("Sent to qBittorrent", or why not).
+    function sendTorrent(s) {
+        var c = dlClient(), m = magnetOf(s);
+        if (!m) { return Promise.resolve({ ok: false, text: U.t('This source isn’t a torrent') }); }
+        return dlcAsk('add', { magnet: m }).then(function (r) {
+            if (!r.ok) { U.log('sources', 'Not sent to ' + c.name + ': ' + r.text); return { ok: false, text: U.t('Not sent to {client}: {why}', { client: c.name, why: r.text }) }; }
+            return { ok: true, text: r.text === 'already there' ? U.t('{client} already has it', { client: c.name }) : U.t('Sent to {client}', { client: c.name }) };
+        });
+    }
     // The server's HLS of a link, for what the TV plays (H.264 / HEVC video; AAC, AC-3, E-AC-3,
     // MP3 audio, 6 channels): the rest it converts. Null when there's no converting to ask for.
     // Off unless chosen: what it sends (fragmented-MP4 HLS, version 7) the 2017 TV's player
@@ -2641,7 +2696,7 @@ var Stremio = (function () {
         toggleSearchFeed: function (key) { searchFeeds.toggle(key); },
         isSearchFeedHidden: function (key) { return searchFeeds.isHidden(key); },
         isPlayable: isPlayable, youTubeSource: youTubeSource, torrentSource: torrentSource,
-        keptSources: keptSources, torrentFile: torrentFile, server: server, setServer: setServer, testServer: testServer, convertUrl: convertUrl, serverAddressProblem: serverAddressProblem, streamLabel: streamLabel, streamName: streamName,
+        keptSources: keptSources, torrentFile: torrentFile, server: server, setServer: setServer, testServer: testServer, dlClient: dlClient, setDlClient: setDlClient, testDlClient: testDlClient, magnetOf: magnetOf, canSendTorrent: canSendTorrent, sendTorrent: sendTorrent, convertUrl: convertUrl, serverAddressProblem: serverAddressProblem, streamLabel: streamLabel, streamName: streamName,
         streamSize: streamSize, streamDescription: streamDescription,
         ageRating: ageRating, ageVerdict: ageVerdict, ageRateable: ageRateable, ageUnlock: ageUnlock, certAge: certAge, ratingKnown: ratingKnown,
         streamInfo: streamInfo, formatTags: formatTags, formatKeys: formatKeys, withFileInfo: withFileInfo, recordFormats: recordFormats, setFormat: setFormat,

@@ -243,19 +243,34 @@ var LocalMedia = (function () {
             fsApi().addStorageStateChangeListener(function (s) {
                 if (!_read) {   // (drives not opened yet: only whether one is plugged in)
                     usbStorages().then(function (l) { _present = l.length; emit('drives'); }, function () {});
-                    return;
+                } else {
+                    reread().then(function () { U.toast(s.state === 'MOUNTED' ? U.t('USB drive connected') : U.t('USB drive removed'), 2500); });
                 }
-                _drives = null;
-                refreshDrives().then(function (ds) {
-                    Object.keys(_index).forEach(function (root) { if (!/^dav:/.test(root) && !ds.some(function (d) { return d.root === root; })) { delete _index[root]; } });
-                    return Promise.all(ds.map(loadIndex));
-                }).then(function () {
-                    rebuild();
-                    emit('drives');
-                    U.toast(s.state === 'MOUNTED' ? U.t('USB drive connected') : U.t('USB drive removed'), 2500);
-                });
+                // (#41: a newer TV tells before the drive is mounted, and not again once it is —
+                // looked at again a little later)
+                setTimeout(recheck, 3000); setTimeout(recheck, 9000);
             }, function () {});
         } catch (e) {}
+    }
+    // The drives read again (each one's index loaded, a drive gone forgotten), then 'drives'.
+    function reread() {
+        _drives = null;
+        return refreshDrives().then(function (ds) {
+            Object.keys(_index).forEach(function (root) { if (!/^dav:/.test(root) && !ds.some(function (d) { return d.root === root; })) { delete _index[root]; } });
+            return Promise.all(ds.map(loadIndex));
+        }).then(function () { rebuild(); emit('drives'); });
+    }
+    // Are the TV's mounted drives still the ones read? (a plug-in's late mount; the Local tab
+    // opened): read again when not.
+    function recheck() {
+        if (!fsApi()) { return Promise.resolve(false); }
+        return usbStorages().then(function (l) {
+            if (!_read) { if (l.length !== _present) { _present = l.length; emit('drives'); } return false; }
+            var now = l.map(function (s) { return s.label; }).sort().join('|'), had = (_drives || []).map(function (d) { return d.label; }).sort().join('|');
+            if (now === had || _drivesP) { return false; }
+            U.crumb('usb: drives changed');
+            return reread().then(function () { return true; });
+        }, function () { return false; });
     }
 
     // ---------- a folder ----------
@@ -991,7 +1006,7 @@ var LocalMedia = (function () {
     if (typeof NetFolders !== 'undefined') { NetFolders.onChange(netChanged); }   // (netfolders.js loads first)
 
     return {
-        available: available, ready: ready, watch: watch, present: present, ensure: ensure, forgetDrive: forgetDrive, isNet: isNet, isFolderUrl: isFolderUrl, isRead: isRead, onChange: onChange, drives: drives, knownDrives: knownDrives, hasDrive: hasDrive, refreshDrives: refreshDrives,
+        available: available, ready: ready, watch: watch, present: present, ensure: ensure, recheck: recheck, forgetDrive: forgetDrive, isNet: isNet, isFolderUrl: isFolderUrl, isRead: isRead, onChange: onChange, drives: drives, knownDrives: knownDrives, hasDrive: hasDrive, refreshDrives: refreshDrives,
         serviceToken: function () { return readToken(); }, askService: askService, addDownloaded: addDownloaded, openUrl: openUrl, list: list, isVideo: isVideo, isSub: isSub, isHidden: isHidden, showHidden: showHidden, setShowHidden: setShowHidden, humanSize: humanSize,
         parseName: parseName, choose: choose, matchOf: matchOf, lookup: lookup, matchFolder: matchFolder, parsedOf: parsedOf, setMatch: setMatch, forgetMatches: forgetMatches, searchTitles: searchTitles,
         scan: scan, stopScan: stopScan, continueMatching: continueMatching, status: status, clearIndex: clearIndex, streamsFor: streamsFor, subsForTitle: subsForTitle, isStandaloneSub: isStandaloneSub, __sidecars: sidecars, __standaloneSubs: standaloneSubs, streamForUrl: streamForUrl, isLocalStream: isLocalStream, subtitleExtra: subtitleExtra, fileInfo: fileInfo, prepare: prepare, serviceUrl: serviceUrl,

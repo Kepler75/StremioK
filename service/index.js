@@ -20,6 +20,9 @@
  *   /aiom/addons?base=<AIOManager address> (+ X-AIOM-Key: the account's API key) -> JSON
  *                       { addons: [{ url, name, enabled }] }: the account's addons (its Hydra
  *                       API), StremioK registered as a Pull app; StremioK only (entryAllowed)
+ *   POST /dlc/ask, JSON { kind: 'qbit'|'trans', u, user, pass, do: 'test'|'add', magnet, cat, dir }
+ *                       -> JSON { ok, text } or { why }: a torrent sent to your qBittorrent or
+ *                       Transmission (or whether it answers); StremioK only (dlcControl)
  *   /xtvod/list?base=<server>&user=<user>&pass=<password>&type=movie|series[&q=<words>][&skip=n][&force=1] -> JSON
  *                       { state, at, items: [{ id, name, year, tmdb, cat, ext, pic, rating }] }: an Xtream
  *                       account's newest films or series (200), or those whose names have the words
@@ -2085,7 +2088,12 @@ function usbSeen(asked) {
             var f = l.split(' '), at = (f[1] || '').replace(/\\([0-7]{3})/g, function (a, o) { return String.fromCharCode(parseInt(o, 8)); });
             if (/^\/(opt\/media|media|mnt|run\/media|storage)\//.test(at) || /usb|\/sd[a-z]/i.test(at)) { seen.push(at + ' (' + (f[2] || '?') + ')'); }
         });
-    } catch (e) { seen.push('mounts not readable: ' + (e.code || e.message)); }
+    } catch (e) {
+        seen.push('mounts not readable: ' + (e.code || e.message));
+        try {   // (then: the drives' folders that are on a file system of their own, see mountPoint)
+            require('fs').readdirSync('/opt/media').slice(0, 6).forEach(function (n) { seen.push('/opt/media/' + n + (mountPoint('/opt/media/' + n) ? ' (its own device)' : ' (not a drive)')); });
+        } catch (e2) { seen.push('/opt/media not readable: ' + (e2.code || e2.message)); }
+    }
     return ' (asked: ' + String(asked || '').split('/').slice(0, 4).join('/') + '; the service sees: ' + (seen.length ? seen.slice(0, 6).join(', ') : 'no drive mounted') + ')';
 }
 function isMounted(mount) {
@@ -2093,6 +2101,14 @@ function isMounted(mount) {
         return String(require('fs').readFileSync('/proc/mounts', 'utf8')).split('\n').some(function (l) {
             return (l.split(' ')[1] || '').replace(/\\([0-7]{3})/g, function (a, o) { return String.fromCharCode(parseInt(o, 8)); }) === mount;
         });
+    } catch (e) { return mountPoint(mount); }
+}
+// #41: Tizen 8 doesn't let the service read /proc/mounts (EACCES). A drive's folder is then known
+// by its device: another file system than the folder it's in (/opt/media), as mountpoint(1) does.
+function mountPoint(dir) {
+    try {
+        var fs = require('fs'), st = fs.statSync(dir), up = fs.statSync(dir.replace(/\/[^\/]+\/?$/, '') || '/');
+        return st.isDirectory() && st.dev !== up.dev;
     } catch (e) { return false; }
 }
 function fsTypeOf(mount) {
@@ -2511,15 +2527,16 @@ function handle(req, res) {
         // The app's own guide POSTs: a browser sends an Origin with every POST (the app's page is
         // file://: "null"); let through with the token, or the guide ticket (for an app that can't
         // read the token: see /epg/ticket), which no web page has (/epg/ only).
-        if (who === 'origin' && req.method === 'POST' && /^\/(epg\/(load|get|clear)|drm\/license|entry\/give|plug\/fetch|bak\/write)$/.test(path) && /^(null|file:\/\/)$/.test(String(req.headers.origin || '')) && (hasToken(parts[1]) || hasTicket(parts[1]))) { who = null; }   // (and a DRM license's: see drmControl)
+        if (who === 'origin' && req.method === 'POST' && /^\/(epg\/(load|get|clear)|drm\/license|dlc\/ask|entry\/give|plug\/fetch|bak\/write)$/.test(path) && /^(null|file:\/\/)$/.test(String(req.headers.origin || '')) && (hasToken(parts[1]) || hasTicket(parts[1]))) { who = null; }   // (and a DRM license's: see drmControl)
         if (who) { send(res, 403, 'text/plain', 'not allowed (' + who + ')'); return; }
         if (req.method === 'OPTIONS') { if (isFs) { send(res, 403, 'text/plain', 'not allowed'); return; } res.writeHead(200); res.end(); return; }
         var epgPost = req.method === 'POST' && /^\/epg\/(load|get|clear)$/.test(path);   // (a guide's channels: in the body, see epgControl)
         var drmPost = req.method === 'POST' && path === '/drm/license';   // (a Widevine license request: see drmControl)
+        var dlcPost = req.method === 'POST' && path === '/dlc/ask';   // (a torrent for your download client: see dlcControl)
         var givePost = req.method === 'POST' && path === '/entry/give';   // (a configuration file for the phone: see entryControl)
         var plugPost = req.method === 'POST' && path === '/plug/fetch';   // (a Nuvio plugin's request: see plugControl)
         var bakPost = req.method === 'POST' && path === '/bak/write';   // (a backup or the logs for a USB drive: see bakControl)
-        if (req.method !== 'GET' && !epgPost && !drmPost && !givePost && !plugPost && !bakPost) { send(res, 405, 'text/plain', 'GET only'); return; }   // (before any work)
+        if (req.method !== 'GET' && !epgPost && !drmPost && !dlcPost && !givePost && !plugPost && !bakPost) { send(res, 405, 'text/plain', 'GET only'); return; }   // (before any work)
         if (req.url.length > (/^\/(epg\/|iptv\/m3u$)/.test(path) ? 32768 : /^\/(fsdl\/add|live\/(open|master)|dav\/(list|walk|sub|mi|open)|smb\/[a-z]+|dlna\/[a-z]+)$/.test(path) ? 8192 : 2048)) { send(res, 414, 'text/plain', 'request too long'); return; }   // (a download's link can be long; a guide's channels, a bitset)
         // (StremioK gave up on it — a screen left, the player closed: what it still waits for is
         // dropped; 'close' before the response finished means that on every Node)
@@ -2575,6 +2592,14 @@ function handle(req, res) {
             req.setEncoding('utf8');
             req.on('data', function (c) { if (dover) { return; } dbody += c; if (dbody.length > DRM_BODY_MAX) { dover = true; send(res, 413, 'text/plain', 'too much asked'); } });
             req.on('end', function () { if (!dover) { drmControl(req, res, parts[1], dbody, leaving); } });
+            return;
+        }
+        if (dlcPost) {
+            if (+(req.headers['content-length'] || 0) > DLC_BODY_MAX) { send(res, 413, 'text/plain', 'too much asked'); req.resume(); return; }
+            var cbody = '', cover = false;
+            req.setEncoding('utf8');
+            req.on('data', function (c) { if (cover) { return; } cbody += c; if (cbody.length > DLC_BODY_MAX) { cover = true; send(res, 413, 'text/plain', 'too much asked'); } });
+            req.on('end', function () { if (!cover) { dlcControl(req, res, parts[1], cbody, leaving); } });
             return;
         }
         if (/^\/epg\//.test(path)) { epgControl(req, res, path, parts[1]); return; }   // (a playlist's TV guide: see epgControl)
@@ -6544,6 +6569,128 @@ function drmControl(req, res, query, body, leaving) {
     } catch (e) { finish({ why: e.message || 'failed' }); }
 }
 
+// ---- Download client (/dlc/ask) ----
+// A torrent source sent to the user's qBittorrent or Transmission (Settings › Content › Download
+// client, a source's menu: Send to …), as a magnet link; the client downloads it to its own
+// folders. Here rather than in the app: qBittorrent refuses another site's requests unless they
+// carry its own address as Referer and Origin (a page can't set them), Transmission wants its
+// session id (a 409 first), and neither answers a page's cross-origin requests. The sign-in comes
+// with each request (in the body, never a link) and isn't kept here. The client's address: any
+// but the TV's own; its redirects aren't followed (the password stays with it).
+// What the user can fix is answered 200 { why }; done, { ok: true, text }.
+var DLC_BODY_MAX = 16384, DLC_MS = 15000, DLC_MAX = 262144;
+function dlcReq(method, url, h, data, cb) {
+    cb = once(cb);
+    var pu = null, r = null, done = false;
+    try { pu = urllib.parse(url); } catch (e) { pu = null; }
+    if (!pu || (pu.protocol !== 'http:' && pu.protocol !== 'https:') || !dlHostOk(pu.hostname)) { cb(new Error('an address it can\'t reach')); return noop; }
+    var timer = setTimeout(function () { finish(new Error('it didn\'t answer')); }, DLC_MS);
+    function finish(err, resp, text) { if (done) { return; } done = true; clearTimeout(timer); try { if (err && r) { r.abort(); } } catch (e) {} cb(err, resp, text); }
+    h['User-Agent'] = 'StremioK';
+    if (data) { data = toBuffer(data); h['Content-Length'] = data.length; }
+    var opts = { hostname: pu.hostname, port: pu.port, path: pu.path, method: method, headers: h };
+    if (pu.protocol === 'https:' && caList().length) { opts.ca = caList(); }
+    try {
+        r = (pu.protocol === 'https:' ? https : http).request(opts, function (resp) {
+            var chunks = [], size = 0;
+            resp.on('data', function (b) { if (done) { return; } chunks.push(b); size += b.length; if (size > DLC_MAX) { finish(new Error('too large an answer')); } });
+            resp.on('end', function () { finish(null, resp, Buffer.concat(chunks, size).toString('utf8')); });
+            resp.on('error', function (e) { finish(e); });
+        });
+        r.on('error', function (e) { finish(new Error('couldn\'t reach it (' + (e.code || e.message) + ')')); });
+        guardSelf(r, function () { finish(new Error('an address it can\'t reach')); });
+        r.end(data || undefined);
+    } catch (e) { finish(e); }
+    return function () { if (!done) { done = true; clearTimeout(timer); try { if (r) { r.abort(); } } catch (e) {} } };
+}
+function dlcShort(t) { return String(t || '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120); }
+// qBittorrent's Web API (v2): signed in (its cookie; without a password set or from an address it
+// lets in, the cookie may not come: asked without), then its version or the magnet added.
+function dlcQbit(o, json, leaving) {
+    var base = o.u, h0 = { 'Referer': base + '/', 'Origin': base };
+    function hs(more) { var h = { 'Referer': h0.Referer, 'Origin': h0.Origin }; Object.keys(more || {}).forEach(function (k) { h[k] = more[k]; }); return h; }
+    var login = 'username=' + encodeURIComponent(o.user) + '&password=' + encodeURIComponent(o.pass);
+    leaving.push(dlcReq('POST', base + '/api/v2/auth/login', hs({ 'Content-Type': 'application/x-www-form-urlencoded' }), login, function (err, resp, text) {
+        if (err) { json({ why: err.message }); return; }
+        if (resp.statusCode === 403) { json({ why: 'qBittorrent refused StremioK (too many failed sign-ins: it bans the address for a while)' }); return; }
+        if (resp.statusCode === 404) { json({ why: 'not a qBittorrent Web UI (HTTP 404)' }); return; }
+        if (resp.statusCode < 200 || resp.statusCode > 299) { json({ why: 'HTTP ' + resp.statusCode + (text ? ': ' + dlcShort(text) : '') }); return; }   // (5.x: 204 when signed in, "Ok." before)
+        if (/^\s*Fails\.?\s*$/i.test(text)) { json({ why: 'qBittorrent refused the user name or password' }); return; }
+        var cookie = [].concat(resp.headers['set-cookie'] || []).map(function (c) { return String(c).split(';')[0].trim(); }).filter(function (c) { return /^[^=\s]+=/.test(c); }).join('; ');
+        var h = cookie ? { 'Cookie': cookie } : {};
+        if (o.do === 'test') {
+            leaving.push(dlcReq('GET', base + '/api/v2/app/version', hs(h), null, function (err2, r2, t2) {
+                if (err2) { json({ why: err2.message }); return; }
+                if (r2.statusCode === 403) { json({ why: 'qBittorrent refused the user name or password' }); return; }
+                if (r2.statusCode < 200 || r2.statusCode > 299) { json({ why: 'HTTP ' + r2.statusCode }); return; }
+                json({ ok: true, text: 'qBittorrent ' + dlcShort(t2).slice(0, 30) });
+            }));
+            return;
+        }
+        var bound = 'StremioK' + crypto.randomBytes(12).toString('hex'), body = '';
+        function part(name, v) { body += '--' + bound + '\r\nContent-Disposition: form-data; name="' + name + '"\r\n\r\n' + v + '\r\n'; }
+        part('urls', o.magnet);
+        if (o.cat) { part('category', o.cat); }
+        body += '--' + bound + '--\r\n';
+        leaving.push(dlcReq('POST', base + '/api/v2/torrents/add', hs(Object.assign({ 'Content-Type': 'multipart/form-data; boundary=' + bound }, h)), body, function (err3, r3, t3) {
+            if (err3) { json({ why: err3.message }); return; }
+            if (r3.statusCode === 403) { json({ why: 'qBittorrent refused the user name or password' }); return; }
+            if (r3.statusCode === 409) { json({ why: 'qBittorrent already has this torrent' }); return; }
+            var ok3 = r3.statusCode >= 200 && r3.statusCode <= 299, j3 = null;
+            try { j3 = /^\s*\{/.test(t3) ? JSON.parse(t3) : null; } catch (e) { j3 = null; }   // (5.x: { success_count, failure_count, pending_count }, "Ok." before)
+            if (ok3 && j3 && +j3.success_count === 0 && +j3.pending_count === 0 && +j3.failure_count > 0) { json({ why: 'qBittorrent didn\'t add it (already there, or not a torrent it takes)' }); return; }
+            if (!ok3 || /^\s*Fails\.?\s*$/i.test(t3)) { json({ why: 'qBittorrent didn\'t add it' + (!ok3 ? ' (HTTP ' + r3.statusCode + ')' : ' (already there, or not a torrent it takes)') }); return; }
+            json({ ok: true, text: 'added' });
+        }));
+    }));
+}
+// Transmission's RPC: its session id first (a 409 gives it), the sign-in as Basic.
+function dlcTrans(o, json, leaving) {
+    var url = /\/rpc$/.test(o.u) ? o.u : o.u.replace(/\/transmission(\/web)?$/, '') + '/transmission/rpc';
+    var ask = o.do === 'test' ? { method: 'session-get', arguments: { fields: ['version'] } }
+        : { method: 'torrent-add', arguments: o.dir ? { filename: o.magnet, 'download-dir': o.dir } : { filename: o.magnet } };
+    function go(sid, tries) {
+        var h = { 'Content-Type': 'application/json' };
+        if (o.user || o.pass) { h.Authorization = 'Basic ' + toBuffer(o.user + ':' + o.pass).toString('base64'); }
+        if (sid) { h['X-Transmission-Session-Id'] = sid; }
+        leaving.push(dlcReq('POST', url, h, JSON.stringify(ask), function (err, resp, text) {
+            if (err) { json({ why: err.message }); return; }
+            var sc = resp.statusCode, id = String(resp.headers['x-transmission-session-id'] || '');
+            if (sc === 409 && id && tries < 2 && /^[\x21-\x7e]{1,200}$/.test(id)) { go(id, tries + 1); return; }
+            if (sc === 401) { json({ why: 'Transmission refused the user name or password' }); return; }
+            if (sc === 403) { json({ why: 'Transmission refused StremioK’s address (its RPC whitelist: add the TV’s address there)' }); return; }
+            if (sc === 404) { json({ why: 'not a Transmission RPC address (HTTP 404)' }); return; }
+            if (sc !== 200) { json({ why: 'HTTP ' + sc }); return; }
+            var j = null;
+            try { j = JSON.parse(text); } catch (e) { j = null; }
+            if (!j || typeof j.result !== 'string') { json({ why: 'not a Transmission answer' }); return; }
+            if (j.result !== 'success') { json({ why: 'Transmission: ' + dlcShort(j.result) }); return; }
+            var a = j.arguments || {};
+            if (o.do === 'test') { json({ ok: true, text: 'Transmission ' + dlcShort(a.version).slice(0, 30) }); return; }
+            json({ ok: true, text: a['torrent-duplicate'] ? 'already there' : 'added' });
+        }));
+    }
+    go('', 0);
+}
+function dlcControl(req, res, query, body, leaving) {
+    if (!entryAllowed(req, query) && !hasTicket(query)) { send(res, 403, 'text/plain', 'not allowed (token)'); return; }
+    var o = null;
+    try { o = JSON.parse(body); } catch (e) { o = null; }
+    function json(x) { if (!res.headersSent) { send(res, 200, 'application/json', JSON.stringify(x)); } }
+    function str(v, max) { return typeof v === 'string' && v.length <= max && !/[\r\n\0]/.test(v) ? v : null; }
+    if (!o || typeof o !== 'object') { send(res, 400, 'text/plain', 'bad request'); return; }
+    var u = str(o.u, 500), user = str(o.user || '', 200), pass = str(o.pass || '', 200), cat = str(o.cat || '', 100), dir = str(o.dir || '', 500), magnet = str(o.magnet || '', 8000);
+    u = u ? u.trim().replace(/\/+$/, '') : '';
+    if (!/^https?:\/\/[^\s\/?#]+(\/[^\s?#]*)?$/i.test(u)) { json({ why: 'not an address StremioK can use' }); return; }
+    if (user === null || pass === null || cat === null || dir === null) { send(res, 400, 'text/plain', 'bad request'); return; }
+    if (o.do !== 'test' && o.do !== 'add') { send(res, 400, 'text/plain', 'bad request'); return; }
+    if (o.do === 'add' && !(magnet && /^magnet:\?xt=urn:btih:[0-9a-f]{40}(&[^\s]*)?$/i.test(magnet))) { send(res, 400, 'text/plain', 'not a magnet link'); return; }
+    var x = { u: u, user: user, pass: pass, cat: cat.trim(), dir: dir.trim(), magnet: magnet, do: o.do };
+    if (o.kind === 'qbit') { dlcQbit(x, json, leaving); }
+    else if (o.kind === 'trans') { dlcTrans(x, json, leaving); }
+    else { send(res, 400, 'text/plain', 'bad request'); }
+}
+
 // ---- TV guide (/epg/load, /epg/get) ----
 // A playlist's XMLTV guide, read for StremioK's channels only. The app sends their keys (epgKey:
 // "i:" and a tvg-id, "n:" and a name without capitals, accents, spaces or HD / FHD / 4K tags) as
@@ -7326,7 +7473,7 @@ var PICK_ITEMS = 3000, PICK_KEY = /^[\w.-]{1,40}$/, PICK_MAX = PICK_ITEMS * 41 *
 var ENTRY_OPEN_MAX = 2, ENTRY_OPENS = 12, ENTRY_CONNECTIONS = 8, ENTRY_VISIT_MS = 20000, ENTRY_QUIET_MS = 10000;
 var ENTRY_TITLES = { link: 'Play a link on StremioK', addon: 'Add an addon to StremioK', playlist: 'Add an IPTV playlist to StremioK', config: 'Import a configuration file into StremioK', give: 'Your StremioK configuration', givelog: 'Your StremioK logs', giveguide: 'StremioK’s TV guide matches', pick: 'Channel groups for StremioK',
     search: 'Search on StremioK', youtube: 'Add a YouTube catalog to StremioK', aiom: 'Your AIOManager address for StremioK', aiomkey: 'Your AIOManager API key for StremioK',
-    server: 'Your streaming server’s address for StremioK', mac: 'Your Stalker portal’s MAC address for StremioK', webdav: 'Your network folder’s address for StremioK',
+    server: 'Your streaming server’s address for StremioK', dlclient: 'Your download client’s address for StremioK', mac: 'Your Stalker portal’s MAC address for StremioK', webdav: 'Your network folder’s address for StremioK',
     jellyfin: 'Your media server’s address for StremioK', plugins: 'Add a Nuvio plugin repository to StremioK', picture: 'A profile picture for StremioK' };
 var ENTRY_TEXT = { search: 'Words to search for', youtube: 'A channel, a playlist link, or words to search YouTube for', aiomkey: 'Your account API key', mac: 'Its MAC address (00:1A:79:…)' };   // (plain text, not a link)
 var _entries = Object.create(null), _entryServer = null, _entrySockets = [], _entryOpened = [];

@@ -361,6 +361,7 @@
             return;
         }
         var ds = LocalMedia.knownDrives();
+        if (LocalMedia.recheck && !_local.rel && !_local.rechecked) { _local.rechecked = true; LocalMedia.recheck().then(function () { _local.rechecked = false; }); }   // (a drive plugged in that the TV didn't tell about: 'drives' redraws)
         if (!ds.length) { rows.appendChild(U.el('div', 'row-empty', U.t('No USB drive. Plug one into the TV.'))); return; }
         downloadsList(rows);
         if (!localDrive()) { _local.root = ds.length === 1 ? ds[0].root : null; _local.rel = ''; _local.listing = null; _local.key = ''; }

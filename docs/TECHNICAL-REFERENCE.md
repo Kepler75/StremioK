@@ -926,6 +926,7 @@ Each endpoint's parameters are described at the top of `service/index.js`.
 | IPTV playlists | `/iptv/read`, `/iptv/m3u`, `/iptv/forget` | A playlist read and kept; its picked groups; its copies deleted | + token or header |
 | Stalker | `/stalker/list`, `/stalker/link`, `/stalker/genres`, `/stalker/vod`, `/stalker/play` | A portal's channels as an M3U playlist; a channel's link to play; its genres; its films and series; a film's or episode's link, redirected to | + token or header (`play`: or the guide ticket) |
 | TV guide | `/epg/load`, `/epg/get` | Reads a playlist's guide for your channels; their programs | + token or header |
+| Download client | `/dlc/ask` (a POST) | Sends a magnet link to qBittorrent (its sign-in cookie, its address as Referer and Origin) or Transmission (its session id, Basic sign-in), or tests it | + token or the guide ticket |
 | DRM | `/drm/license` (a POST) | Posts a Widevine channel's license request to its license server | + token or the guide ticket |
 | File details | `/live/mi`, `/fsmi`, `/dav/mi` | A video's header: codecs, HDR, tracks | + token or header |
 | Link check | `/live/probe` | Whether a source's link leads to a video, an error or a web page | + token or header |

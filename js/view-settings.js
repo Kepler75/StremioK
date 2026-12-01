@@ -447,6 +447,7 @@
         content: { title: U.t('Content'), rows: [
             [U.t('Addons'), U.t('Catalog, stream & subtitle addons'), 'addons'],
             [U.t('Streaming server'), U.t('Stremio’s streaming server or TorrServer on your network: torrents, and videos the TV can’t play'), 'server'],
+            [U.t('Download client'), U.t('Your qBittorrent or Transmission: a torrent source sent to it, to download there'), 'dlclient'],
             [U.t('Integrations'), U.t('API keys (OMDb, TMDB, MDBList), where-to-watch country'), 'integrations'],
             ['IPTV', U.t('Manage M3U playlist URLs'), 'iptv'],
             ['YouTube', U.t('Your YouTube channels, playlists and searches; YouTube in Search'), 'youtube'],
@@ -536,6 +537,7 @@
         else if (_settingsSection === 'export') { settingsExport(wrap); }
         else if (_settingsSection === 'aiomanager') { settingsAiom(wrap); }
         else if (_settingsSection === 'server') { settingsServer(wrap); }
+        else if (_settingsSection === 'dlclient') { settingsDlClient(wrap); }
         else if (_settingsSection === 'appearance') { settingsAppearance(wrap); }
         else if (_settingsSection === 'home') { settingsHome(wrap); }
         else if (_settingsSection === 'formats') { settingsFormats(wrap); }
@@ -1872,6 +1874,73 @@
                 set: function (cfg) { Stremio.setServer({ kind: 'stremio', convert: cfg.convert === 'on' }); }
             }));
         }
+    }
+
+    // Download client (#39): your qBittorrent or Transmission (see Stremio.dlClient); a torrent
+    // source's menu then sends it there. Picking one asks for its address; Test signs in.
+    var DLCS = [['', U.t('Off')], ['qbit', 'qBittorrent'], ['trans', 'Transmission']];
+    var DLC_PORT = { qbit: 8080, trans: 9091 };
+    function dlcRow(wrap, name, value, onselect) {
+        var row = U.el('div', 'addon-item focusable cfg-row');
+        row.appendChild(U.el('div', 'a-name', name + '  ' + value));
+        row.appendChild(U.el('div', 'a-url', U.t('Press OK to change')));
+        row.__onselect = onselect;
+        wrap.appendChild(row);
+    }
+    function askDlcText(cfg, field, after) {
+        App.openEntry({
+            title: cfg.title, hint: cfg.hint, value: cfg.value, placeholder: cfg.placeholder, phone: cfg.phone, secret: cfg.secret,
+            validate: cfg.validate,
+            onConfirm: function (v) { var c = {}; c[field] = v; Stremio.setDlClient(c); App.back(); if (after) { after(); } else { renderSettings(); } }
+        });
+    }
+    function askDlcAddress(kind, url) {
+        var eg = 'http://192.168.0.10:' + DLC_PORT[kind];
+        App.openEntry({
+            title: U.t('{server}: address', { server: kind === 'qbit' ? 'qBittorrent' : 'Transmission' }),
+            hint: U.t('Its address on your network, like {example}. RETURN cancels.', { example: eg }),
+            value: url || 'http://', placeholder: eg, phone: 'dlclient',
+            validate: function (v) { return Stremio.serverAddressProblem(v); },
+            onConfirm: function (v) { Stremio.setDlClient({ kind: kind, url: v }); App.back(); renderSettings(); }
+        });
+    }
+    function settingsDlClient(wrap) {
+        wrap.appendChild(U.el('h2', null, U.t('Download client')));
+        wrap.appendChild(U.el('div', 'hint', U.t('Hold OK on a torrent source and pick Send to …: the whole torrent goes to your client, which downloads it to its own folders.')));
+        var c = Stremio.dlClient();
+        wrap.appendChild(subPickRow(U.t('Client'), DLCS, 'kind', {
+            get: function () { return { kind: Stremio.dlClient().kind }; },
+            set: function (cfg) {
+                var cur = Stremio.dlClient();
+                if (!cfg.kind) { Stremio.setDlClient({ kind: '' }); renderSettings(); return; }
+                askDlcAddress(cfg.kind, cur.kind === cfg.kind ? cur.url : '');
+            }
+        }));
+        if (!c.kind) { return; }
+        dlcRow(wrap, U.t('Address:'), c.url, function () { askDlcAddress(c.kind, c.url); });
+        dlcRow(wrap, U.t('User name:'), c.user || U.t('none'), function () {
+            askDlcText({ title: U.t('{server}: user name', { server: c.name }), hint: U.t('The user name for its web interface (empty: none). RETURN cancels.'), value: c.user, placeholder: 'admin' }, 'user');
+        });
+        dlcRow(wrap, U.t('Password:'), c.pass ? '••••••' : U.t('none'), function () {
+            askDlcText({ title: U.t('{server}: password', { server: c.name }), hint: U.t('Its password (kept on the TV; empty: none). RETURN cancels.'), value: '', placeholder: U.t('password'), secret: true }, 'pass');
+        });
+        if (c.kind === 'qbit') {
+            dlcRow(wrap, U.t('Category:'), c.cat || U.t('none'), function () {
+                askDlcText({ title: U.t('qBittorrent: category'), hint: U.t('The category torrents are added with, like Movies (empty: none). RETURN cancels.'), value: c.cat, placeholder: 'StremioK' }, 'cat');
+            });
+        } else {
+            dlcRow(wrap, U.t('Download folder:'), c.dir || U.t('Transmission’s own'), function () {
+                askDlcText({ title: U.t('Transmission: download folder'), hint: U.t('A folder on the computer running Transmission, like /downloads/films (empty: its own). RETURN cancels.'), value: c.dir, placeholder: '/downloads' }, 'dir');
+            });
+        }
+        var test = U.el('div', 'addon-item focusable cfg-row'), said = U.el('div', 'a-url', U.t('Press OK to see whether it answers'));
+        test.appendChild(U.el('div', 'a-name', U.t('Test')));
+        test.appendChild(said);
+        test.__onselect = function () {
+            said.textContent = U.t('Asking…');
+            Stremio.testDlClient().then(function (r) { said.textContent = (r.ok ? '✓ ' : '✗ ') + r.text; });
+        };
+        wrap.appendChild(test);
     }
 
     var IPTV_EVERY = [['0', U.t('Off')], ['1', U.t('Every hour')], ['3', U.t('Every 3 hours')], ['6', U.t('Every 6 hours')], ['12', U.t('Every 12 hours')]];

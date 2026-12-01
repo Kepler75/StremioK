@@ -17,7 +17,7 @@ var Profiles = (function () {
     'use strict';
     var KEY = 'stremiok.profiles', MAX = 5, SLOTS = ['', 'p2', 'p3', 'p4', 'p5'];
     // The TV's own (every profile shares them): stremiok.<name>, or its own keys under <name>.
-    var TV = ['profiles', 'manifests', 'discoverempty', 'tmdbproviders', 'integrations', 'server', 'formats', 'resblock',
+    var TV = ['profiles', 'manifests', 'discoverempty', 'tmdbproviders', 'integrations', 'server', 'dlclient', 'formats', 'resblock',
         'appshortcuts', 'appsallowed', 'bigdb', 'importurl', 'aspects',
         'iptv.every', 'iptv.size', 'iptv.measured', 'liveformat', 'livefix', 'local.index', 'local.indexes', 'local.matches',
         'local.fixes', 'local.matching', 'local.hidden', 'netfolders', 'plugins', 'downloads', 'homesnap', 'homecache',

@@ -11,7 +11,7 @@ from your phone (see the [user guide](USER-GUIDE.md#typing-or-sending-from-your-
 Ordering a list: see [Lists you put in order](USER-GUIDE.md#lists-you-put-in-order).
 
 - [Content](#content): [Addons](#addons), [AIOManager](#aiomanager),
-  [Streaming server](#streaming-server), [Integrations](#integrations), [IPTV](#iptv), [YouTube](#youtube),
+  [Streaming server](#streaming-server), [Download client](#download-client), [Integrations](#integrations), [IPTV](#iptv), [YouTube](#youtube),
   [Streaming apps](#streaming-apps), [USB drive](#usb-drive), [Media servers](#media-servers),
   [Import configuration file](#import-configuration-file), [Export configuration](#export-configuration)
 - [Playback](#playback): [Audio](#audio), [Subtitles](#subtitles), [Skipping](#skipping),
@@ -63,6 +63,18 @@ sources that are only torrents; Stremio's can also convert a video the TV can't 
 | *Address* | its link, e.g. `http://192.168.0.10:11470` | *Test* says whether it answers. |
 | *Wait for a torrent to start* | 45 seconds, 1, **2**, 3, 5 minutes | How long a torrent source gets to start (finding people sharing it) before the next. |
 | *Convert videos the TV can't play* | **Off**, On | Stremio's server only: a source that doesn't start is tried once more, converted. The 2017 TV can't play what it converts. |
+
+### Download client
+
+Your qBittorrent or Transmission (on a computer or a NAS). Hold OK on a torrent source and pick
+*Send to …*: the whole torrent (a season pack: every episode) goes to it, and it downloads to its
+own folders. Not in a Kids profile.
+
+| Setting | Choices | What it does |
+|---------|---------|--------------|
+| *Client* | **Off**, qBittorrent, Transmission | qBittorrent's Web UI (usual port 8080), Transmission's web interface (9091). |
+| *Address*, *User name*, *Password* | its link, e.g. `http://192.168.0.10:8080`; its web sign-in | Kept on the TV. *Test* signs in and shows its version. |
+| *Category* / *Download folder* | qBittorrent: a category; Transmission: a folder on its computer | Empty: none, or the client's own folder. |
 
 ### Integrations
 
