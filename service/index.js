@@ -2091,7 +2091,7 @@ function usbSeen(asked) {
     } catch (e) {
         seen.push('mounts not readable: ' + (e.code || e.message));
         try {   // (then: the drives' folders that are on a file system of their own, see mountPoint)
-            require('fs').readdirSync('/opt/media').slice(0, 6).forEach(function (n) { seen.push('/opt/media/' + n + (mountPoint('/opt/media/' + n) ? ' (its own device)' : ' (not a drive)')); });
+            require('fs').readdirSync('/opt/media').slice(0, 6).forEach(function (n) { var c = _mounts['/opt/media/' + n]; seen.push('/opt/media/' + n + (!c ? '' : c.ok ? ' (its own device)' : ' (not a drive)')); });   // (what whenMounted found: nothing asked of the drive here)
         } catch (e2) { seen.push('/opt/media not readable: ' + (e2.code || e2.message)); }
     }
     return ' (asked: ' + String(asked || '').split('/').slice(0, 4).join('/') + '; the service sees: ' + (seen.length ? seen.slice(0, 6).join(', ') : 'no drive mounted') + ')';
@@ -2101,15 +2101,31 @@ function isMounted(mount) {
         return String(require('fs').readFileSync('/proc/mounts', 'utf8')).split('\n').some(function (l) {
             return (l.split(' ')[1] || '').replace(/\\([0-7]{3})/g, function (a, o) { return String.fromCharCode(parseInt(o, 8)); }) === mount;
         });
-    } catch (e) { return mountPoint(mount); }
+    } catch (e) { return null; }   // (not readable: see whenMounted)
 }
 // #41: Tizen 8 doesn't let the service read /proc/mounts (EACCES). A drive's folder is then known
-// by its device: another file system than the folder it's in (/opt/media), as mountpoint(1) does.
-function mountPoint(dir) {
-    try {
-        var fs = require('fs'), st = fs.statSync(dir), up = fs.statSync(dir.replace(/\/[^\/]+\/?$/, '') || '/');
-        return st.isDirectory() && st.dev !== up.dev;
-    } catch (e) { return false; }
+// by its device: another file system than the folder it's in (/opt/media), as mountpoint(1) does —
+// asked without waiting (2.4.18.1: a stat that waited froze the whole service while the drive was
+// busy with a download — every request, SMB playback too, went unanswered). No answer within
+// MOUNT_WAIT_MS: mounted (a drive too busy to answer is one); answers kept a while.
+var MOUNT_OK_MS = 10 * 60000, MOUNT_NO_MS = 5000, MOUNT_WAIT_MS = 3000, _mounts = {};
+function whenMounted(dir, cb) {
+    cb = once(cb);
+    if (!dir) { cb(false); return; }
+    var listed = isMounted(dir);
+    if (listed !== null) { cb(listed); return; }
+    var c = _mounts[dir], now = Date.now();
+    if (c && now - c.at < (c.ok ? MOUNT_OK_MS : MOUNT_NO_MS)) { cb(c.ok); return; }
+    var fs = require('fs'), up = dir.replace(/\/[^\/]+\/?$/, '') || '/';
+    var timer = setTimeout(function () { _mounts[dir] = { ok: true, at: Date.now(), slow: true }; cb(true); }, MOUNT_WAIT_MS);
+    fs.stat(dir, function (e, st) {
+        fs.stat(up, function (e2, ust) {
+            clearTimeout(timer);
+            var ok = !e && !e2 && st.isDirectory() && st.dev !== ust.dev;
+            _mounts[dir] = { ok: ok, at: Date.now() };
+            cb(ok);
+        });
+    });
 }
 function fsTypeOf(mount) {
     try {
@@ -2144,20 +2160,24 @@ function fsFileServe(req, res, path) {
 function dlView(e) {
     return { id: e.id, title: e.title, name: e.name, dir: e.dir, size: e.size || 0, got: e.got || 0, speed: Math.round(e.speed || 0), state: e.state, err: e.err || '', at: e.at, tries: e.tries || 0 };
 }
-function dlControl(path, query, res) {
+function dlControl(path, query, res, mounted) {
     var q = {};
     (query || '').split('&').forEach(function (kv) { var i = kv.indexOf('='); if (i > 0) { try { q[kv.slice(0, i)] = decodeURIComponent(kv.slice(i + 1).replace(/\+/g, ' ')); } catch (e) {} } });
     if (path === '/fsdl/list') { send(res, 200, 'application/json', JSON.stringify({ items: _dls.map(dlView) })); return; }
     if (path === '/fsdl/space') {
         var m = mountOf(q.path || '');
-        if (!m || !fsDirOk(m) || !isMounted(m)) { send(res, 400, 'text/plain', 'not a USB drive' + usbSeen(m)); return; }
-        dfOf(m, function (df) { send(res, 200, 'application/json', JSON.stringify({ free: df ? df.free : null, total: df ? df.total : null, fs: fsTypeOf(m) })); });
+        if (!m || !fsDirOk(m)) { send(res, 400, 'text/plain', 'not a USB drive' + usbSeen(m)); return; }
+        whenMounted(m, function (ok) {
+            if (!ok) { send(res, 400, 'text/plain', 'not a USB drive' + usbSeen(m)); return; }
+            dfOf(m, function (df) { send(res, 200, 'application/json', JSON.stringify({ free: df ? df.free : null, total: df ? df.total : null, fs: fsTypeOf(m) })); });
+        });
         return;
     }
     if (path === '/fsdl/add') {
         var dir = q.dir || '', name = dlName(q.name), u = q.url || '', pu = null;
         try { pu = urllib.parse(u); } catch (e) {}
-        if (!fsDirOk(dir) || dir.split('/').length > 6 || !isMounted(mountOf(dir))) { send(res, 400, 'text/plain', 'not a folder on a USB drive' + usbSeen(dir)); return; }
+        if (!fsDirOk(dir) || dir.split('/').length > 6) { send(res, 400, 'text/plain', 'not a folder on a USB drive' + usbSeen(dir)); return; }
+        if (!mounted) { whenMounted(mountOf(dir), function (ok) { if (!ok) { send(res, 400, 'text/plain', 'not a folder on a USB drive' + usbSeen(dir)); return; } dlControl(path, query, res, true); }); return; }
         if (!name) { send(res, 400, 'text/plain', 'no file name'); return; }
         if (!pu || (pu.protocol !== 'https:' && pu.protocol !== 'http:') || !dlHostOk(pu.hostname)) { send(res, 400, 'text/plain', 'not a link it can download'); return; }
         var same = _dls.filter(function (x) { return x.dir === dir && x.name === name && (x.state === 'queued' || x.state === 'downloading' || x.state === 'waiting'); })[0];
@@ -2428,7 +2448,7 @@ function dlRun(e) {
 var BAK_MAX = 1572864, BAK_DIR = 'StremioK', BAK_FILE = 'stremiok-backup.txt';
 function bakDrive(q) {
     var d = String(q.drive || '');
-    if (!/^\/opt\/media\/[^\/]+$/.test(d) || !fsDirOk(d) || !isMounted(d)) { return null; }
+    if (!/^\/opt\/media\/[^\/]+$/.test(d) || !fsDirOk(d)) { return null; }
     return d;
 }
 function bakName(kind) {
@@ -2488,6 +2508,12 @@ function bakRead(drive, cb) {
 function bakControl(req, res, path, query, body) {
     var q = davQ(query), drive = bakDrive(q);
     if (!drive) { send(res, 400, 'text/plain', 'not a USB drive' + usbSeen(q.drive)); return; }
+    whenMounted(drive, function (ok) {
+        if (!ok) { send(res, 400, 'text/plain', 'not a USB drive' + usbSeen(q.drive)); return; }
+        bakOn(res, path, drive, q, body);
+    });
+}
+function bakOn(res, path, drive, q, body) {
     function answer(err, r) {
         if (err) { send(res, err.status && err.status < 600 ? err.status : 500, 'text/plain', 'failed: ' + (err.message || 'unknown')); return; }
         send(res, 200, 'application/json', JSON.stringify(r));

@@ -3,6 +3,11 @@
 What changed in each version of StremioK, newest first. How everything works is in the
 [user guide](docs/USER-GUIDE.md).
 
+## 2.4.19 — 2026-12-02
+Fixed:
+- **No playback from network shares (SMB) on Tizen 8 since 2.4.17** (#37): StremioK's service
+  stopped answering while a USB drive was busy (a download), waiting on its USB drive check.
+
 ## 2.4.18 — 2026-12-02
 New:
 - **Pick the second subtitle's copy** (#37): pick from where, when a language has several (built
