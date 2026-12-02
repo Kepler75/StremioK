@@ -490,7 +490,8 @@ channels where it gives one; the rest is read from the source's name and file.
   (*unclear*).
 - **Extra TV guides:** added after `#extra=` (never sent), read after the playlist's own, one
   after another; an extra guide's channel takes only keys the earlier ones left without
-  programs.
+  programs. Addons' channels (Home's, favorites) are read in the extra guides alone: by name,
+  or an addon's `tvg-id` / `epg_id`.
 - **Only your channels:** the app sends their keys (`tvg-id`, else the name, plain) as a bitset
   (two bits a key, up to 1,048,576),
   in a POST's body (a newer TV's service reads 8 KB of a request's address and headers:

@@ -619,8 +619,8 @@ moves up above it.
 - Your choice is remembered per title; a series' next episode takes the one made last in that
   series.
 - **Audio delay** (end of that list, MKVs; ◀ ▶): ±500 ms, per title, via StremioK's service.
-- **An audio file next to a share's MKV** (SMB: `Film.eng.ac3` or `.eac3` beside `Film.mkv`)
-  is one more track, *Next to the file*.
+- **An audio file next to an MKV** (`Film.eng.ac3`, `.eac3` or `.aac` beside `Film.mkv`, on a USB
+  drive or a network folder) is one more track, *Next to the file*.
 - **Under TizenBrew** only a file's first audio track plays: see [Installing](INSTALL.md#tizenbrew-has-no-tv-player).
 
 ## IPTV and radio
@@ -680,7 +680,7 @@ An Xtream account's films and series come with its channels, as do a Stalker por
   own, first on the IPTV tab (all of them, up to 300) and on the Guide tab. **🕘 Recent**, after
   them: the last 25 channels you played.
 - **Your addons' channels** work the same way: favorites, the channel list, CH+ / CH−, and
-  hidden words.
+  hidden words. Their programs come from your *Extra TV guides*, matched by name (or `tvg-id`).
 - **IPTV** and **Radio** rows, a row per group; a channel's details name its playlist.
 - **Films in a playlist:** a file's link (`.mkv`, `.mp4`…, an Xtream `/movie/` or `/series/`
   one), or a DASH or HLS film, can be scrubbed through; Continue Watching doesn't keep it.
@@ -727,7 +727,7 @@ An Xtream account's films and series come with its channels, as do a Stalker por
   Turkish FOX, never the American). A name two countries' channels share takes neither. One
   without a logo in its playlist gets the guide's.
 - **Extra TV guides** (Settings › Content › IPTV › TV guide, none until added): epgshare01's free guides by
-  country, or any guide's link, read for the channels your playlists' guides leave empty.
+  country, or any guide's link, read for your addons' channels and those your playlists' guides leave empty.
 - ***TV guide names*** › *Also other forms*: for guides that write "Canal Telefé (Argentina)", and
   playlists that tag names ("ENT| Pasiones").
 - **Which channel got which:** Settings › Diagnostics › TV guide matches.

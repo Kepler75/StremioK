@@ -51,7 +51,12 @@ var Focus = (function () {
                 var nr = node.getBoundingClientRect();
                 if (canX) {
                     var mx = 90;
-                    if (nr.left < pr.left + mx) { p.scrollLeft -= (pr.left + mx - nr.left) / z; }
+                    if (nr.left < pr.left + mx) {
+                        // (back near the start: all the way, as when the row was first shown — the
+                        // margin is wider than a row's own padding, which left it a little short)
+                        var nl = p.scrollLeft - (pr.left + mx - nr.left) / z;
+                        p.scrollLeft = nl < mx / z ? 0 : nl;
+                    }
                     else if (nr.right > pr.right - mx) { p.scrollLeft += (nr.right - (pr.right - mx)) / z; }
                 }
                 if (canY) {
@@ -60,7 +65,12 @@ var Focus = (function () {
                     var my = 70, top = nr.top, mt = my, row = rowAbove(node, p);
                     if (row) { var rr = row.getBoundingClientRect(); if (rr.top <= nr.top && rr.bottom >= nr.bottom && nr.top - rr.top < 160 * z) { top = rr.top; mt = 6 * z; } }   // (its first line only; a rect that doesn't hold the node: not used)
                     if (top < pr.top + mt) { p.scrollTop -= (pr.top + mt - top) / z; }
-                    else if (nr.bottom > pr.bottom - my) { p.scrollTop += (nr.bottom - (pr.bottom - my)) / z; }
+                    else if (nr.bottom > pr.bottom - my) {
+                        // going down: never past the row's title (#46: Cinema's one-row strip cut it off)
+                        var dn = nr.bottom - (pr.bottom - my);
+                        if (top < nr.top && top - dn < pr.top + mt) { dn = Math.max(0, top - (pr.top + mt)); }
+                        p.scrollTop += dn / z;
+                    }
                 }
             }
             p = p.parentNode;

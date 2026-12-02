@@ -256,10 +256,13 @@
         ['zoom', U.t('Zoom (fill the screen, trims edges)'), 'PLAYER_DISPLAY_MODE_CROPPED_FULL', 'cover'],
         ['stretch', U.t('Stretch'), 'PLAYER_DISPLAY_MODE_FULL_SCREEN', 'fill']
     ];
-    // + seek: how far LEFT / RIGHT jump (s); buffer: 'normal' (the TV's own) | 'more' | 'most';
+    // + seek: how far LEFT / RIGHT jump (s); buffer: 'normal' (the TV's own) | 'fastest' | 'fast' | 'more' | 'most';
     // reconnect: a live channel that drops, 'off' | 'few' | 'always' (see player-core's liveDropped)
     // (Settings › Playback › Seeking & buffering)
     var SEEK_STEPS = [5, 10, 15, 30];
+    // longPause: 'buffer' (buffer while paused, play when ready) | 'on' (straight on) | 'same' (set again
+    // at the paused place: StremioK's own); longBack: seconds back after a long pause (0–10)
+    var LONG_PAUSES = ['buffer', 'on', 'same'];
     // A Tizen 3 or 4 TV (2017–2018): its player chokes on an MKV's many subtitle tracks even
     // played straight through (#30: 50 SRT tracks, the picture breaking up at the same busy
     // minutes every time, subtitles on or not), so Leave out other subtitle tracks is More than 5
@@ -268,7 +271,7 @@
     function playerCfg() {
         var d = U.store.get(PLAYERCFG_KEY, {}) || {};
         return { aspect: d.aspect || 'fit', seek: SEEK_STEPS.indexOf(+d.seek) !== -1 ? +d.seek : 10,
-            buffer: d.buffer === 'more' || d.buffer === 'most' ? d.buffer : 'normal',
+            buffer: /^(fastest|fast|more|most)$/.test(d.buffer || '') ? d.buffer : 'normal',
             reconnect: d.reconnect === 'off' || d.reconnect === 'always' ? d.reconnect : 'few',
             phone: d.phone === 'infuse' || d.phone === 'link' ? d.phone : 'vlc',   // (Continue on phone: what the QR opens)
             hls: d.hls === 'off' || d.hls === 'all' ? d.hls : 'headers',   // (HLS through StremioK's service: see player-core's viaService; Off only when picked)
@@ -276,8 +279,13 @@
             // default, read off the drive itself; a link's or a network folder's are more requests
             // as it starts, so only when chosen)
             fileInfo: d.fileInfo === 'all' || d.fileInfo === 'off' ? d.fileInfo : 'usb',
-            // (an MKV's other subtitle tracks left out through the service: player-core's blankFits)
-            blank: d.blank === 'always' || d.blank === 'many' || d.blank === 'never' || d.blank === 'jump' ? d.blank : oldPlayer() ? 'many' : 'jump',
+            // (an MKV's other subtitle tracks left out through the service: player-core's blankFits.
+            // Never by default from Tizen 5: those TVs play many tracks well, and a reopen through
+            // the service after the first jump cost time — StremioK Fast's default, GingerJones, MIT)
+            blank: d.blank === 'always' || d.blank === 'many' || d.blank === 'never' || d.blank === 'jump' ? d.blank : oldPlayer() ? 'many' : 'never',
+            // (after a long pause: player-core's fastLongPause. From GingerJones' StremioK Fast, MIT)
+            longPause: LONG_PAUSES.indexOf(d.longPause) !== -1 ? d.longPause : 'same',
+            longBack: +d.longBack >= 0 && +d.longBack <= 10 ? Math.round(+d.longBack) : 0,
             // (Settings › Playback › Player screen: BACK leaves at once, or asks first ('twice');
             // the time on the bar: the length and "Ends", or what's left (−mm:ss), or both)
             back: d.back === 'twice' || d.back === 'osd' ? d.back : 'once',   // (Player screen › BACK while a video plays: at once, press twice, or the bar first)

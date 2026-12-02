@@ -149,7 +149,7 @@
         shown.forEach(function (m, k) {
             var i = b.cTop + k, el = U.el('div', 'iptvb-ch focusable' + (m.id === playing ? ' playing' : ''));
             el.appendChild(U.el('div', 'iptvb-num', '' + (i + 1)));
-            var logo = m.logo || (e && e.logo && fromPlaylist(m) ? e.logo(m.id) : '') || (!fromPlaylist(m) ? m.poster || '' : '');
+            var logo = m.logo || (e && e.logo && fromPlaylist(m) ? e.logo(m.id) : '') || (!fromPlaylist(m) ? m.poster || (e && e.logo ? e.logo(m.id) : '') : '');
             var box = U.el('div', 'iptvb-logo');
             if (logo) { var img = U.el('img'); img.onerror = function () { if (this.parentNode) { this.parentNode.removeChild(this); } }; img.src = logo; box.appendChild(img); }
             else { box.appendChild(U.el('span', 'iptvb-mono', (m.name || '?').replace(/^[^A-Za-z0-9]+/, '').slice(0, 2).toUpperCase())); }
@@ -179,7 +179,7 @@
             el.__goRIGHT = function () { return false; };
             el.__onselect = function () { _pv.tok++; if (_pv.timer) { clearTimeout(_pv.timer); _pv.timer = null; } play(i); };   // (the preview, if any: replaced by the channel full screen)
             el.__onplay = el.__onselect;
-            el.__onlongpress = function () { if (V.liveSchedule) { V.liveSchedule(m, el); } };   // (an addon's channel too: Watch now, favorites — no guide, #43)
+            el.__onlongpress = function () { if (V.liveSchedule) { V.liveSchedule(m, el); } };   // (an addon's channel too: Watch now, favorites, its schedule from your Extra TV guides, #43)
             b.cEl.appendChild(el);
         });
         b.cEl.appendChild(U.el('div', 'iptvb-more', b.cTop + b.cRows < n ? '▼' : ''));
@@ -217,7 +217,7 @@
         b.iEl.appendChild(U.el('div', 'iptvb-iname', m.name || ''));
         if (m.description) { b.iEl.appendChild(U.el('div', 'iptvb-igroup', m.description)); }
         var ep = e && e.now ? e.now(m.id) : null;
-        if (!ep && fromPlaylist(m)) { b.iEl.appendChild(U.el('div', 'iptvb-inone', e && e.hasGuide && e.hasGuide(m.id) ? U.t('Loading…') : U.t('No TV guide for this channel'))); }
+        if (!ep && (fromPlaylist(m) || (e && e.hasGuide && e.hasGuide(m.id)))) { b.iEl.appendChild(U.el('div', 'iptvb-inone', e && e.hasGuide && e.hasGuide(m.id) ? U.t('Loading…') : U.t('No TV guide for this channel'))); }   // (an addon's channel: only once your Extra TV guides are read)
         if (ep && ep.now) {
             b.iEl.appendChild(U.el('div', 'iptvb-ilabel', U.t('Now') + '   ' + e.hhmm(ep.now.start) + ' – ' + e.hhmm(ep.now.stop)));
             b.iEl.appendChild(U.el('div', 'iptvb-ititle', ep.now.title));

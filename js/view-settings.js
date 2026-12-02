@@ -2073,7 +2073,7 @@
         // (tidying the channels, and the TV guides: pages of their own)
         var sub = [];
         if (playlists.length && IPTV.tidyCfg) { sub.push(sectionRow(U.t('Channel list  ›'), U.t('Merge duplicate channels, countries first, hide channels with these words'), 'iptvlist')); }
-        if (playlists.length && typeof EPG !== 'undefined' && EPG.extraGuides && EPG.available && EPG.available()) { sub.push(sectionRow(U.t('TV guide  ›'), U.t('Extra TV guides, TV guide names'), 'iptvguide')); }
+        if (typeof EPG !== 'undefined' && (playlists.length || (EPG.addonCount && EPG.addonCount())) && EPG.extraGuides && EPG.available && EPG.available()) { sub.push(sectionRow(U.t('TV guide  ›'), U.t('Extra TV guides, TV guide names'), 'iptvguide')); }   // (your addons' channels read the extra ones too: #43)
         sub.forEach(function (r) { r.className += ' cfg-row'; wrap.appendChild(r); });
 
         if (typeof StVod !== 'undefined' && StVod.keepMinutes) {   // (what the service keeps of a portal's films and series)
@@ -2179,7 +2179,7 @@
         function saved(l) { EPG.setExtraGuides(l); _focusChild = 'tidy:extra'; renderSettings(); }
         var r = U.el('div', 'addon-item focusable cfg-row');
         r.appendChild(U.el('div', 'a-name', U.t('Extra TV guides') + ':  ' + (list.length ? list.map(name).join(', ') : U.t('None'))));
-        r.appendChild(U.el('div', 'a-url', U.t('Read after your playlists’ own, for the channels they give no programs')));
+        r.appendChild(U.el('div', 'a-url', U.t('For your addons’ channels, and your playlists’ channels their own guides leave empty')));
         r.__onselect = function () {
             var opts = [['pick', U.t('Pick from epgshare01’s guides (by country)')], ['add', U.t('Add a guide’s link')]];
             if (list.length) { opts.push(['none', U.t('Remove them all')]); }
@@ -2956,17 +2956,22 @@
     var HLS_ROUTES = [['off', U.t('Off')], ['headers', U.t('Sources that need headers')], ['all', U.t('All HLS sources')]];
     var FILE_INFOS = [['usb', U.t('USB drives only')], ['all', U.t('All files')], ['off', U.t('Off')]];
     // (an MKV's other subtitle tracks left out through the service: player-core's blankFits)
+    // (after a long pause: player-core's fastLongPause, from GingerJones' StremioK Fast, MIT)
+    var LONG_PAUSES = [['buffer', U.t('Buffer while paused, play when ready')], ['on', U.t('Play straight on (no reload)')], ['same', U.t('Reload at the same place (default)')]];
+    var LONG_BACKS = [['0', U.t('Off (exactly where it paused)')], ['1', '1 s'], ['2', '2 s'], ['3', '3 s'], ['5', '5 s'], ['10', '10 s']];
     var BLANKS = [['always', U.t('Always')], ['many', U.t('More than 5 subtitle tracks')], ['jump', U.t('After a jump (more than 5)')], ['never', U.t('Never')]];
     function settingsSeeking(wrap) {
         wrap.appendChild(U.el('h2', null, U.t('Seeking & buffering')));
-        var store = { get: function () { var c = Player.playerCfg(); return { seek: '' + c.seek, buffer: c.buffer, reconnect: c.reconnect, hls: c.hls, fileInfo: c.fileInfo, blank: c.blank }; },
-            set: function (cfg) { Player.setPlayerCfg({ seek: +cfg.seek || 10, buffer: cfg.buffer, reconnect: cfg.reconnect, hls: cfg.hls, fileInfo: cfg.fileInfo, blank: cfg.blank }); } };
+        var store = { get: function () { var c = Player.playerCfg(); return { seek: '' + c.seek, buffer: c.buffer, longPause: c.longPause, longBack: '' + c.longBack, reconnect: c.reconnect, hls: c.hls, fileInfo: c.fileInfo, blank: c.blank }; },
+            set: function (cfg) { Player.setPlayerCfg({ seek: +cfg.seek || 10, buffer: cfg.buffer, longPause: cfg.longPause, longBack: +cfg.longBack || 0, reconnect: cfg.reconnect, hls: cfg.hls, fileInfo: cfg.fileInfo, blank: cfg.blank }); } };
         wrap.appendChild(subPickRow(U.t('Seek step'), [['5', '5 s'], ['10', '10 s'], ['15', '15 s'], ['30', '30 s']], 'seek', store));
-        wrap.appendChild(subPickRow(U.t('Buffer'), [['normal', U.t('Normal (the TV’s own)')], ['more', U.t('More')], ['most', U.t('Most')]], 'buffer', store));
+        wrap.appendChild(subPickRow(U.t('Buffer'), [['fastest', U.t('Fastest (1 s)')], ['fast', U.t('Fast (2 s)')], ['normal', U.t('Normal (the TV’s own)')], ['more', U.t('More')], ['most', U.t('Most')]], 'buffer', store));   // (Fast, Fastest: StremioK Fast's)
+        wrap.appendChild(subPickRow(U.t('After a long pause'), LONG_PAUSES, 'longPause', store));
+        wrap.appendChild(subPickRow(U.t('After a long pause, go back'), LONG_BACKS, 'longBack', store));
         wrap.appendChild(subPickRow(U.t('HLS through StremioK’s service'), HLS_ROUTES, 'hls', store));
         wrap.appendChild(subPickRow(U.t('Read the file’s details'), FILE_INFOS, 'fileInfo', store));   // (its codec, HDR, tracks and their names: player-core's fileInfoAsk)
         wrap.appendChild(subPickRow(U.t('Leave out other subtitle tracks'), BLANKS, 'blank', store));
-        wrap.appendChild(U.el('div', 'hint', 'Seek step: FF / REW jump three. Buffer: More or Most starts slower but stops less on a slow connection. HLS through StremioK’s service: for a host that wants headers the TV’s player can’t send; a step more before it starts.'));
+        wrap.appendChild(U.el('div', 'hint', 'Seek step: FF / REW jump three. Buffer: Fast or Fastest starts sooner after a jump on a fast connection; More or Most starts slower but stops less on a slow one. HLS through StremioK’s service: for a host that wants headers the TV’s player can’t send; a step more before it starts.'));
         focusSettings();
     }
     // Playback › Player screen: what BACK does while a video plays; the time on the bar.
@@ -3520,10 +3525,10 @@
     // Settings › Diagnostics › TV guide matches (EPG.matchReport): how many channels got a guide
     // channel, per state; the ones that got none listed (GM_LIST at most); all of them, with what
     // each got, as a text file on the phone.
-    var GM_STATES = ['ok', 'empty', 'unclear', 'none', 'noguide', 'failed'], GM_LIST = 300;
+    var GM_STATES = ['ok', 'empty', 'unclear', 'none', 'noguide', 'noextra', 'failed'], GM_LIST = 300;
     function gmState(s) {
         return s === 'ok' ? U.t('matched, on now') : s === 'empty' ? U.t('matched, nothing on now') : s === 'unclear' ? U.t('unclear (two countries’ channels share its name)')
-            : s === 'none' ? U.t('not in its guide') : s === 'noguide' ? U.t('its playlist has no guide read') : U.t('not answered (try again)');
+            : s === 'none' ? U.t('not in its guide') : s === 'noguide' ? U.t('its playlist has no guide read') : s === 'noextra' ? U.t('an addon’s channel: no Extra TV guide read') : U.t('not answered (try again)');
     }
     function settingsGuideMatches(wrap) {
         wrap.appendChild(U.el('h2', null, U.t('TV guide matches')));

@@ -2244,6 +2244,8 @@
         if (lists && typeof IPTV !== 'undefined' && IPTV.owns(videoId)) {
             U.store.set('stremiok.iptv.last', { id: videoId, type: _d.type, name: label });   // (Settings › Home › Start on › Last IPTV channel)
             if (typeof IPTV !== 'undefined' && IPTV.noteRecent) { IPTV.noteRecent(videoId); }   // (the IPTV tab's 🕘 Recent)
+        } else if (lists && _d.meta) {   // (an addon's channel: kept with what to show of it — its addon is asked again at launch)
+            U.store.set('stremiok.iptv.last', { id: videoId, type: _d.type, name: label, addon: true, logo: _d.meta.logo || '', poster: _d.meta.poster || '' });
         }
         // Once it plays (or fails to): Formats learn from it; Played before and the series'
         // preferred source (Next episode) remember it, or forget it.

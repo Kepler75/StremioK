@@ -1138,7 +1138,7 @@
         if (host) { lines.push([U.t('Server'), host === 'localhost' ? U.t('YouTube (built-in service)') : host]); }
         lines.push([U.t('Plays'), howItPlays()]);
         var buf = playerCfg().buffer;
-        if (buf && buf !== 'normal') { lines.push([U.t('Buffer'), buf === 'most' ? U.t('Most') : U.t('More')]); }
+        if (buf && buf !== 'normal') { lines.push([U.t('Buffer'), { fastest: U.t('Fastest (1 s)'), fast: U.t('Fast (2 s)'), most: U.t('Most') }[buf] || U.t('More')]); }
         lines.push([U.t('Position'), S.isLive ? U.t('Live') : U.fmtTime(S.cur) + ' / ' + U.fmtTime(S.dur)]);
         U.clear(el);
         lines.forEach(function (l) {
@@ -1284,7 +1284,8 @@
             var logo = m.logo || (typeof EPG !== 'undefined' && EPG.logo ? EPG.logo(m.id) : '');
             if (logo) { var img = U.el('img', 'chl-logo'); img.onerror = function () { if (this.parentNode) { this.parentNode.removeChild(this); } }; img.src = logo; row.appendChild(img); }
             var info = U.el('div', 'chl-info');
-            info.appendChild(U.el('div', 'chl-name', (m.id === playing ? '●  ' : '') + (m.name || '')));
+            var star = typeof IPTV !== 'undefined' && IPTV.isFavorite && IPTV.isFavorite(m.id);
+            info.appendChild(U.el('div', 'chl-name', (m.id === playing ? '●  ' : '') + (star ? '★ ' : '') + (m.name || '')));
             var ep = typeof EPG !== 'undefined' && EPG.now ? EPG.now(m.id) : null;
             if (ep && ep.now) { info.appendChild(U.el('div', 'chl-now', EPG.hhmm(ep.now.start) + '   ' + ep.now.title)); }
             if (ep && ep.next) { info.appendChild(U.el('div', 'chl-next', U.t('Next:') + '  ' + EPG.hhmm(ep.next.start) + '   ' + ep.next.title)); }
@@ -1293,6 +1294,7 @@
         });
         el.appendChild(rows);
         el.appendChild(U.el('div', 'chl-hint', U.t('←/→ group   ↑/↓ channel   OK: watch   RETURN: close')));
+        if (typeof IPTV !== 'undefined' && IPTV.setFavorite) { el.appendChild(U.el('div', 'chl-hint chl-hint2', U.t('Hold OK: ★ favorite'))); }   // (#45: a line of its own — the hint is one line, cut short past the box's width)
         el.className = '';
         // (drawn: how many rows the box has room for; fewer than drawn: drawn again with that many)
         var room = rows.clientHeight, first = rows.firstChild, rowH = first ? first.offsetHeight + 6 : 0;
@@ -1315,6 +1317,15 @@
             closeChannels();
             var keys = z ? z(list, pick) : null;
             if (keys && S.ctx === ctx) { ctx.zap = keys.zap; ctx.zapTo = keys.zapTo; }   // (the one playing picked: CH+ / CH− through this list now)
+            return;
+        }
+        if (action === 'OK_LONG') {   // (#45: ★ on the channel you're on in the list, yours or an addon's)
+            var m = list[d.idx];
+            if (!m || typeof IPTV === 'undefined' || !IPTV.setFavorite) { return; }
+            var on = !IPTV.isFavorite(m.id);
+            IPTV.setFavorite(m.id, on, m);
+            U.toast(on ? U.t('Added to favorites: ★ Favorites, first on the IPTV tab') : U.t('Removed from favorites'), 2500);
+            renderChannels();
             return;
         }
         if (action === 'BACK') { closeChannels(); }
@@ -1415,6 +1426,7 @@
         if (action === 'OK_LONG') {
             if (_eps && !_menuOpen) { epsKey('OK_LONG'); return true; }
             if (_cast && !_menuOpen) { castKey('OK_LONG'); return true; }
+            if (_chl && !_menuOpen) { channelsKey('OK_LONG'); return true; }   // (#45: the channel list's ★)
             action = 'OK';
         }
         // Route directional/OK/BACK to the active overlay (menu > cast > bar > skip prompt: the

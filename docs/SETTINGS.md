@@ -106,7 +106,7 @@ them, ↻ to download one again, and OK on one for *Rename*, *Turn off* /
 | *Channel list ›* *Merge duplicate channels* | **Off**, On: each copy a source, On: the best copy at once | One tile per channel listed twice or more: copies as sources, best first, or the best at once (the next if it fails). |
 | *Channel list ›* *Countries first* | **None**, your list | These countries' (UK, US…) or first words' (VIP) groups first. |
 | *Channel list ›* *Hide channels with these words* | **None**, your list | Left out when its name or group has one (your addons' channels too); adult words suggested. |
-| *TV guide ›* *Extra TV guides* | **None**, epgshare01's by country, a link | Up to 6, for channels your playlists' guides leave empty. |
+| *TV guide ›* *Extra TV guides* | **None**, epgshare01's by country, a link | Up to 6, for your addons' channels and those your playlists' guides leave empty. |
 | *TV guide ›* *TV guide names* | **As written**, Also other forms | Other forms: "Canal Telefé (Argentina)" is Telefe; a tag like "ENT\|" is left out. |
 
 ### YouTube
@@ -222,9 +222,11 @@ Variants (*Spanish (Latin America)*, *English (UK)*…), here and in Audio: thei
 | Setting | Choices | What it does |
 |---------|---------|--------------|
 | *Seek step* | 5, **10**, 15, 30 seconds | How far LEFT / RIGHT jump; FF / REW three steps; holding speeds up. |
-| *Buffer* | **Normal (the TV's own)**, More, Most | Loaded before starting and after running dry (More: 8 and 10 s; Most: 15 and 20): slower to start, dry less often. |
+| *Buffer* | Fastest (1 s), Fast (2 s), **Normal (the TV's own)**, More, Most | Loaded before starting and after running dry (More: 8 and 10 s; Most: 15 and 20): slower to start, dry less often. Fast, Fastest: sooner after a jump, on a fast connection. |
+| *After a long pause* | Buffer while paused, Play straight on, **Reload at the same place** | Paused 20 s or more. Buffer: loads while paused once you're back (any key), plays when ready. Straight on: no reload. |
+| *After a long pause, go back* | **Off**, 1, 2, 3, 5, 10 s | Plays from a little before where it paused. |
 | *Read the file's details* | **USB drives only**, All files, Off | Codec, HDR, tracks: Stream info. Links, network folders: more requests. |
-| *Leave out other subtitle tracks* | Always, More than 5 (**2017–18 TVs**), **After a jump**, Never | MKVs with many can stutter: through the service, your languages' only (none: the first). |
+| *Leave out other subtitle tracks* | Always, More than 5 (**2017–18 TVs**), After a jump, **Never** | MKVs with many can stutter: through the service, your languages' only (none: the first). |
 | *HLS through StremioK's service* | Off, **Sources that need headers**, All HLS sources | The service sends headers the player can't. Hold OK on a source: once. |
 
 ### Player screen
@@ -344,7 +346,7 @@ them.
 
 | Setting | Choices | What it does |
 |---------|---------|--------------|
-| *Start on* | **Watching** (Continue Watching), any Home tab, Last IPTV / Guide channel | The tab StremioK opens on (the Guide once its guide is read; Watching for a hidden tab), or the last channel. |
+| *Start on* | **Watching** (Continue Watching), any Home tab, Last IPTV / Guide channel | The tab StremioK opens on (the Guide once its guide is read; Watching for a hidden tab), or the last channel (addons' too). |
 | *IPTV tab*, *Sports tab*, *Radio tab* | **Rows**, Channel browser, with preview | A browser: groups, channels, now and next; preview: the focused one plays in a box. |
 | *Sports and Radio* | **Own tabs**, inside IPTV | Inside: TV, Sports, Radio. |
 | *Titles in a Home row* | **30**, 50, 100, 200, Unlimited | Per Home row. More load slower; *Unlimited*: an addon may refuse. ★ Favorites shows all. |

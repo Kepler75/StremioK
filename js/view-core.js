@@ -984,8 +984,11 @@ var ViewParts = {};
             var img = U.el('img', 'poster');
             img.onerror = function () {
                 if (meta._posterAlt && !img.__alt) { img.__alt = true; U.deferImage(img, U.cardImage(meta._posterAlt, landscape ? 'landscape' : 'poster')); return; }   // (a second picture to try)
-                img.style.display = 'none'; c.appendChild(U.el('div', 'fallback', meta.name || meta.title || ''));
+                img.style.display = 'none'; c.classList.remove('art'); c.appendChild(U.el('div', 'fallback', meta.name || meta.title || ''));
             };
+            // (#46: a poster carries its own title: Cinema leaves the name off it on Home, where the
+            // focused one's is above the row; a channel's or a station's logo keeps it)
+            if (!landscape && !/^(tv|channel|radio|events?|youtube)$/i.test(meta.type || fallbackType || '')) { c.classList.add('art'); }
             c.appendChild(img);
             U.deferImage(img, src);
         } else {
@@ -1004,7 +1007,8 @@ var ViewParts = {};
             guideOnCard(c, meta.id);
             c.__onlongpress = function () { liveSchedule(meta, c); };
         }
-        else if (typeof IPTV !== 'undefined' && typeof EPG !== 'undefined' && /^(tv|radio|sport|sports|channel)$/i.test('' + kind) && meta.id) {   // an addon's channel (#43): Watch now, favorites
+        else if (typeof IPTV !== 'undefined' && typeof EPG !== 'undefined' && /^(tv|radio|sport|sports|channel)$/i.test('' + kind) && meta.id) {   // an addon's channel (#43): Watch now, favorites; what's on and its schedule from your Extra TV guides
+            if (EPG.knows && EPG.knows(meta.id)) { guideOnCard(c, meta.id); }
             c.__onlongpress = function () { liveSchedule(meta, c); };
         }
         function isLive() {

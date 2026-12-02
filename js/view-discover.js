@@ -591,6 +591,16 @@
         if (_infoTimer) { clearTimeout(_infoTimer); }
         _infoTimer = setTimeout(function () { _infoTimer = null; fillInfoBox(box, node.__meta); }, 120);
     });
+    // Look › Stage: no strip above the grid; the focused poster's details float beside it, over
+    // its neighbours (right of it, or left near the right edge) — a grid can't make room in line.
+    var _float = null;
+    function floatGone() { if (_float && _float.parentNode) { _float.parentNode.removeChild(_float); } _float = null; }
+    Focus.onFocus(function (node) {
+        floatGone();
+        var s = scr('discover'), grid = s && gridEl();
+        if (!grid || !node || !node.__meta || node.parentNode !== grid || !V.stageFloat || !U.lookName || U.lookName() !== 'stage') { return; }
+        _float = V.stageFloat(node, grid);
+    });
 
     // ----- published for the other parts (and js/views.js) -----
     V.renderDiscover = renderDiscover;

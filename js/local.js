@@ -850,12 +850,31 @@ var LocalMedia = (function () {
         if (!/^file:\/\/\/opt\/media\//i.test(url || '')) { return url; }
         var abs = realPath(url);
         if (!size) { var hit = _recent.get(url); size = hit && hit._localFile ? hit._localFile.size : 0; }
+        if (_xaUsb[abs] && _token && service()) { return svcUrl('/fsfile?path=' + encodeURIComponent(abs) + '&xa=1', _token); }   // (audio files beside it: through the service, one more track each, #40)
         if (!(size > BIG) || !_token || !service()) { return url; }
         return svcUrl('/fsfile?path=' + encodeURIComponent(abs), _token);
     }
+    // A USB drive's MKV with an audio file beside it, named like it (Film.eng.ac3, .eac3, .aac):
+    // played through the service, which puts that sound in as one more audio track (#40). Looked at
+    // once before it plays (its folder's list, from the service: prepare), kept for the file.
+    var _xaUsb = {}, XA_SIDE = /\.(ac3|eac3|ec3|aac)$/i;
+    function usbSidecars(url) {
+        var abs = realPath(url), dir = dirOf(abs), stem = nameOf(abs).replace(/\.[^.]+$/, '').toLowerCase();
+        if (!/\.mkv$/i.test(abs) || _xaUsb[abs] !== undefined || !service()) { return null; }
+        return askService('/fslist?path=' + encodeURIComponent(dir), 8000, 1048576).then(function (r) {
+            _xaUsb[abs] = ((r && r.entries) || []).some(function (e) {
+                if (e.dir || !XA_SIDE.test(e.name || '')) { return false; }
+                var low = e.name.toLowerCase().replace(XA_SIDE, '');
+                return low === stem || low.indexOf(stem + '.') === 0;
+            });
+        }, function () { _xaUsb[abs] = false; });
+    }
     // What must be asked for before a file plays (a network folder's ticket: NetFolders.prepare),
     // or null (nothing: it plays at once).
-    function prepare(url) { return typeof NetFolders !== 'undefined' && NetFolders.prepare && /^(https?|smb|dlna):/i.test(url || '') ? NetFolders.prepare(url) : null; }
+    function prepare(url) {
+        if (/^file:\/\/\/opt\/media\//i.test(url || '')) { return usbSidecars(url); }
+        return typeof NetFolders !== 'undefined' && NetFolders.prepare && /^(https?|smb|dlna):/i.test(url || '') ? NetFolders.prepare(url) : null;
+    }
     function isFolderUrl(url) { return typeof NetFolders !== 'undefined' && !!NetFolders.folderOfUrl(url); }
     function isLocalStream(s) { return !!(s && s._local === MARK && typeof s.url === 'string' && (/^file:\/\/\/opt\/media\//i.test(s.url) || isFolderUrl(s.url))); }
     // The files on your drives for a movie (tt…) or an episode (tt…:1:2), as sources.

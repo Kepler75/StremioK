@@ -204,7 +204,7 @@ body.look-cinema .home-bg .hb-shade {
                 linear-gradient(180deg, rgba(14,17,23,0.55) 0%, rgba(14,17,23,0) 14%); }
 body.look-cinema .home-info.hero { text-shadow: 0 2px 12px rgba(0,0,0,0.85), 0 0 3px rgba(0,0,0,0.7); }
 body.look-cinema .home-info.hero .home-info-logo { -webkit-filter: drop-shadow(0 4px 18px rgba(0,0,0,0.7)); filter: drop-shadow(0 4px 18px rgba(0,0,0,0.7)); }
-body.look-cinema .home-info.hero, body.look-cinema .home-info.hero.on { top: 250px; height: 500px; width: 1000px; }
+body.look-cinema .home-info.hero, body.look-cinema .home-info.hero.on { top: 250px; height: 468px; width: 1000px; }
 body.look-cinema .home-info.hero .home-info-logo { max-height: 260px; max-width: 820px; }
 body.look-cinema .home-info.hero .home-info-title { font-size: 88px; max-height: 200px; }
 body.look-cinema .home-info.hero .home-info-desc { max-height: 72px; }
@@ -212,18 +212,19 @@ body.look-cinema #screen-home .rows .card { width: 160px; height: 240px; }
 body.look-cinema #screen-home .rows .card.landscape { width: 272px; height: 160px; }
 body.look-cinema #screen-home .rows .seeall-card { width: 160px; height: 240px; }
 body.look-cinema #screen-home .rows .seeall-card.landscape { width: 272px; height: 160px; }
-body.look-cinema .home-info.hero + .rows { top: 770px; }
-body.look-cinema.zoom-110 .home-info.hero { top: 214px; height: 462px; }
-body.look-cinema.zoom-110 .home-info.hero + .rows { top: 676px; }
+body.look-cinema #screen-home .rows .card.art:not(.local-folder):not(.local-video):not(.local-sub) .cap { display: none; }   /* (#46: the poster's own title, not a second one over it) */
+body.look-cinema .home-info.hero + .rows { top: 738px; }   /* (#46: a whole row, its name too, fits below: 342px at each zoom) */
+body.look-cinema.zoom-110 .home-info.hero { top: 214px; height: 426px; }
+body.look-cinema.zoom-110 .home-info.hero + .rows { top: 640px; }
 body.look-cinema.zoom-110 .home-info.hero .home-info-logo { max-height: 220px; }
-body.look-cinema.zoom-120 .home-info.hero { top: 180px; height: 418px; }
-body.look-cinema.zoom-120 .home-info.hero + .rows { top: 598px; }
+body.look-cinema.zoom-120 .home-info.hero { top: 180px; height: 378px; }
+body.look-cinema.zoom-120 .home-info.hero + .rows { top: 558px; }
 body.look-cinema.zoom-120 .home-info.hero .home-info-logo { max-height: 180px; }
-body.look-cinema.zoom-130 .home-info.hero { top: 150px; height: 380px; }
-body.look-cinema.zoom-130 .home-info.hero + .rows { top: 530px; }
+body.look-cinema.zoom-130 .home-info.hero { top: 150px; height: 339px; }
+body.look-cinema.zoom-130 .home-info.hero + .rows { top: 489px; }
 body.look-cinema.zoom-130 .home-info.hero .home-info-logo { max-height: 150px; }
-body.look-cinema.zoom-140 .home-info.hero { top: 124px; height: 346px; }
-body.look-cinema.zoom-140 .home-info.hero + .rows { top: 470px; }
+body.look-cinema.zoom-140 .home-info.hero { top: 124px; height: 305px; }
+body.look-cinema.zoom-140 .home-info.hero + .rows { top: 429px; }
 body.look-cinema.zoom-140 .home-info.hero .home-info-logo { max-height: 120px; }
 body.look-cinema.zoom-140 .home-info.hero .home-info-title { font-size: 56px; }
 body.look-cinema.zoom-140 .home-info.hero .home-info-desc { max-height: 36px; }
@@ -239,6 +240,15 @@ body.look-stage .home-info.hero, body.look-stage .home-info.hero.on { display: n
 body.look-stage .home-info.hero + .rows, body.look-stage.zoom-110 .home-info.hero + .rows, body.look-stage.zoom-120 .home-info.hero + .rows,
 body.look-stage.zoom-130 .home-info.hero + .rows, body.look-stage.zoom-140 .home-info.hero + .rows { top: 110px; }
 body.look-stage #screen-home .rows .row { position: relative; }
+/* Discover: no strip above the grid either; the details float beside the focused poster */
+body.look-stage #screen-discover .discover-info { display: none; }
+body.look-stage #screen-discover .discover-grid { top: 196px; }
+.stage-panel .sp-status { font-size: 21px; color: #c7d2fe; margin-top: 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.stage-panel.sp-float { position: absolute; z-index: 3; height: auto; max-height: 360px; padding: 16px 20px; border-radius: 14px; background: rgba(14,17,23,0.94); box-shadow: 0 10px 30px rgba(0,0,0,0.6); }
+/* IPTV, Sports, Radio: no details strip either (the panel beside the focused card has them) */
+body.look-stage .home-info.live-info, body.look-stage .home-info.live-info.on { display: none; }
+body.look-stage .home-info.live-info + .rows, body.look-stage.zoom-110 .home-info.live-info + .rows, body.look-stage.zoom-120 .home-info.live-info + .rows,
+body.look-stage.zoom-130 .home-info.live-info + .rows, body.look-stage.zoom-140 .home-info.live-info + .rows { top: 110px; }
 .stage-panel { display: inline-block; vertical-align: top; width: 560px; height: 300px; margin-right: 26px; padding: 4px 6px; box-sizing: border-box; white-space: normal; overflow: hidden; color: #ffffff; text-shadow: 0 2px 6px rgba(0,0,0,0.8); }
 .stage-panel.landscape { height: 200px; }
 .stage-panel .sp-title { font-size: 34px; font-weight: bold; line-height: 1.15; max-height: 80px; overflow: hidden; }
@@ -247,6 +257,11 @@ body.look-stage #screen-home .rows .row { position: relative; }
 .stage-panel .sp-desc { font-size: 21px; line-height: 1.4; color: rgba(255,255,255,0.88); max-height: 147px; overflow: hidden; }
 .stage-panel.landscape .sp-desc { max-height: 59px; }
 .stage-panel .sp-cast { font-size: 19px; color: rgba(255,255,255,0.66); margin-top: 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* (a landscape card's panel with a status line — Continue Watching's: the gaps a little tighter, so
+   the cast still fits, as in a search's) */
+.stage-panel.landscape .sp-status { margin-top: 2px; }
+.stage-panel.landscape .sp-status + .sp-meta { margin: 4px 0 6px 0; }
+.stage-panel.landscape .sp-status ~ .sp-cast { margin-top: 6px; }
 body.look-modern.fx-full .stage-panel { -webkit-animation: sp-in 0.22s ease-out; animation: sp-in 0.22s ease-out; }
 @-webkit-keyframes sp-in { from { opacity: 0; -webkit-transform: translateX(-12px); } to { opacity: 1; -webkit-transform: none; } }
 @keyframes sp-in { from { opacity: 0; transform: translateX(-12px); } to { opacity: 1; transform: none; } }

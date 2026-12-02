@@ -416,6 +416,7 @@ body.iptv-pip .home-bg { display: none !important; }
 #channel-list .chl-head, #channel-list .chl-hint { -webkit-flex: none; flex: none; }
 #channel-list .chl-rows { -webkit-flex: 1 1 auto; flex: 1 1 auto; min-height: 0; overflow: hidden; }   /* (the rows the box has room for: player-controls' renderChannels) */
 #channel-list .chl-hint { padding-top: 10px; font-size: 16px; color: #9aa3b2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#channel-list .chl-hint2 { padding-top: 2px; color: #c7cede; }
 /* Cast & crew over the video (quick bar): a strip of photos, moved to keep the selected one in view */
 #cast-strip { position: absolute; left: 0; right: 0; bottom: 230px; z-index: 23; padding: 18px 60px 22px 60px; background: rgba(0,0,0,0.55); overflow: hidden; }   /* see-through, like the subtitles' default box; dark whatever the Appearance background */
 #cast-strip .cs-head { display: flex; align-items: baseline; margin-bottom: 14px; }

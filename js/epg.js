@@ -207,7 +207,7 @@ var EPG = (function () {
     // the countries you have channels from first (most first), then the rest.
     function extraCatalog() {
         var n = {}, out = [];
-        (typeof IPTV !== 'undefined' && IPTV.channels ? IPTV.channels() : []).forEach(function (c) { var cc = countryOf(c); if (cc) { n[cc] = (n[cc] || 0) + 1; } });
+        (typeof IPTV !== 'undefined' && IPTV.channels ? IPTV.channels() : []).concat(Object.keys(_addon).map(function (id) { return _addon[id]; })).forEach(function (c) { var cc = countryOf(c); if (cc) { n[cc] = (n[cc] || 0) + 1; } });
         Object.keys(EXTRA_CATALOG).forEach(function (cc) { EXTRA_CATALOG[cc].forEach(function (f) { out.push({ url: extraUrl(f), file: f, cc: cc, n: n[cc] || 0 }); }); });
         return out.sort(function (a, b) { return b.n - a.n || (a.cc < b.cc ? -1 : a.cc > b.cc ? 1 : 0); });
     }
@@ -225,6 +225,26 @@ var EPG = (function () {
 
     function available() { return typeof YTPlay !== 'undefined' && !!YTPlay.epgLoad && YTPlay.installMode() !== 'browser'; }
 
+    // ---- your addons' live channels (2.4.19.6, #43) ----
+    // They carry no guide of their own, so they're matched in your Extra TV guides (the same read,
+    // its link _addonUrl): by name (HD / FHD / 4K left out, as a playlist's), and by a tvg-id when
+    // the addon gives one. Home tells us which it lists (setAddonChannels); { id: channel }.
+    var _addon = {}, _addonSig = '', _addonUrl = '';
+    function tvgOf(m) { var v = m.tvgId || m.tvg_id || m.epgId || m.epg_id || (m.behaviorHints && m.behaviorHints.tvgId); return typeof v === 'string' ? v : ''; }
+    function setAddonChannels(list) {
+        var map = {}, sig = [];
+        (list || []).forEach(function (m) {
+            if (!m || typeof m.id !== 'string' || !m.name || /^iptv:/.test(m.id) || map[m.id]) { return; }
+            map[m.id] = { id: m.id, name: '' + m.name, type: m.type || 'tv', group: '' + (m._group || ''), tvgId: tvgOf(m), logo: m.logo || '', _addon: true };
+            sig.push(m.id + '\u0001' + m.name + '\u0001' + map[m.id].tvgId);
+        });
+        sig = sig.join('\u0002');
+        if (sig === _addonSig) { return; }
+        _addon = map; _addonSig = sig;
+        start();
+    }
+    function addonCount() { return Object.keys(_addon).length; }
+
     // ---- the guides: asked to read, then waited for ----
     var _guides = {};    // url -> { k, state, at, channels, programmes, partial, error, timer }
     var _byList = {};    // playlist id -> its guide's url ('' none)
@@ -236,6 +256,8 @@ var EPG = (function () {
         if (!available() || typeof IPTV === 'undefined' || !IPTV.channels) { return; }
         var byGuide = {}, force = {};
         _byList = {};
+        _addonUrl = addonCount() ? withExtras('', extraGuides(), looseNames()) : '';   // (your addons' channels: your Extra TV guides)
+        if (_addonUrl) { byGuide[_addonUrl] = []; Object.keys(_addon).forEach(function (id) { byGuide[_addonUrl].push.apply(byGuide[_addonUrl], keysOf(_addon[id])); }); if (again === true) { force[_addonUrl] = true; } }
         IPTV.getPlaylists().forEach(function (p) {
             if (p.off) { return; }
             var st = IPTV.status(p.id), url = withExtras(guideUrl(p, st && st.guides), extraGuides(), looseNames());
@@ -296,11 +318,12 @@ var EPG = (function () {
     var _progs = {};     // channel id -> { at, list: [{ start, stop, title, desc }], full (the whole window) }
     var _icons = {};     // channel id -> its guide's logo (for one the playlist gives none: logo)
     var _want = {}, _wantTimer = null, _asking = 0, BATCH = 60, PROG_MS = 30 * 60 * 1000;
-    function channelOf(id) { return (typeof IPTV !== 'undefined' && IPTV.channel) ? IPTV.channel(id) : null; }
-    function guideOf(c) { var url = c && _byList[c._playlistId], g = url && _guides[url]; return (g && g.state === 'ready') ? url : ''; }
+    function channelOf(id) { return (/^iptv:/.test(id || '') && typeof IPTV !== 'undefined' && IPTV.channel ? IPTV.channel(id) : null) || (Object.prototype.hasOwnProperty.call(_addon, id || '') ? _addon[id] : null); }
+    function urlOf(c) { return !c ? '' : c._addon ? _addonUrl : _byList[c._playlistId]; }   // (the guide it's read in: its playlist's, or your extra ones)
+    function guideOf(c) { var url = urlOf(c), g = url && _guides[url]; return (g && g.state === 'ready') ? url : ''; }
     function forget(url) { Object.keys(_progs).forEach(function (id) { if (_progs[id].url === url) { delete _progs[id]; } }); }
     function want(ids) {
-        (ids || []).forEach(function (id) { if (/^iptv:/.test(id || '')) { _want[id] = 1; } });
+        (ids || []).forEach(function (id) { if (/^iptv:/.test(id || '') || Object.prototype.hasOwnProperty.call(_addon, id || '')) { _want[id] = 1; } });
         if (!_wantTimer) { _wantTimer = setTimeout(flush, 50); }
     }
     function nowSec() { return Math.floor(Date.now() / 1000); }
@@ -335,7 +358,7 @@ var EPG = (function () {
         });
     }
     // A playlist's Guide time (IPTV.guideShift, minutes): its programs moved by that many seconds.
-    function shiftOf(c) { return (c && typeof IPTV !== 'undefined' && IPTV.guideShift) ? IPTV.guideShift(c._playlistId) * 60 : 0; }
+    function shiftOf(c) { return (c && !c._addon && typeof IPTV !== 'undefined' && IPTV.guideShift) ? IPTV.guideShift(c._playlistId) * 60 : 0; }
     function ask(url, chans, from, to, max, full) {
         var keys = [], gen = _gen;
         // (programs moved later or earlier: asked for as the guide has them, a window that wide)
@@ -355,7 +378,7 @@ var EPG = (function () {
             var out = {}, icons = (r._icons && typeof r._icons === 'object') ? r._icons : {};
             var unk = [];
             chans.forEach(function (c) {
-                if (_byList[c._playlistId] !== url) { unk.push(c.id); return; }   // (its playlist's guide is another now)
+                if (urlOf(c) !== url) { unk.push(c.id); return; }   // (its playlist's guide is another now)
                 var ks = keysOf(c), rows = null;
                 for (var i = 0; i < ks.length && !rows; i++) { if (Array.isArray(r[ks[i]])) { rows = r[ks[i]]; } }
                 if (!rows && ks.some(function (k) { return cut[k]; })) { unk.push(c.id); return; }   // (cut off: not answered)
@@ -418,10 +441,13 @@ var EPG = (function () {
     // Whether any guide was read with channels in it (the Guide tab shows then), and the channels
     // that have a guide, in the IPTV tab's order.
     function hasAny() {
-        return Object.keys(_byList).some(function (id) { var g = _guides[_byList[id]]; return !!g && g.state === 'ready' && g.channels > 0; });
+        function read(url) { var g = url && _guides[url]; return !!g && g.state === 'ready' && g.channels > 0; }
+        return Object.keys(_byList).some(function (id) { return read(_byList[id]); }) || read(_addonUrl);
     }
-    function guided() {   // (your favorites first)
-        var all = (typeof IPTV !== 'undefined' && IPTV.channels ? IPTV.channels() : []).filter(function (c) { return !!guideOf(c); });
+    // Whether a channel (yours from a playlist, or an addon's Home lists) is one a guide may know.
+    function knows(id) { return /^iptv:/.test(id || '') || Object.prototype.hasOwnProperty.call(_addon, id || ''); }
+    function guided() {   // (your favorites first; your addons' channels after your playlists')
+        var all = (typeof IPTV !== 'undefined' && IPTV.channels ? IPTV.channels() : []).concat(Object.keys(_addon).map(function (id) { return _addon[id]; })).filter(function (c) { return !!guideOf(c); });
         var fav = IPTV.isFavorite ? all.filter(function (c) { return IPTV.isFavorite(c.id); }) : [];
         return fav.concat(all.filter(function (c) { return fav.indexOf(c) === -1; }));
     }
@@ -447,7 +473,7 @@ var EPG = (function () {
     // Diagnostics › TV guide matches: for every channel, the guide's channel it got and what's on
     // it now, or why none. Promise of { rows: [{ c, state, guide, gid, now }], guides: [{ host,
     // state, channels, partial }] }; state: 'ok', 'empty' (in the guide, nothing on now), 'unclear'
-    // (its name is two countries' channels'), 'none' (not in its guide), 'noguide' (its playlist
+    // (its name is two countries' channels'), 'none' (not in its guide), 'noextra' (an addon's channel, no Extra TV guide read), 'noguide' (its playlist
     // has none read), 'failed' (not answered). Never a guide's link (an Xtream one has the login).
     function matchReport() {
         if (!available() || typeof IPTV === 'undefined' || !IPTV.channels) { return Promise.resolve({ rows: [], guides: [] }); }
@@ -455,16 +481,16 @@ var EPG = (function () {
         function host(url) { var u = U.parseUrl(url); return u ? u.host : '?'; }
         function source(url, gid) {   // (an extra guide's channel, "x2:…": that guide's host or epgshare01 file)
             var m = /^x(\d+):/.exec(gid || ''), e = /[#&]extra=([^&]*)/.exec(url);
-            if (!m || !e) { return host(url.split('#')[0]); }
+            if (!m || !e) { var f0 = /epg_ripper_([A-Z0-9_]+)\.xml/.exec(url.split('#')[0]); return f0 ? 'epgshare01 ' + f0[1] : host(url.split('#')[0]); }   // (an extra guide first: your addons' channels' link)
             var x = '';
             try { x = decodeURIComponent(e[1]).split('|')[+m[1] - 1] || ''; } catch (e2) {}
             var f = /epg_ripper_([A-Z0-9_]+)\.xml/.exec(x);
             return f ? 'epgshare01 ' + f[1] : host(x);
         }
-        IPTV.channels().forEach(function (c) {
+        IPTV.channels().concat(Object.keys(_addon).map(function (id) { return _addon[id]; })).forEach(function (c) {
             if (c.guideOnly) { return; }
             var url = guideOf(c);
-            if (!url) { rows.push({ c: c, state: 'noguide' }); return; }
+            if (!url) { rows.push({ c: c, state: c._addon ? 'noextra' : 'noguide' }); return; }
             (byGuide[url] = byGuide[url] || []).push(c);
         });
         Object.keys(byGuide).forEach(function (url) {
@@ -480,7 +506,7 @@ var EPG = (function () {
                         chans.forEach(function (c) {
                             var ks = keysOf(c), hit = '';
                             for (var j = 0; j < ks.length && !hit; j++) { if (ids[ks[j]]) { hit = ks[j]; } }
-                            var row = { c: c, guide: host(url), state: 'none' };
+                            var row = { c: c, guide: host(url.split('#')[0]), state: 'none' };
                             if (hit) {
                                 var l = Array.isArray(r[hit]) ? r[hit] : [];
                                 row.state = l.length ? 'ok' : 'empty'; row.gid = ('' + ids[hit]).replace(/^x\d+:/, ''); row.guide = source(url, ids[hit]); row.now = l.length ? '' + (l[0][2] || '') : '';
@@ -527,6 +553,7 @@ var EPG = (function () {
 
     return {
         generation: function () { return _gen; },   // (changes when the guides do: what was read before isn't theirs)
+        setAddonChannels: setAddonChannels, addonCount: addonCount, knows: knows,
         looseNames: looseNames, setLooseNames: setLooseNames, matchReport: matchReport, extraGuides: extraGuides, setExtraGuides: setExtraGuides, extraCatalog: extraCatalog, withExtras: withExtras, EXTRAS_MAX: EXTRAS_MAX,
         key: key, guideKeys: guideKeys, keysOf: keysOf, countryOf: countryOf, bitsFor: bitsFor, guideUrl: guideUrl, available: available, start: start, reset: reset, reprogram: reprogram, status: status,
         want: want, now: now, schedule: schedule, hasGuide: hasGuide, logo: logo, hasAny: hasAny, guided: guided, range: range, onChange: onChange, hhmm: hhmm, dayTime: dayTime

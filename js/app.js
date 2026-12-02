@@ -285,7 +285,19 @@ var App = (function () {
     function lastChannel() {
         if (typeof Stremio === 'undefined' || typeof IPTV === 'undefined' || (Stremio.getPrefs().startTab !== 'lastch' && Stremio.getPrefs().startTab !== 'lastguide') || (typeof HubPreview !== 'undefined' && HubPreview.fromTile && HubPreview.fromTile())) { return; }
         var last = U.store.get('stremiok.iptv.last', null);
-        if (!last || typeof last.id !== 'string' || !/^iptv:/.test(last.id)) { return; }
+        if (!last || typeof last.id !== 'string') { return; }
+        if (last.addon && !IPTV.owns(last.id)) {   // (an addon's channel: its sources asked of your addons; its IPTV-tab group the row CH+ / CH− go through, when the tab's rows are in)
+            var t = last.type || 'tv';
+            setTimeout(function () {
+                if (Player.inUse() || _current !== 'home' || Views.isModalOpen()) { return; }
+                var z = Views.liveZapGroups ? Views.liveZapGroups(last.id, t) : null, list = z ? z.groups[z.at].list : [], at = -1;
+                list.forEach(function (m, i) { if (m.id === last.id) { at = i; } });
+                var row = at !== -1 ? { list: list.map(function (m) { return { meta: m }; }), idx: at } : null;
+                openLive(t, last.id, { id: last.id, type: t, name: last.name || '', poster: last.poster || last.logo || '', logo: last.logo || '' }, row, { playBest: true });
+            }, 2500);
+            return;
+        }
+        if (!/^iptv:/.test(last.id)) { return; }
         Stremio.iptvLoad().then(function () {
             var c = IPTV.channel(last.id);
             if (!c || Player.inUse() || _current !== 'home' || Views.isModalOpen()) { return; }

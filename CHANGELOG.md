@@ -3,6 +3,28 @@
 What changed in each version of StremioK, newest first. How everything works is in the
 [user guide](docs/USER-GUIDE.md).
 
+## 2.4.20 — 2026-12-02
+New:
+- **TV guides for your addons' live channels** (#43): your *Extra TV guides* (Settings › Content ›
+  IPTV › TV guide) now cover them, matched by name or an addon's tvg-id.
+- **Favorite channel from the player's channel list** (#45): hold OK on a channel there to add it
+  to (or remove it from) your favorites.
+- **Audio files next to an MKV on a USB drive or a WebDAV folder too, and AAC ones** (#40), as on
+  SMB shares.
+- **Start on › Last IPTV / Guide channel** works with an addon's channel too.
+- From GingerJones' [StremioK Fast](https://github.com/GingerJones/StremioKFast), in Settings ›
+  Playback › Seeking & buffering:
+  - **Buffer: Fast (2 s) and Fastest (1 s)**, to play sooner after a jump on a fast connection.
+  - **After a long pause:** buffer while paused and play when ready, play straight on, or reload
+    at the same place (as before, the default); and *go back* up to 10 s first.
+  - **Leave out other subtitle tracks** is set to Never by default on 2019 and newer TVs.
+- **Stage:** no details strip on IPTV, Sports, Radio, Discover and Search; the focused card's
+  details show beside it.
+
+Fixed:
+- **Cinema: the row's name cut off after moving down** (#46), and posters no longer get their name
+  written over their own title art.
+
 ## 2.4.19 — 2026-12-02
 Fixed:
 - **No playback from network shares (SMB) on Tizen 8 since 2.4.17** (#37): StremioK's service

@@ -118,6 +118,8 @@ var PlayerParts = {};
         S.barEl = U.byId('player-bar');
         S.skipEl = U.byId('skip-prompt');
         try { document.addEventListener('visibilitychange', onVisibility, false); } catch (e) {}
+        // (After a long pause › Buffer while paused: back at the TV — any key, the app focused — a long-paused video starts buffering)
+        try { document.addEventListener('keydown', function () { fastPrebuffer(false); }, true); window.addEventListener('focus', function () { fastPrebuffer(false); }, false); } catch (e2) {}
     }
 
     // ---------- StremioK in the background (the TV's Home, another app) ----------
@@ -163,6 +165,7 @@ var PlayerParts = {};
             }
         }
         if (S.isLive) { if (isPaused()) { play_(); } return; }
+        fastPrebuffer(true);   // (Buffer while paused: buffered again while it waits for you)
         if (bg.paused) { showOSD(true); }   // (paused where you left: OK plays on)
     }
     function inBackground() { return !!_bg; }
@@ -389,7 +392,7 @@ var PlayerParts = {};
         }, LIVE_MEASURE_MS);
     }
     // An IPTV channel's TV guide (js/epg.js): { now, next } or null.
-    function guideNow() { return (typeof EPG !== 'undefined' && S.ctx && /^iptv:/.test(S.ctx.id || '')) ? EPG.now(S.ctx.id) : null; }
+    function guideNow() { return (typeof EPG !== 'undefined' && S.ctx && (EPG.knows ? EPG.knows(S.ctx.id) : /^iptv:/.test(S.ctx.id || ''))) ? EPG.now(S.ctx.id) : null; }
     function clock(sec) { var d = U.localDate(sec * 1000); return (d.getHours() < 10 ? '0' : '') + d.getHours() + ':' + (d.getMinutes() < 10 ? '0' : '') + d.getMinutes(); }
     if (typeof EPG !== 'undefined' && EPG.onChange) { EPG.onChange(function () { if (S.active && S.isLive) { renderOSD(); } }); }
     function timeShown() { return P.playerCfg ? P.playerCfg().time : 'ends'; }
@@ -684,7 +687,7 @@ var PlayerParts = {};
         recoReset();
         _prefetchedNext = false; S.playStarted = false; S.playing = false;
         _segments = null; _creditsSec = null; _creditsHandled = false; _segmentsFor = null;
-        S.buffering = false; S.pendingSeek = null; S.lastSeekAt = 0; S.settleFrom = 0; S.avCheckFrom = 0; _seekRecovering = false; _jumpUndone = null; _pausedOnce = false; _pausedSince = 0; _jumpBack = null; _asked = null;
+        S.buffering = false; S.pendingSeek = null; S.lastSeekAt = 0; S.settleFrom = 0; S.avCheckFrom = 0; _seekRecovering = false; _jumpUndone = null; _pausedOnce = false; _pausedSince = 0; _jumpBack = null; _asked = null; _fastPre = null;
         updateHint();
 
         if (stayBehind && S.isLive && ctx.behindOk) { S.behind = true; _onExit = null; behindLook(true); }   // (its way back is to where you are already)
@@ -901,12 +904,14 @@ var PlayerParts = {};
     // A file on a USB drive over 2 GB: through StremioK's service (LocalMedia.openUrl), the
     // only way the 2017 TV's player jumps in one.
     var NET_FILE = /^http:\/\/(localhost|127\.0\.0\.1):\d+\/net\/[0-9a-f]{32}\/f\?/;   // (a network folder's file through the service)
+    var FS_XA = /^http:\/\/(localhost|127\.0\.0\.1):\d+\/fsfile\?[^#]*&xa=1(&|$)/;   // (a USB drive's MKV with an audio file beside it, through the service: #40)
+    function svcFile(u) { return NET_FILE.test(u) || FS_XA.test(u); }
     function opened(url) {
         var u = (typeof LocalMedia !== 'undefined' && LocalMedia.openUrl) ? LocalMedia.openUrl(url, S.ctx && S.ctx.localFile && S.ctx.localFile.size) : url;
         // (a network folder's file through the service, a built-in second subtitle asked for: its track on the link, #37)
         if (S.ctx && S.ctx.localFile && S.ctx._sub2 >= 0 && NET_FILE.test('' + u)) { u = ('' + u).replace(/&sub2=\d+/, '') + '&sub2=' + S.ctx._sub2; }
         // (and its audio tracks in the order wanted, yours first: the TV starts on it, #40)
-        if (S.ctx && S.ctx.localFile && S.ctx._audioOrder && S.ctx._audioOrder.length && NET_FILE.test('' + u)) { u = ('' + u).replace(/&audio=[\d,]+/, '') + '&audio=' + S.ctx._audioOrder.join(','); S.ctx._audioServed = true; }
+        if (S.ctx && S.ctx.localFile && S.ctx._audioOrder && S.ctx._audioOrder.length && svcFile('' + u)) { u = ('' + u).replace(/&audio=[\d,]+/, '') + '&audio=' + S.ctx._audioOrder.join(','); S.ctx._audioServed = true; }
         return u;
     }
     function startAV(url, settle) {
@@ -970,7 +975,9 @@ var PlayerParts = {};
         });
     }
     function drmName(d) { return { clearkey: 'ClearKey', widevine: 'Widevine', playready: 'PlayReady' }[d.sys] || U.t('its DRM'); }
-    var BUFFERS = { more: [8, 10], most: [15, 20] };
+    // (Fast and Fastest: from GingerJones' StremioK Fast, MIT — playing sooner after a jump, for a
+    // fast connection; it may stop to load more often on a slow one)
+    var BUFFERS = { fastest: [1, 1], fast: [2, 2], more: [8, 10], most: [15, 20] };
     // An IPTV channel played straight from its server (not through StremioK's service, which asks with its own)
     function iptvLive(url) { return !!(S.ctx && /^iptv:/.test(S.ctx.id || '') && !(S.ctx.stream && S.ctx.stream._vod) && !/^https?:\/\/(localhost|127\.0\.0\.1)[:\/]/i.test(url || '')); }
     function openAV(url, token) {
@@ -1006,12 +1013,13 @@ var PlayerParts = {};
             avplay.setListener({
                 onbufferingstart: function () {
                     if (!S.active || token !== _playToken) { return; }
-                    S.buffering = true; spinner(true, S.playStarted ? U.t('Buffering…') : undefined);
+                    S.buffering = true; spinner(true, S.playStarted ? U.t('Buffering…') : undefined); fastPreBuffering();
                 },
                 onbufferingcomplete: function () {
                     if (!S.active || token !== _playToken) { return; }
                     S.buffering = false; spinner(false);
                     if (S.pendingSeek != null) { var pt = S.pendingSeek; S.pendingSeek = null; doAVSeek(pt, 0); }
+                    fastPreDone();
                 },
                 onstreamcompleted: function () {
                     if (!S.active || token !== _playToken) { return; }
@@ -1454,10 +1462,81 @@ var PlayerParts = {};
     // 6 TV): so it's set again at the paused place first (a jump to where it is), and plays on from
     // there. A short pause: as it is.
     var LONG_PAUSE_MS = 20000;
+    // ---------- After a long pause (Settings › Playback › Seeking & buffering) ----------
+    // From GingerJones' StremioK Fast (MIT). Setting it again at the paused place (above:
+    // 'same', the default) empties what the TV had, so it buffers as you press play. The choices:
+    // - Buffer while paused ('buffer'): as soon as you're back — any key, the app focused, back
+    //   from the background — it's set again at the paused place while still paused, so the TV
+    //   fills up first. Play waits (still paused) until that's done; play again plays at once.
+    // - Play straight on ('on'): from what the TV has, no jump.
+    // Any of them can go back a few seconds first (After a long pause, go back: 0–10 s).
+    var _fastPre = null;   // { tok, state: 'buffering' | 'ready', at, start, saw, wantPlay, from, to }
+    // Where to play from after a long pause: longBack seconds before where it was paused (a
+    // second buffering after another long wait counts from the same pause, not again further back).
+    function fastBackTarget() {
+        var back = +P.playerCfg().longBack || 0, p = _fastPre;
+        var from = (p && p.tok === _playToken && p.to != null && Math.abs(S.cur - p.to) < 0.5) ? p.from : S.cur;
+        return { from: from, to: Math.max(0, from - back), back: back };
+    }
+    function fastPrebuffer(force, wantPlay) {
+        if (!P.playerCfg || P.playerCfg().longPause !== 'buffer') { return false; }
+        if (!useAV || !S.active || S.isLive || S.behind || !S.playStarted || !isPaused() || !(S.cur > 0)) { return false; }
+        if (!force && !(_pausedSince && Date.now() - _pausedSince >= LONG_PAUSE_MS)) { return false; }
+        var p = _fastPre;
+        if (p && p.tok === _playToken && (p.state === 'buffering' || Date.now() - p.at < LONG_PAUSE_MS)) {
+            if (wantPlay) { p.wantPlay = true; }
+            return true;   // (under way, or done a moment ago)
+        }
+        var bt = fastBackTarget();
+        var job = _fastPre = { tok: _playToken, state: 'buffering', at: Date.now(), start: Date.now(), saw: false, wantPlay: !!wantPlay, from: bt.from, to: bt.to };
+        U.log('player', 'Long pause: buffering at ' + U.fmtTime(bt.to) + (bt.back ? ' (' + bt.back + ' s back)' : '') + ' while paused');
+        S.cur = bt.to;
+        _asked = { to: bt.to, at: Date.now() };   // (a jump asked for: not taken back)
+        renderOSD();
+        var acked = false;
+        function onAck() {
+            if (acked) { return; }
+            acked = true;
+            // (no buffering reported soon after: it has what it needs)
+            setTimeout(function () { if (_fastPre === job && job.state === 'buffering' && !job.saw && !S.buffering) { fastPreDone(); } }, 1500);
+        }
+        try { avplay.seekTo(Math.floor(bt.to * 1000), onAck, onAck); } catch (e) { onAck(); }
+        setTimeout(function () { if (_fastPre === job && job.state === 'buffering') { U.log('player', 'Long pause: still buffering after 20 s, going on'); fastPreDone(true); } }, 20000);
+        return true;
+    }
+    function fastPreBuffering() { if (_fastPre && _fastPre.state === 'buffering') { _fastPre.saw = true; } }
+    function fastPreDone(force) {
+        var job = _fastPre;
+        if (!job || job.state !== 'buffering' || job.tok !== _playToken || (S.buffering && !force)) { return; }
+        job.state = 'ready'; job.at = Date.now();
+        U.log('player', 'Long pause: ready to play after ' + (Date.now() - job.start) + ' ms' + (job.saw ? '' : ' (nothing to buffer)'));
+        if (job.wantPlay) { job.wantPlay = false; if (S.active && isPaused()) { spinner(false); play_(); } }
+        else if (S.active && !S.buffering) { spinner(false); }
+    }
+    // From play_: 'wait' keeps it paused for now (it plays once ready: fastPreDone).
+    function fastLongPause() {
+        var cfg = P.playerCfg ? P.playerCfg() : {}, mode = cfg.longPause || 'same', p = _fastPre;
+        if (mode === 'buffer') {
+            if (p && p.tok === _playToken) {
+                if (p.state === 'ready') { _fastPre = null; return; }                    // (buffered while paused: plays at once)
+                if (p.wantPlay) { _fastPre = null; U.log('player', 'Long pause: played before it was ready (asked twice)'); return; }
+            }
+            if (fastPrebuffer(true, true)) { spinner(true, U.t('Buffering…')); return 'wait'; }
+            return;
+        }
+        var bt = fastBackTarget();
+        if (mode === 'on' && !bt.back) { U.log('player', 'Long pause: playing straight on from ' + U.fmtTime(S.cur)); return; }
+        if (mode !== 'on' && !bt.back) { doAVSeek(S.cur, 0); return; }   // (StremioK's own)
+        S.cur = bt.to;
+        _asked = { to: bt.to, at: Date.now() };   // (a jump asked for: not taken back)
+        U.log('player', 'Long pause: ' + bt.back + ' s back to ' + U.fmtTime(bt.to));
+        doAVSeek(bt.to, 0);
+        renderOSD();
+    }
     function play_() {
         if (useAV) {
             if (!S.playing && userPaused()) { _openedAt = Date.now(); setTimeout(startCheck, startMs() + 500); }   // (paused before it had played a second: its time to start, again from here)
-            if (_pausedSince && Date.now() - _pausedSince >= LONG_PAUSE_MS && !S.isLive && S.cur > 0) { doAVSeek(S.cur, 0); }
+            if (_pausedSince && Date.now() - _pausedSince >= LONG_PAUSE_MS && !S.isLive && S.cur > 0) { if (fastLongPause() === 'wait') { return; } }
             _pausedSince = 0;
             try { avplay.play(); } catch (e) {}
             if ((S.speed || 1) !== 1) { applySpeed(true); }   // (the TV's player can go back to 1× after a pause)
@@ -1596,7 +1675,7 @@ var PlayerParts = {};
     // plays a file's first track whatever it flags, #40)
     function audioWanted(ctx) {
         var c = P.getAudioCfg ? P.getAudioCfg() : {};
-        return !!(c.lang && c.lang !== 'default' && !ctx._audioOrder && useAV && maybeMkv(ctx) && netSub2(ctx));
+        return !!(c.lang && c.lang !== 'default' && !ctx._audioOrder && useAV && maybeMkv(ctx) && (netSub2(ctx) || audioSvc(ctx)));
     }
     function sub2Before(ctx, then) {
         if (!sub2Wanted(ctx) && !audioWanted(ctx)) { then(); return; }
@@ -1701,6 +1780,7 @@ var PlayerParts = {};
     // (a network folder's file plays through the service already, /net/<ticket>/f?p=…: its address
     // with &sub2=, opened again there — a share's (SMB) MKV; others answer with no text)
     // (its own address — smb://… — is turned into the service's when it's opened: opened)
+    function audioSvc(ctx) { return !!(ctx && ctx.localFile && useAV && !S.isLive && FS_XA.test('' + opened(ctx.url || ''))); }   // (its audio order on the link too: #40)
     function netSub2(ctx) { return !!(ctx && ctx.localFile && useAV && !S.isLive && NET_FILE.test('' + opened(ctx.url || ''))); }
     P.canSub2 = function () { return canDelay(S.ctx) || netSub2(S.ctx); };
     P.sub2Open = function (i) {
@@ -1729,7 +1809,7 @@ var PlayerParts = {};
     P.audioReopen = function (index) {
         var ctx = S.ctx, mi = S.mi;
         if (!ctx || !useAV || S.isLive || !mi || mi.container !== 'mkv' || !mi.audio || mi.audio.length < 2) { return false; }
-        var net = netSub2(ctx), relay = !!(ctx._relay && ctx._relayFor === ctx.url && /\/live\/[0-9a-f]{32}\/f$/.test('' + ctx._relay));
+        var net = netSub2(ctx) || audioSvc(ctx), relay = !!(ctx._relay && ctx._relayFor === ctx.url && /\/live\/[0-9a-f]{32}\/f$/.test('' + ctx._relay));
         if (!net && !relay) { return false; }
         var tracks = P.getAudioTracks ? P.getAudioTracks() : [], own = P.fileTracks ? P.fileTracks('audio', tracks) : null, k = -1;
         for (var i = 0; i < tracks.length; i++) { if (tracks[i].index === index) { k = i; break; } }

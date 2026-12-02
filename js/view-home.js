@@ -204,6 +204,18 @@
         return catsForTab(kind === 'all' || !kind ? 'tv' : kind).filter(function (c) { return !c._liveFavs && c.metas && c.metas.length && !(typeof IPTV !== 'undefined' && IPTV.owns(c.metas[0] && c.metas[0].id)); });   // (your favorites: the browser's own ★ group)
     };
     var _homeCatalogs = null;   // [{name,type,metas}] — fetched once per session, filtered per tab
+    // (#43) Your addons' live channels Home lists (the IPTV, Sports and Radio tabs' rows, and your
+    // favorite ones) told to the TV guide, which matches them in your Extra TV guides (js/epg.js).
+    function guideAddonChannels() {
+        if (typeof EPG === 'undefined' || !EPG.setAddonChannels || typeof IPTV === 'undefined') { return; }
+        var out = [];
+        (_homeCatalogs || []).forEach(function (c) {
+            if (LIVE_ORDER[tabOf(c)] === undefined || !c.metas || !c.metas.length || IPTV.owns(c.metas[0] && c.metas[0].id)) { return; }
+            c.metas.forEach(function (m) { if (m && m.id && !IPTV.owns(m.id)) { out.push(Object.assign({}, m, { _group: c.name })); } });
+        });
+        (IPTV.liveFavMetas ? IPTV.liveFavMetas(['tv', 'sport', 'radio']) : []).forEach(function (m) { if (m && m.id && !IPTV.owns(m.id)) { out.push(m); } });
+        EPG.setAddonChannels(out);
+    }
     var _homeTab = null;        // active tab key
     var _homeDirty = false;     // set when Continue Watching / poster / addons changed
     // Picking a tab (or opening the app) puts focus on the tab's first title. 'new' for the
@@ -318,11 +330,13 @@
         if (!c || c.sig !== sig || !c.cats || !c.cats.length) { return false; }
         var snap = c.cats;
         _homeCatalogs = snap;
+        guideAddonChannels();
         _homeLoadedAt = 0;   // shown now, refreshed right away in the background
         if (U.bigStore) {
             U.bigStore.get(HOME_CACHE_KEY).then(function (full) {   // (the whole, unless fresh rows came first)
                 if (!full || full.sig !== sig || !full.cats || !full.cats.length || _homeCatalogs !== snap) { return; }
                 _homeCatalogs = full.cats;
+                guideAddonChannels();
                 _homeDirty = true;   // (the rows built from the snapshot: rebuilt)
                 if (_current() === scr('home') && !isModalOpen() && !_moving && !Player.isActive()) { renderHome(); } else { _homeDirty = true; }
             });
@@ -1382,7 +1396,7 @@
         s.appendChild(buildTopMenu(_homeTab));
         // The focused title's details, between the top menu and the rows (#home-info); Modern's
         // title tabs: large, over the backdrop (hero).
-        var info = U.el('div', 'home-info' + (hero ? ' hero' : ''));
+        var info = U.el('div', 'home-info' + (hero ? ' hero' : '') + (/^(tv|radio|sport)$/.test(_homeTab) ? ' live-info' : ''));   // (live-info: Stage leaves it out, its panel says it)
         info.appendChild(U.el('div', 'home-info-title'));
         info.appendChild(U.el('div', 'home-info-meta'));
         info.appendChild(U.el('div', 'home-info-desc'));
@@ -1526,7 +1540,7 @@
     function fillInfoBox(box, m) {
         if (!box) { return; }
         m = m || {};
-        if (!m.logo && /^iptv:/.test(m.id || '') && typeof EPG !== 'undefined' && EPG.logo && EPG.logo(m.id)) { m = Object.assign({}, m, { logo: EPG.logo(m.id) }); }   // (a channel: its guide's logo)
+        if (!m.logo && typeof EPG !== 'undefined' && (EPG.knows ? EPG.knows(m.id) : /^iptv:/.test(m.id || '')) && EPG.logo && EPG.logo(m.id)) { m = Object.assign({}, m, { logo: EPG.logo(m.id) }); }   // (a channel: its guide's logo)
         var bits = [];
         if (m.releaseInfo) { bits.push(m.releaseInfo); } else if (m.year) { bits.push('' + m.year); }
         if (m.runtime) { bits.push(m.runtime); }
@@ -1553,7 +1567,7 @@
             t.textContent = name;
         }
         var desc = m.description || '';
-        var g = /^iptv:/.test(m.id || '') && typeof EPG !== 'undefined' ? EPG.now(m.id) : null;   // a channel: what's on, from its TV guide
+        var g = typeof EPG !== 'undefined' && (EPG.knows ? EPG.knows(m.id) : /^iptv:/.test(m.id || '')) ? EPG.now(m.id) : null;   // a channel: what's on, from its TV guide
         if (g && g.now) {
             bits = [U.t('Now') + '  ' + EPG.hhmm(g.now.start) + '–' + EPG.hhmm(g.now.stop) + '   ' + g.now.title];
             desc = (g.now.desc ? g.now.desc + '   ' : '') + (g.next ? U.t('Next') + '  ' + EPG.hhmm(g.next.start) + '   ' + g.next.title : '');
@@ -1578,7 +1592,7 @@
         var _hadGuide = false;
         EPG.onChange(function () {
             var n = Focus.current();
-            if (n && n.__meta && /^iptv:/.test(n.__meta.id || '') && scr('home').contains(n)) { fillHomeInfo(n.__meta); }
+            if (n && n.__meta && (EPG.knows ? EPG.knows(n.__meta.id) : /^iptv:/.test(n.__meta.id || '')) && scr('home').contains(n)) { fillHomeInfo(n.__meta); }
             // a guide read (or gone): the Guide tab comes (or goes) in the menu, at once
             var has = hasGuide();
             if (has !== _hadGuide) {
@@ -1610,7 +1624,7 @@
     // scrolled so poster and panel both show. Only sideways rows: not Watching's grid.
     function rowOfCard(node) {
         var sc = node && node.parentNode;
-        if (!sc || !/row-scroller/.test(sc.className || '') || !scr('home').contains(sc)) { return null; }
+        if (!sc || !/row-scroller/.test(sc.className || '') || !(scr('home').contains(sc) || scr('search').contains(sc))) { return null; }   // (Search's rows too)
         return { sc: sc, row: sc.parentNode };
     }
     function rowCount(row, node, sc) {
@@ -1622,10 +1636,38 @@
     }
     var _stage = null;
     function stageGone() { if (_stage && _stage.parentNode) { _stage.parentNode.removeChild(_stage); } _stage = null; }
-    function stagePanel(node, sc) {
-        stageGone();
-        var m = node.__meta, p = U.el('div', 'stage-panel' + (/landscape/.test(node.className) ? ' landscape' : ''));
+    // The panel's contents (also Discover's, floating beside the focused poster: view-discover.js)
+    // A Continue Watching card's __meta is its status (_id, _ep, the "Resume at…" line as its
+    // description): that line first, the title's own details from its page's lookup.
+    function stagePanelEl(node, extra) {
+        var m = node.__meta || {}, cw = !!m._id && !m.id;
+        var p = U.el('div', 'stage-panel' + (/landscape/.test(node.className) ? ' landscape' : '') + (extra ? ' ' + extra : ''));
+        var status = cw ? [m._ep && (m.name || '').indexOf(m._ep) === -1 ? m._ep : '', m.description].filter(Boolean).join('   ·   ') : '';   // (the code once: a series' entry is often named with it)
+        drawStagePanel(p, cw ? { name: m.name } : m, status);
+        // (thin details — a search's, Continue Watching's, the Library's: the rest from the title's
+        // details, cached, once focus rests on it; moved on meanwhile: nothing)
+        var type = node.__kind, id = cw ? m._id : m.id;
+        // (an addon's channel saved as a favorite keeps only its name and logo: the rest from its
+        // addon, as its page has it — a playlist's own channels have theirs from the guide)
+        var addonLive = /^(tv|channel|radio|events?|sport)$/i.test(type || '') && typeof IPTV !== 'undefined' && IPTV.owns && !IPTV.owns(id || '');
+        if ((type === 'movie' || type === 'series' || addonLive) && id && (cw || !m.description)) {
+            setTimeout(function () {
+                if (!p.parentNode || Focus.current() !== node) { return; }
+                Stremio.getMeta(type, id).then(function (full) {
+                    if (!full || !p.parentNode || Focus.current() !== node) { return; }
+                    var both = Object.assign({}, full);
+                    if (!cw) { Object.keys(m).forEach(function (k) { var v = m[k]; if (v && !(v.length === 0)) { both[k] = v; } }); }   // (the catalog's own where it has them)
+                    else if (m.name) { both.name = m.name; }
+                    drawStagePanel(p, both, status);
+                }, function () {});
+            }, 300);
+        }
+        return p;
+    }
+    function drawStagePanel(p, m, status) {
+        U.clear(p);
         p.appendChild(U.el('div', 'sp-title', m.name || m.title || ''));
+        if (status) { p.appendChild(U.el('div', 'sp-status', status)); }
         var genres = m.genres || m.genre || [];
         var line = U.el('div', 'sp-meta', [m.releaseInfo || m.year || '', genres.slice ? genres.slice(0, 3).join(', ') : '', m.runtime || ''].filter(Boolean).join('   ·   '));
         if (m.imdbRating) {
@@ -1637,6 +1679,11 @@
         if (m.description) { p.appendChild(U.el('div', 'sp-desc', String(m.description))); }
         var cast = (m.cast || []).slice ? (m.cast || []).slice(0, 4).map(function (x) { return typeof x === 'string' ? x : (x && x.name) || ''; }).filter(Boolean) : [];
         if (cast.length) { p.appendChild(U.el('div', 'sp-cast', cast.join(', '))); }
+    }
+    V.stagePanelEl = stagePanelEl;
+    function stagePanel(node, sc) {
+        stageGone();
+        var p = stagePanelEl(node);
         var kids = sc.children, at = Array.prototype.indexOf.call(kids, node);
         sc.insertBefore(p, kids[at + 1] || null);
         _stage = p;
@@ -1652,6 +1699,18 @@
             } catch (e) {}
         }, 0);
     }
+    // A grid (Discover's) can't make room in line: the panel floats over the
+    // next cards, right of the focused one, or left of it where it would pass the right edge.
+    function stageFloat(node, grid) {
+        var p = stagePanelEl(node, 'sp-float');
+        grid.appendChild(p);
+        var gap = 18, x = node.offsetLeft + node.offsetWidth + gap;
+        if (x + p.offsetWidth > grid.clientWidth - 20) { x = Math.max(0, node.offsetLeft - gap - p.offsetWidth); }
+        p.style.left = x + 'px';
+        p.style.top = node.offsetTop + 'px';
+        return p;
+    }
+    V.stageFloat = stageFloat;
     function stageFocus(node) {
         var look = U.lookName ? U.lookName() : '';
         var isCard = node && node.__meta && /(^|\s)card(\s|$)/.test(node.className || ''), r = isCard ? rowOfCard(node) : null;
@@ -1785,6 +1844,7 @@
             });
             U.settleAll(tasks, 3).then(function () {
                 _homeCatalogs = splitOtherCatalogs(acc).filter(function (c) { return c.loading || (c.metas && c.metas.length); });
+                guideAddonChannels();
                 done();
                 var want = _wantTab;
                 _wantTab = null;
@@ -1932,9 +1992,12 @@
     // Still a .row with a .row-title (the card's grandparent), so cardKey / findCard find
     // a card again after a rebuild.
     function buildGrid(title, cards) {
-        var row = U.el('div', 'row grid-row');
+        // (Look › Stage: a sideways row, as every other, so the focused card's details fit in line
+        // beside it and the next cards move along — over a grid they'd hide them)
+        var side = !!(U.lookName && U.lookName() === 'stage');
+        var row = U.el('div', side ? 'row' : 'row grid-row');
         row.appendChild(U.el('div', 'row-title', title));
-        var grid = U.el('div', 'card-grid');
+        var grid = U.el('div', side ? 'row-scroller' : 'card-grid');
         cards.forEach(function (c) { grid.appendChild(c); });
         row.appendChild(grid);
         return row;
