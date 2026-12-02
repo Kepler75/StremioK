@@ -230,7 +230,9 @@
     function secondSummary() {
         var want = getSubCfg().second;
         if (!_cues2 || !want || want === 'off' || langKey(want) === mainKey()) { return ''; }
-        return langName(langKey(want)) + (/^emb:/.test(_sub2Label) ? '  ' + U.t('(built-in)') : '');
+        if (/^emb:/.test(_sub2Label)) { return langName(langKey(want)) + '  ' + U.t('(built-in)'); }
+        var t = _subTracks.filter(function (x) { return x.url === _sub2Label; })[0];   // (#37: which copy — "Next to the file", an addon's)
+        return langName(langKey(want)) + (t && t._addon ? '  ·  ' + t._addon + (t._file ? '  ·  ' + t._file : '') : '');
     }
 
     // ---------- subtitles ----------
@@ -693,6 +695,18 @@
         });
         return best;
     }
+    // The copy picked in Green › Second subtitle (#37), when it's in the language wanted and still
+    // there: { url } (an addon's or a file next to the video) or { emb } (the file's own track);
+    // null: the first addon track, else the file's own (startSecond). Kept with the playback
+    // (ctx._sub2Pick), through another source of the same title as long as it's there.
+    function sub2Pick(want, mi) {
+        var p = S.ctx && S.ctx._sub2Pick;
+        if (!p || !want || langKey(p.lang) !== langKey(want)) { return null; }
+        if (p.url) { return _subTracks.some(function (t) { return t.url === p.url; }) ? p : null; }
+        mi = mi || S.mi;
+        var t = mi && mi.container === 'mkv' && (mi.subs || [])[p.emb];
+        return (t && t.text !== false && P.canSub2 && P.canSub2() && langMatches(langKey(want), t.lang || '')) ? p : null;
+    }
     // Has the file text tracks a second subtitle can come from (#37: the menu offers it then too)?
     function fileSub2Any() {
         var mi = S.mi;
@@ -701,7 +715,8 @@
     // (the file opened through the service anyway, its other subtitle tracks left out: the second
     // subtitle's track asked for in the same go — no addon track in that language known yet)
     P.sub2For = function (mi) {
-        var want = getSubCfg().second;
+        var want = getSubCfg().second, pick = sub2Pick(want, mi);
+        if (pick) { return pick.emb >= 0 ? pick.emb : -1; }
         if (!want || want === 'off' || _subTracks.some(function (t) { return t.url && langMatches(want, t.lang); })) { return -1; }
         return fileSub2(want, mi);
     };
@@ -738,9 +753,11 @@
     function startSecond() {
         var want = getSubCfg().second;
         if (!want || want === 'off') { secondOff(); return; }
-        var track = _subTracks.filter(function (t) { return t.url && langMatches(want, t.lang); })[0];
+        var pick = sub2Pick(want);
+        var track = pick ? (pick.url ? _subTracks.filter(function (t) { return t.url === pick.url; })[0] : null)
+            : _subTracks.filter(function (t) { return t.url && langMatches(want, t.lang); })[0];
         if (!track) {
-            var i = fileSub2(want);
+            var i = pick ? pick.emb : fileSub2(want);
             if (i < 0) { secondOff(); return; }
             if (!S.playing) { setTimeout(function () { if (S.active) { startSecond(); } }, 1500); return; }   // (opened again only once it plays: not in the middle of its start)
             if (_sub2Label === 'emb:' + i && _sub2Poll) { return; }
@@ -799,13 +816,53 @@
         }
         var items = [{ label: U.t('Off'), sel: cur === 'off', run: function () { var c = getSubCfg(); c.second = 'off'; setSubCfg(c); secondOff(); popMenu(); } }];
         keys.forEach(function (k) {
-            items.push({ label: langName(k), sel: langKey(cur) === k, run: function () {
-                var c = getSubCfg(); c.second = /^[a-z]{2,3}$/.test(k) ? k : 'off'; setSubCfg(c); secondOff(); startSecond(); popMenu();
-            } });
+            var opts = sub2Options(k);
+            items.push({ label: langName(k), sel: langKey(cur) === k,
+                detail: opts.length > 1 ? U.tn(opts.length, '{n} option', '{n} options') : undefined,
+                run: function () {
+                    if (opts.length > 1) { pushMenu(secondTracksMenu(k)); return; }   // (#37: which copy — built into the file, next to it, an addon's)
+                    var c = getSubCfg(); c.second = /^[a-z]{2,3}$/.test(k) ? k : 'off'; setSubCfg(c);
+                    if (S.ctx) { delete S.ctx._sub2Pick; }
+                    secondOff(); startSecond(); popMenu();
+                } });
         });
         var idx = 0;
         items.forEach(function (it, i) { if (it.sel) { idx = i; } });
         return { title: U.t('Second subtitle (at the top)'), items: items, idx: idx };
+    }
+    // A language's copies for the second subtitle (#37): the file's own text tracks first (read by
+    // StremioK's service), then each addon's or file next to the video, as the main menu lists them.
+    function sub2Options(k) {
+        var out = [];
+        if (P.canSub2 && P.canSub2() && S.mi && S.mi.container === 'mkv') {
+            (S.mi.subs || []).forEach(function (t, i) { if (t.text !== false && !t.forced && langKey(t.lang || '') === k) { out.push({ emb: i, t: t }); } });
+        }
+        _subTracks.forEach(function (t) { if (t.url && langKey(t.lang) === k) { out.push({ track: t }); } });
+        return out;
+    }
+    function secondTracksMenu(k) {
+        var idx = 0, nAddon = 0, nEmb = 0, opts = sub2Options(k), cur = getSubCfg().second;
+        var items = opts.map(function (o, j) {
+            var on = langKey(cur) === k && (o.track ? _sub2Label === o.track.url : _sub2Label === 'emb:' + o.emb);
+            if (on) { idx = j; }
+            var label;
+            if (o.track) {
+                var t = o.track;
+                nAddon++;
+                label = t._file ? t._addon + '  ·  ' + t._file : (t._addon || U.t('Source')) + '  ·  ' + U.t('option {n}', { n: nAddon });
+            } else {
+                nEmb++;
+                var name = o.t.name ? ('' + o.t.name).slice(0, 60) : '';
+                label = U.t('Built into the file') + '  ·  ' + (name || U.t('track {n}', { n: o.emb + 1 }));
+            }
+            return { label: label, sel: on, run: function () {
+                var c = getSubCfg(); c.second = /^[a-z]{2,3}$/.test(k) ? k : 'off'; setSubCfg(c);
+                if (S.ctx) { S.ctx._sub2Pick = o.track ? { lang: k, url: o.track.url } : { lang: k, emb: o.emb }; }
+                secondOff(); startSecond();
+                if (menuOpen()) { replaceTop(secondTracksMenu(k)); }
+            } };
+        });
+        return { title: U.t('Second subtitle: {language}', { language: langName(k) }), items: items, idx: idx };
     }
 
     function subsOff() {

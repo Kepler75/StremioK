@@ -105,7 +105,7 @@ them, ↻ to download one again, and OK on one for *Rename*, *Turn off* /
 | *Stalker films and series* | **Kept 10 minutes**, Kept 5 minutes, Off | How long a portal's row, category or search is kept. |
 | *Channel list ›* *Merge duplicate channels* | **Off**, On: each copy a source, On: the best copy at once | One tile per channel listed twice or more: copies as sources, best first, or the best at once (the next if it fails). |
 | *Channel list ›* *Countries first* | **None**, your list | These countries' (UK, US…) or first words' (VIP) groups first. |
-| *Channel list ›* *Hide channels with these words* | **None**, your list | Left out when its name or group has one; adult words suggested. |
+| *Channel list ›* *Hide channels with these words* | **None**, your list | Left out when its name or group has one (your addons' channels too); adult words suggested. |
 | *TV guide ›* *Extra TV guides* | **None**, epgshare01's by country, a link | Up to 6, for channels your playlists' guides leave empty. |
 | *TV guide ›* *TV guide names* | **As written**, Also other forms | Other forms: "Canal Telefé (Argentina)" is Telefe; a tag like "ENT\|" is left out. |
 

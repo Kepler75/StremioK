@@ -1443,6 +1443,7 @@ I18N.add("ar", {
     "Second subtitle": "الترجمة الثانية",
     "Second subtitle (at the top)": "الترجمة الثانية (في الأعلى)",
     "Second subtitle:": "الترجمة الثانية:",
+    "Second subtitle: {language}": "الترجمة الثانية: {language}",
     "See all": "عرض الكل",
     "See-through box": "مربع شفاف",
     "Seeders (high to low)": "المصادر النشطة (من الأعلى إلى الأدنى)",

@@ -15,6 +15,6 @@ var Views = (function (V) {
         renderSearch: V.renderSearch, searchFor: function (q) { V.searchFor(q); }, renderDiscover: V.renderDiscover, renderEntry: V.renderEntry, backInDetail: V.backInDetail,
         homeDirty: V.homeDirty, watchedChanged: V.watchedChanged, refreshHomeIfStale: V.refreshHomeIfStale, alertNewEpisodes: V.alertNewEpisodes, checkVersion: V.checkVersion, previewTiles: V.previewTiles, withShowInfo: V.withShowInfo,
         isModalOpen: V.isModalOpen, closeModal: V.closeModal, confirm: V.confirm, moveKey: V.moveKey, playKey: V.playKey, availableTabs: V.availableTabs,
-        menuItems: V.menuItems, menuOrder: V.menuOrder, moveMenuItem: V.moveMenuItem
+        liveZapGroups: V.liveZapGroups, menuItems: V.menuItems, menuOrder: V.menuOrder, moveMenuItem: V.moveMenuItem
     };
 })(ViewParts);

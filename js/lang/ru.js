@@ -1443,6 +1443,7 @@ I18N.add("ru", {
     "Second subtitle": "Вторые субтитры",
     "Second subtitle (at the top)": "Вторые субтитры (вверху)",
     "Second subtitle:": "Вторые субтитры:",
+    "Second subtitle: {language}": "Вторые субтитры: {language}",
     "See all": "Показать все",
     "See-through box": "Полупрозрачная подложка",
     "Seeders (high to low)": "Сиды (по убыванию)",

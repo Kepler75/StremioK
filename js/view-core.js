@@ -1004,6 +1004,9 @@ var ViewParts = {};
             guideOnCard(c, meta.id);
             c.__onlongpress = function () { liveSchedule(meta, c); };
         }
+        else if (typeof IPTV !== 'undefined' && typeof EPG !== 'undefined' && /^(tv|radio|sport|sports|channel)$/i.test('' + kind) && meta.id) {   // an addon's channel (#43): Watch now, favorites
+            c.__onlongpress = function () { liveSchedule(meta, c); };
+        }
         function isLive() {
             var t = titleType(meta.type || fallbackType);
             // (an "anime" or "other" item: a title whatever its id; a debrid library's download, an
@@ -1139,7 +1142,7 @@ var ViewParts = {};
                 if (v === 'play') { card.__onselect(); return; }
                 if (v === 'find') { var home = scr('home'); V.findInAddons(onNow, function () { return !/\bhidden\b/.test(home.className); }); return; }
                 if (v === 'fav') {
-                    IPTV.setFavorite(meta.id, !fav);
+                    IPTV.setFavorite(meta.id, !fav, meta);   // (an addon's channel: kept with its name and logo)
                     U.toast(fav ? U.t('Removed from favorites') : U.t('Added to favorites: ★ Favorites, first on the IPTV tab'), 3000);
                     refreshAddonRows('local:iptv');
                     return;

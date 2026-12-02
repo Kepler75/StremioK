@@ -1443,6 +1443,7 @@ I18N.add("fi", {
     "Second subtitle": "Toinen tekstitys",
     "Second subtitle (at the top)": "Toinen tekstitys (ylhäällä)",
     "Second subtitle:": "Toinen tekstitys:",
+    "Second subtitle: {language}": "Toinen tekstitys: {language}",
     "See all": "Näytä kaikki",
     "See-through box": "Läpikuultava laatikko",
     "Seeders (high to low)": "Jakajat (eniten ensin)",

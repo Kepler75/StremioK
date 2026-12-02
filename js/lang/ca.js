@@ -1443,6 +1443,7 @@ I18N.add("ca", {
     "Second subtitle": "Segon subtítol",
     "Second subtitle (at the top)": "Segon subtítol (a dalt)",
     "Second subtitle:": "Segon subtítol:",
+    "Second subtitle: {language}": "Segon subtítol: {language}",
     "See all": "Mostra-ho tot",
     "See-through box": "Quadre translúcid",
     "Seeders (high to low)": "Seeders (de més a menys)",

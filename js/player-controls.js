@@ -1027,7 +1027,8 @@
     function fileTrackNote(t) {
         if (!t) { return ''; }
         var bits = [];
-        if (t.name) { bits.push('“' + t.name + '”'); }
+        if (t.sidecar) { bits.push(U.t('Next to the file')); }   // (an audio file beside the video, played as its own track: #40)
+        else if (t.name) { bits.push('“' + t.name + '”'); }
         if (t.forced && !/forced/i.test(t.name || '')) { bits.push(U.t('forced')); }
         if (t.commentary && !/commentary/i.test(t.name || '')) { bits.push(U.t('commentary')); }
         if (t.hi && !/\bSDH\b/i.test(t.name || '')) { bits.push('SDH'); }
@@ -1228,7 +1229,13 @@
     // As many as fit, though (d.rows: measured once drawn, at any zoom: from 120% up, 9 ran past
     // the screen's bottom, over its own hint).
     var CHL_ROWS = 9, _chl = null, _chlHooked = false;   // _chl: { el, groups, g, idx, top, rows }
-    function canChannels() { return !!(S.ctx && S.ctx.zapList && typeof IPTV !== 'undefined' && IPTV.zapGroups && IPTV.channel && IPTV.channel(S.ctx.id)); }
+    // (your playlists' channel: IPTV.zapGroups; an addon's, #43: the IPTV tab's groups holding it)
+    function liveGroups() {
+        if (!S.ctx || !S.ctx.zapList) { return null; }
+        if (typeof IPTV !== 'undefined' && IPTV.zapGroups && IPTV.channel && IPTV.channel(S.ctx.id)) { return IPTV.zapGroups(S.ctx.id); }
+        return typeof Views !== 'undefined' && Views.liveZapGroups ? Views.liveZapGroups(S.ctx.id, S.ctx.type) : null;
+    }
+    function canChannels() { var z = liveGroups(); return !!(z && z.groups && z.groups.length); }
     function chlEl() {
         var el = U.byId('channel-list');
         if (!el) { el = U.el('div', 'hidden'); el.id = 'channel-list'; var host = S.subMenuEl && S.subMenuEl.parentNode; (host || document.body).appendChild(el); }
@@ -1240,8 +1247,8 @@
         return 0;
     }
     function openChannels() {
-        var z = canChannels() ? IPTV.zapGroups(S.ctx.id) : null;
-        if (!z) { return; }
+        var z = liveGroups();
+        if (!z || !z.groups || !z.groups.length) { return; }
         if (_barOpen) { closeBar(); }
         _chl = { el: chlEl(), groups: z.groups, g: z.at, idx: chlAt(z.groups[z.at].list), top: 0 };
         if (!_chlHooked && typeof EPG !== 'undefined' && EPG.onChange) {
@@ -1460,6 +1467,6 @@
     P.rootMenu = rootMenu;
     P.closeControls = closeControls; P.showSkip = showSkip; P.skipTick = skipTick; P.renderScrub = renderScrub; P.topMenu = topMenu;
     P.closeMenu = closeMenu; P.pushMenu = pushMenu; P.popMenu = popMenu; P.replaceTop = replaceTop; P.applyAspect = applyAspect;
-    P.openChannels = openChannels; P.closeChannels = closeChannels; P.channelsShown = function () { return !!_chl; };
+    P.openChannels = openChannels; P.canChannels = canChannels; P.closeChannels = closeChannels; P.channelsShown = function () { return !!_chl; };
     P.handleKey = handleKey; P.ytLinksTick = ytLinksTick; P.phoneLink = phoneLink;
 })(PlayerParts);

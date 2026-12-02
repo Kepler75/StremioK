@@ -1443,6 +1443,7 @@ I18N.add("he", {
     "Second subtitle": "כתוביות שניות",
     "Second subtitle (at the top)": "כתוביות שניות (למעלה)",
     "Second subtitle:": "כתוביות שניות:",
+    "Second subtitle: {language}": "כתוביות שניות: {language}",
     "See all": "הצג הכול",
     "See-through box": "תיבה שקופה",
     "Seeders (high to low)": "מפיצים (מהרב למעט)",

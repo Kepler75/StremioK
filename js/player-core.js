@@ -835,7 +835,7 @@ var PlayerParts = {};
     }
 
     function updateHint() {
-        var base = S.isLive ? U.t('OK: Play/Pause') + (S.ctx && S.ctx.zapList ? '   ' + U.t('←: Channels') : '') : U.t('OK: Play/Pause   ←/→: Seek');
+        var base = S.isLive ? U.t('OK: Play/Pause') + (S.ctx && S.ctx.zapList && (!P.canChannels || P.canChannels()) ? '   ' + U.t('←: Channels') : '') : U.t('OK: Play/Pause   ←/→: Seek');
         base += '   ' + U.t('UP: Controls   DOWN: Menu   RETURN: Back');
         var h = U.byId('osd-hint');
         if (h) { h.textContent = base; }

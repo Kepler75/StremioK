@@ -1443,6 +1443,7 @@ I18N.add("fr", {
     "Second subtitle": "Second sous-titre",
     "Second subtitle (at the top)": "Second sous-titre (en haut)",
     "Second subtitle:": "Second sous-titre :",
+    "Second subtitle: {language}": "Second sous-titre : {language}",
     "See all": "Tout voir",
     "See-through box": "Fond transparent",
     "Seeders (high to low)": "Seeders (décroissant)",

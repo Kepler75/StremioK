@@ -586,6 +586,7 @@ HDR10 · Atmos · 5.1 · MKV`).
   rest.
 - **A second subtitle** (Settings › Playback › Subtitles; *Off* by default): a second language at
   the top of the screen, same style and timing (Green › *Second subtitle* while playing). None from an addon: the MKV's own, through StremioK's service.
+  A language with several copies (in the file, next to it, an addon's): pick one there.
 - **Skip lines with** (Settings › Playback › Subtitles): lines with one of your words aren't
   shown, from any track: `OPENSUBTITLES` (the site's ads), `.SRT` (a line that's just a file
   name).
@@ -618,6 +619,8 @@ moves up above it.
 - Your choice is remembered per title; a series' next episode takes the one made last in that
   series.
 - **Audio delay** (end of that list, MKVs; ◀ ▶): ±500 ms, per title, via StremioK's service.
+- **An audio file next to a share's MKV** (SMB: `Film.eng.ac3` or `.eac3` beside `Film.mkv`)
+  is one more track, *Next to the file*.
 - **Under TizenBrew** only a file's first audio track plays: see [Installing](INSTALL.md#tizenbrew-has-no-tv-player).
 
 ## IPTV and radio
@@ -676,6 +679,8 @@ An Xtream account's films and series come with its channels, as do a Stalker por
 - **★ Favorites:** hold OK on a channel card, then *Add to favorites*. They're a row of their
   own, first on the IPTV tab (all of them, up to 300) and on the Guide tab. **🕘 Recent**, after
   them: the last 25 channels you played.
+- **Your addons' channels** work the same way: favorites, the channel list, CH+ / CH−, and
+  hidden words.
 - **IPTV** and **Radio** rows, a row per group; a channel's details name its playlist.
 - **Films in a playlist:** a file's link (`.mkv`, `.mp4`…, an Xtream `/movie/` or `/series/`
   one), or a DASH or HLS film, can be scrubbed through; Continue Watching doesn't keep it.

@@ -737,12 +737,38 @@ var IPTV = (function () {
         _favMemo = { d: d, rev: _favRev, set: set, list: list };
         return _favMemo;
     }
+    // An addon's channel (#43: not one of your playlists'): kept with what to show of it (its
+    // name, logo, type), as its addon may not list it again until asked; LIVE_FAV_KEY, FAV_MAX.
+    var LIVE_FAV_KEY = 'stremiok.live.favs';
+    function liveFavs() {
+        var f = U.store.get(LIVE_FAV_KEY, []) || [];
+        return Array.isArray(f) ? f.filter(function (m) { return m && typeof m.id === 'string' && m.id; }) : [];
+    }
+    function liveFavMetas(kinds) {   // (as metas, of those kinds: tv, sport, radio)
+        return liveFavs().filter(function (m) { return !kinds || kinds.indexOf(m.type || 'tv') !== -1; }).map(function (m) {
+            return { id: m.id, type: m.type || 'tv', name: m.name || '', logo: m.logo || '', poster: m.poster || m.logo || '', posterShape: m.posterShape || 'square' };
+        });
+    }
+    function setLiveFavorite(meta, on) {
+        var id = meta && meta.id, f = liveFavs().filter(function (m) { return m.id !== id; });
+        if (!id) { return false; }
+        if (on) { f.unshift({ id: id, type: meta.type || 'tv', name: ('' + (meta.name || meta.title || '')).slice(0, 120), logo: meta.logo || '', poster: meta.poster || '', posterShape: meta.posterShape || '' }); }
+        U.store.set(LIVE_FAV_KEY, f.slice(0, FAV_MAX));
+        _favRev++;
+        if (_cache) { favCatalog(_cache); }
+        return true;
+    }
+    // Hide channels with these words (Settings › Content › IPTV › Channel list), for an addon's
+    // channels too (#43): a test of a meta's name, or null.
+    function hiddenLive() { var t = hideTest(tidyCfg().hide); return t ? function (m) { return t({ name: m && (m.name || m.title), group: '' }); } : null; }
     function isFavorite(id) {
+        if (id && !owns(id)) { return liveFavs().some(function (m) { return m.id === id; }); }
         if (!_cache) { var f = favs(); return f.indexOf(id) !== -1; }
         var c = _cache.byId[id];
         return !!c && !!favInfo(_cache).set[c.id];
     }
-    function setFavorite(id, on) {
+    function setFavorite(id, on, meta) {
+        if (id && !owns(id)) { return setLiveFavorite(meta || { id: id }, on); }   // (an addon's channel: #43)
         var c = _cache && _cache.byId[id];
         var f = favs().filter(function (x) { return c ? resolve(_cache, x) !== c : x !== id; });
         if (on) { f.unshift(id); }
@@ -757,7 +783,7 @@ var IPTV = (function () {
     function favCatalog(d) {
         var at = -1;
         for (var i = 0; i < d.catalogs.length; i++) { if (d.catalogs[i].id === FAV_CAT) { at = i; } }
-        var any = favInfo(d).list.length > 0;
+        var any = favInfo(d).list.length > 0 || liveFavs().length > 0;
         if (any && at === -1) { d.catalogs.unshift({ type: 'tv', id: FAV_CAT, name: U.t('★ Favorites'), extra: [{ name: 'search' }], _favs: true, _first: true }); }
         if (!any && at !== -1) { d.catalogs.splice(at, 1); }
         recentCatalog(d);
@@ -1220,6 +1246,7 @@ var IPTV = (function () {
                 if (q && c.name.toLowerCase().indexOf(q) === -1) { return; }
                 out.push(toMeta(c));
             });
+            if (cat._favs) { liveFavMetas().forEach(function (m) { if (!q || m.name.toLowerCase().indexOf(q) !== -1) { out.push(m); } }); }   // (your addons' favorite channels too: #43)
             // Discover pages through a group 100 channels at a time (Home takes them all)
             if (extra && extra.skip != null) { var sk = parseInt(extra.skip, 10) || 0; return out.slice(sk, sk + 100); }
             return out;
@@ -1232,8 +1259,8 @@ var IPTV = (function () {
     function zapGroups(id) {
         if (!_cache) { return null; }
         var me = _cache.byId[id], radio = !!(me && me.type === 'radio'), out = [], at = 0;
-        var favList = favInfo(_cache).list.filter(function (c, i, l) { return c && !c.guideOnly && (c.type === 'radio') === radio && l.indexOf(c) === i; });
-        if (favList.length) { out.push({ name: U.t('★ Favorites'), list: favList.map(toMeta), fav: true }); }
+        var favList = favInfo(_cache).list.filter(function (c, i, l) { return c && !c.guideOnly && (c.type === 'radio') === radio && l.indexOf(c) === i; }).map(toMeta).concat(liveFavMetas(radio ? ['radio'] : ['tv', 'sport']));
+        if (favList.length) { out.push({ name: U.t('★ Favorites'), list: favList, fav: true }); }
         _cache.groups.forEach(function (g) {
             if ((g.type === 'radio') !== radio) { return; }
             var list = _cache.byGroup[g.type + '|' + g.name] || [];
@@ -1249,10 +1276,10 @@ var IPTV = (function () {
     // favorites, then TV's groups, then Sports' (⚽), then Radio's (📻), so radio never comes
     // between TV channels while zapping. { name, list: [metas], fav } each.
     function browseGroups(kind) {
-        if (!_cache) { return []; }
         var kinds = kind === 'all' ? ['tv', 'sport', 'radio'] : [kind], out = [];
-        var favList = favInfo(_cache).list.filter(function (c, i, l) { return c && !c.guideOnly && kinds.indexOf(c.type) !== -1 && l.indexOf(c) === i; });
-        if (favList.length) { out.push({ name: U.t('★ Favorites'), list: favList.map(toMeta), fav: true }); }
+        var favList = (_cache ? favInfo(_cache).list.filter(function (c, i, l) { return c && !c.guideOnly && kinds.indexOf(c.type) !== -1 && l.indexOf(c) === i; }).map(toMeta) : []).concat(liveFavMetas(kinds));   // (your addons' favorite channels after your playlists': #43)
+        if (favList.length) { out.push({ name: U.t('★ Favorites'), list: favList, fav: true }); }
+        if (!_cache) { return out; }
         kinds.forEach(function (k) {
             _cache.groups.forEach(function (g) {
                 if (g.type !== k) { return; }
@@ -1461,7 +1488,7 @@ var IPTV = (function () {
         canGroup: canGroup, playlistGroups: playlistGroups, setPlaylistGroups: setStalkerGroups, liveOnly: liveOnly, setLiveOnly: setLiveOnly,
         xtreamParts: xtreamParts, xtreamUrl: xtreamUrl, xtreamCheck: xtreamCheck, addXtream: addXtream, xtreamFormat: xtreamFormat, setXtreamFormat: setXtreamFormat,
         catchupStream: catchupStream, catchupDays: catchupDays, hasCatchup: hasCatchup, catchupTz: catchupTz, setCatchupTz: setCatchupTz, guideShift: guideShift, setGuideShift: setGuideShift, channelByNumber: channelByNumber, rowOf: rowOf, oneConn: oneConn, setOneConn: setOneConn, channelPlaylist: channelPlaylist,
-        isFavorite: isFavorite, setFavorite: setFavorite, noteRecent: noteRecent, noteMeasured: noteMeasured, tidyCfg: tidyCfg, setTidy: setTidy, HIDE_SUGGESTED: HIDE_SUGGESTED, countryOf: countryOf, plainName: plainName, refreshEvery: refreshEvery, setRefreshEvery: setRefreshEvery, readAt: readAt,
+        isFavorite: isFavorite, setFavorite: setFavorite, liveFavMetas: liveFavMetas, hiddenLive: hiddenLive, noteRecent: noteRecent, noteMeasured: noteMeasured, tidyCfg: tidyCfg, setTidy: setTidy, HIDE_SUGGESTED: HIDE_SUGGESTED, countryOf: countryOf, plainName: plainName, refreshEvery: refreshEvery, setRefreshEvery: setRefreshEvery, readAt: readAt,
         sizeMb: sizeMb, setSizeMb: setSizeMb, maxChannels: maxChannels, SIZES: SIZES,
         owns: owns, channels: function () { return _cache ? _cache.channels : []; }, channel: function (id) { return _cache ? _cache.byId[id] || null : null; }, isEnabled: isEnabled, reset: reset, status: status,
         load: load, reload: reload, catalog: catalog, meta: meta, zapGroups: zapGroups, browseGroups: browseGroups, zapping: zapping, streams: streams, synthAddon: synthAddon, isReady: isReady,

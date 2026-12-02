@@ -5208,7 +5208,8 @@ function smbControl(req, res, path, query, leaving) {
             var stop = mediaInfo(readAt, function (e, r) {
                 done();
                 if (e) { send(res, e.status && e.status < 600 ? e.status : 502, 'text/plain', 'failed: ' + (e.message || 'unknown')); return; }
-                send(res, 200, 'application/json', JSON.stringify(r));
+                if (r.container !== 'mkv' || !r.cues) { send(res, 200, 'application/json', JSON.stringify(r)); return; }   // (no Cues: the audio file can't be placed, so not listed)
+                xaInfo(f, String(q.p), function (more) { if (more.length) { r.audio = (r.audio || []).concat(more); } send(res, 200, 'application/json', JSON.stringify(r)); });   // (audio files beside it, played as its own: #40)
             });
             if (stop) { leaving.push(stop); }
         });
@@ -5634,6 +5635,381 @@ function dlnaCueRelay(tid, t, rel, sub2, cues, q, req, res, aud) {
         go(s);
     });
 }
+// ---- Audio files next to a share's MKV, played as its own tracks (#40) ----
+// A share's (SMB) Film.mkv with Film.ac3 / Film.eng.eac3 beside it: the player takes one file, so
+// the relay makes them one MKV as it passes. The video file's bytes are sent as they are; before
+// each stretch of it the Cues mark (a cluster a jump lands on), a cluster of the audio file's frames
+// for that stretch's time is put in; the track list gets the audio file as one more audio track,
+// and the SeekHead and Cues are written again for the new places (the Cues lead to the inserted
+// clusters, so a jump finds the sound before the picture). Nothing is read ahead: where each piece
+// of the output comes from is known from the video's header and Cues, and the audio file's frame
+// size (AC-3 and E-AC-3 frames of one size: a frame's place is its number times that size).
+// /smb/mi lists the audio file after the file's own audio tracks, as the TV does; &audio= orders
+// them all (the audio file's place: after the file's own). A file this can't lay out (no Cues,
+// frames of varying size, AC-3 at 44.1 kHz): played as it is, the audio file left out (logged).
+var XA_EXT = /\.(ac3|eac3|ec3)$/i, XA_MAX = 4, XA_CLUSTER_FRAMES = 160, XA_IDLE_MS = 30 * 60000, _xa = {};
+var AC3_WORDS = { 0: [64, 64, 80, 80, 96, 96, 112, 112, 128, 128, 160, 160, 192, 192, 224, 224, 256, 256, 320, 320, 384, 384, 448, 448, 512, 512, 640, 640, 768, 768, 896, 896, 1024, 1024, 1152, 1152, 1280, 1280],
+    2: [96, 96, 120, 120, 144, 144, 168, 168, 192, 192, 240, 240, 288, 288, 336, 336, 384, 384, 480, 480, 576, 576, 672, 672, 768, 768, 960, 960, 1152, 1152, 1344, 1344, 1536, 1536, 1728, 1728, 1920, 1920] };
+var AC3_CHANS = [2, 1, 2, 3, 3, 4, 4, 5];
+// An AC-3 or E-AC-3 frame's header: { codec, size (bytes), samples, rate, channels } or null.
+function ac3Header(b, o) {
+    if (!b || b.length < o + 8 || b[o] !== 0x0B || b[o + 1] !== 0x77) { return null; }
+    var bsid = b[o + 5] >> 3, rate, acmod, lfe;
+    if (bsid <= 10) {
+        var fscod = b[o + 4] >> 6, code = b[o + 4] & 0x3F, words = AC3_WORDS[fscod];
+        if (!words || code >= words.length) { return null; }   // (44.1 kHz: frames of two sizes)
+        rate = fscod === 0 ? 48000 : 32000;
+        acmod = b[o + 6] >> 5;
+        var bit = 3, x = (b[o + 6] << 8) | b[o + 7];   // (after acmod: the mix levels it has, then lfeon)
+        if ((acmod & 1) && acmod !== 1) { bit += 2; }
+        if (acmod & 4) { bit += 2; }
+        if (acmod === 2) { bit += 2; }
+        lfe = (x >> (15 - bit)) & 1;
+        return { codec: 'ac3', size: words[code] * 2, samples: 1536, rate: rate, channels: AC3_CHANS[acmod] + lfe };
+    }
+    if (bsid < 11 || bsid > 16 || (b[o + 2] >> 6) !== 0) { return null; }   // (E-AC-3: an independent stream only)
+    var size = ((((b[o + 2] & 7) << 8) | b[o + 3]) + 1) * 2, fs = b[o + 4] >> 6, blocks;
+    if (fs === 3) { rate = [24000, 22050, 16000][(b[o + 4] >> 4) & 3]; blocks = 6; if (!rate) { return null; } }
+    else { rate = [48000, 44100, 32000][fs]; blocks = [1, 2, 3, 6][(b[o + 4] >> 4) & 3]; }
+    acmod = (b[o + 4] >> 1) & 7; lfe = b[o + 4] & 1;
+    return { codec: 'eac3', size: size, samples: blocks * 256, rate: rate, channels: AC3_CHANS[acmod] + lfe };
+}
+// The audio files beside a share's video, named like it: [{ rel, size, lang }] (its language from
+// the name: Film.eng.ac3, Film.en.eac3; none: '').
+function xaSidecars(f, rel, cb) {
+    var dir = rel.indexOf('/') >= 0 ? rel.slice(0, rel.lastIndexOf('/')) : '', name = rel.slice(rel.lastIndexOf('/') + 1), stem = name.replace(/\.[^.]+$/, '').toLowerCase();
+    smbList(f, dir, function (err, r) {
+        if (err) { cb([]); return; }
+        var out = [];
+        r.entries.forEach(function (e) {
+            if (e.dir || !XA_EXT.test(e.name) || out.length >= XA_MAX) { return; }
+            var low = e.name.toLowerCase().replace(XA_EXT, '');
+            if (low !== stem && low.indexOf(stem + '.') !== 0) { return; }
+            var rest = low.slice(stem.length).split('.').filter(Boolean), lang = '';
+            rest.forEach(function (t) { if (/^[a-z]{2,3}$/.test(t) && t !== 'dd' && t !== 'hd') { lang = t; } });
+            out.push({ rel: dir ? dir + '/' + e.name : e.name, size: e.size || 0, lang: lang });
+        });
+        cb(out);
+    });
+}
+// Each one's frames read (its first, its second and its last header: one size all through).
+function xaProbe(f, list, cb) {
+    var out = [];
+    (function next(i) {
+        if (i >= list.length) { cb(out); return; }
+        var a = list[i];
+        smbOpenFile(f, a.rel, function (err, readAt, done, size) {
+            if (err) { next(i + 1); return; }
+            readAt(0, 64, function (e, b) {
+                var h = !e && ac3Header(b, 0);
+                if (!h || !(size > h.size * 10)) { done(); log('share file: ' + a.rel + ' left out (not AC-3 / E-AC-3 frames StremioK can place)'); next(i + 1); return; }
+                var n = Math.floor(size / h.size);
+                readAt(h.size, 8, function (e2, b2) {
+                    readAt((n - 1) * h.size, 8, function (e3, b3) {
+                        done();
+                        var h2 = !e2 && ac3Header(b2, 0), h3 = !e3 && ac3Header(b3, 0);
+                        if (!h2 || !h3 || h2.size !== h.size || h3.size !== h.size) { log('share file: ' + a.rel + ' left out (its frames aren\'t all one size)'); next(i + 1); return; }
+                        out.push({ rel: a.rel, lang: a.lang, size: size, frames: n, h: h, dur: h.samples * 1e9 / h.rate });
+                        next(i + 1);
+                    });
+                });
+            });
+        });
+    })(0);
+}
+function xaBytes(a) { return HAS_BUFFER_FROM ? Buffer.from(a) : new Buffer(a); }
+function xaU8(v) { var b = allocBuffer(8); b.writeUInt32BE(Math.floor(v / 4294967296), 0); b.writeUInt32BE(v % 4294967296, 4); return b; }
+function xaSize8(v) { var b = xaU8(v); b[0] = 0x01; return b; }   // (an element's size in 8 bytes: v < 2^56)
+function xaSizeN(v) { return v < 127 ? xaBytes([0x80 | v]) : v < 16383 ? xaBytes([0x40 | (v >> 8), v & 0xFF]) : xaSize8(v); }
+function xaIdBytes(v) { var a = []; while (v > 0) { a.unshift(v % 256); v = Math.floor(v / 256); } return a; }
+function xaEl(id, data, big) { return Buffer.concat([xaBytes(typeof id === 'number' ? xaIdBytes(id) : id), big ? xaSize8(data.length) : xaSizeN(data.length), data]); }
+function xaKids(b) {   // b's child elements: [{ id, st, d, z, end }]
+    var out = [], o = 0;
+    while (o < b.length && out.length < 4096) {
+        var id = ebmlId(b, o), sz = id && ebmlSize(b, o + id.n);
+        if (!id || !sz || sz.v < 0) { break; }
+        var dd = o + id.n + sz.n, z = Math.min(sz.v, b.length - dd);
+        out.push({ id: id.v, st: o, d: dd, z: z, end: dd + z });
+        o = dd + z;
+    }
+    return out;
+}
+var XA_LANG3 = { en: 'eng', ru: 'rus', es: 'spa', fr: 'fre', de: 'ger', it: 'ita', pt: 'por', ja: 'jpn', zh: 'chi', ko: 'kor', ar: 'ara', he: 'heb', hi: 'hin', pl: 'pol', tr: 'tur',
+    nl: 'dut', sv: 'swe', fi: 'fin', ca: 'cat', uk: 'ukr', cs: 'cze', el: 'gre', hu: 'hun', ro: 'rum', da: 'dan', no: 'nor', th: 'tha', vi: 'vie', id: 'ind', fa: 'per' };
+// The layout: cb({ size, pieces: [{ at (in the output), len, src (the video's offset) | buf | aud }] })
+// or cb(null). aud: { a (which audio file), f0, f1 (its frames), tc (the cluster's time) }.
+// order: the audio tracks' order asked (the file's own, then the audio files).
+function xaPlan(readAt, vsize, auds, order, cb) {
+    cb = once(cb);
+    var r = miReader(readAt), I = MKV_IDS, ebmlEnd = 0, segData = 0, top = [], tail = [], firstCluster = -1, scale = 1000000, tracksBody = null, cuesBody = null, seekPos = {};
+    function fail(why) { log('share file: its audio file left out (' + why + ')'); cb(null); }
+    r.get(0, 64, function (e, b) {
+        var id = !e && ebmlId(b, 0), sz = id && ebmlSize(b, id.n);
+        if (!sz || sz.v < 0 || id.v !== 0x1A45DFA3) { fail('not an MKV'); return; }
+        ebmlEnd = id.n + sz.n + sz.v;
+        r.get(ebmlEnd, 16, function (e2, b2) {
+            var sid = !e2 && ebmlId(b2, 0), ssz = sid && ebmlSize(b2, sid.n);
+            if (!ssz || sid.v !== I.SEGMENT) { fail('no segment'); return; }
+            segData = ebmlEnd + sid.n + ssz.n;
+            walk(segData, 0);
+        });
+    });
+    function body(id, b) {
+        if (id === I.TRACKS) { tracksBody = b; }
+        else if (id === I.CUES) { cuesBody = b; }
+        else if (id === I.INFO) { xaKids(b).forEach(function (k) { if (k.id === I.SCALE) { var sc = ebmlUint(b, k.d, k.z); if (sc >= 1000 && sc <= 1000000000) { scale = sc; } } }); }
+        else if (id === I.SEEKHEAD) {
+            xaKids(b).forEach(function (k) {
+                if (k.id !== I.SEEK) { return; }
+                var sid = 0, pos = -1;
+                xaKids(b.slice(k.d, k.end)).forEach(function (x) { var xb = b.slice(k.d, k.end); if (x.id === I.SEEKID) { sid = ebmlUint(xb, x.d, x.z); } else if (x.id === I.SEEKPOS) { pos = ebmlUint(xb, x.d, x.z); } });
+                if (pos >= 0 && seekPos[sid] === undefined) { seekPos[sid] = segData + pos; }
+            });
+        }
+    }
+    function walk(at, steps) {
+        if (steps > 64 || at >= vsize) { fail('no clusters found'); return; }
+        r.get(at, 16, function (e, b) {
+            var id = !e && ebmlId(b, 0), sz = id && ebmlSize(b, id.n);
+            if (!sz) { fail('a broken header'); return; }
+            var d = at + id.n + sz.n;
+            if (id.v === I.CLUSTER) { firstCluster = at; after(); return; }
+            if (sz.v < 0) { fail('a header element of unknown size'); return; }
+            var el = { id: id.v, st: at, end: d + sz.v };
+            top.push(el);
+            if ((id.v === I.TRACKS || id.v === I.SEEKHEAD || id.v === I.CUES || id.v === I.INFO) && sz.v <= MI_ELEMENT_MAX) {
+                r.get(d, sz.v, function (e2, bb) { if (e2) { fail('the header couldn\'t be read'); return; } body(id.v, bb); walk(el.end, steps + 1); });
+                return;
+            }
+            walk(el.end, steps + 1);
+        });
+    }
+    function after() {   // (the elements after the clusters the SeekHead names: their places and sizes; the Cues read)
+        if (!tracksBody) { fail('no track list'); return; }
+        var ids = Object.keys(seekPos).map(Number).filter(function (k) { return seekPos[k] > firstCluster && k !== I.SEEKHEAD && k !== I.CLUSTER; });
+        (function next(i) {
+            if (i >= ids.length) { layout(); return; }
+            var at = seekPos[ids[i]];
+            r.get(at, 16, function (e, b) {
+                var id = !e && ebmlId(b, 0), sz = id && ebmlSize(b, id.n);
+                if (!sz || sz.v < 0 || id.v !== ids[i]) { next(i + 1); return; }
+                tail.push({ id: id.v, st: at, end: at + id.n + sz.n + sz.v });
+                if (id.v === I.CUES && !cuesBody && sz.v <= MI_ELEMENT_MAX) { r.get(at + id.n + sz.n, sz.v, function (e2, bb) { if (!e2) { cuesBody = bb; } next(i + 1); }); return; }
+                next(i + 1);
+            });
+        })(0);
+    }
+    function layout() {
+        if (!cuesBody) { fail('no Cues to place the sound by'); return; }
+        tail.sort(function (a, b) { return a.st - b.st; });
+        var clustersEnd = tail.length ? Math.min(tail[0].st, vsize) : vsize;
+        // (the Cues: each cluster a jump lands on, by place, with its time; the track most of them name: the video)
+        var byPos = {}, trackCount = {};
+        xaKids(cuesBody).forEach(function (pt) {
+            if (pt.id !== 0xBB) { return; }
+            var pb = cuesBody.slice(pt.d, pt.end), t = -1;
+            xaKids(pb).forEach(function (k) {
+                if (k.id === 0xB3) { t = ebmlUint(pb, k.d, k.z); return; }
+                if (k.id !== 0xB7) { return; }
+                var tb = pb.slice(k.d, k.end), tr = 0, pos = -1;
+                xaKids(tb).forEach(function (x) { if (x.id === 0xF7) { tr = ebmlUint(tb, x.d, x.z); } else if (x.id === 0xF1) { pos = ebmlUint(tb, x.d, x.z); } });
+                if (pos < 0 || t < 0) { return; }
+                trackCount[tr] = (trackCount[tr] || 0) + 1;
+                var abs = segData + pos;
+                if (abs >= firstCluster && abs < clustersEnd && (byPos[abs] === undefined || t < byPos[abs])) { byPos[abs] = t; }
+            });
+        });
+        var groups = Object.keys(byPos).map(Number).sort(function (a, b) { return a - b; }).map(function (p) { return { pos: p, t: byPos[p] }; });
+        if (!groups.length) { fail('no Cues to place the sound by'); return; }
+        if (groups[0].pos > firstCluster) { groups.unshift({ pos: firstCluster, t: 0 }); }
+        for (var g = 1; g < groups.length; g++) { if (groups[g].t < groups[g - 1].t) { fail('Cues out of time order'); return; } }
+        var vTrack = 1, most = -1;
+        Object.keys(trackCount).forEach(function (k) { if (trackCount[k] > most) { most = trackCount[k]; vTrack = +k; } });
+        if (vTrack > 126) { fail('its track numbers are too high'); return; }
+        // (the track list: the file's own entries, the audio files' after its audio, all audio in the order asked)
+        var entries = [], maxNo = 0;
+        xaKids(tracksBody).forEach(function (k) {
+            if (k.id !== 0xAE) { return; }
+            var eb = tracksBody.slice(k.d, k.end), no = 0, type = 0;
+            xaKids(eb).forEach(function (x) { if (x.id === 0xD7) { no = ebmlUint(eb, x.d, x.z); } else if (x.id === 0x83) { type = ebmlUint(eb, x.d, x.z); } });
+            entries.push({ no: no, type: type, bytes: tracksBody.slice(k.st, k.end) });
+            if (no > maxNo) { maxNo = no; }
+        });
+        if (!entries.length || maxNo + auds.length > 126) { fail('its track list couldn\'t be read'); return; }
+        var own = entries.filter(function (x) { return x.type === 2; });
+        auds.forEach(function (a) {
+            a.no = maxNo + 1 + auds.indexOf(a);
+            var lang = toBuffer(/^[a-z]{3}$/.test(a.lang) ? a.lang : XA_LANG3[a.lang] || 'und'), name = toBuffer('Next to the file');
+            var rate = allocBuffer(8); rate.writeDoubleBE(a.h.rate, 0);
+            var dd = allocBuffer(4); dd.writeUInt32BE(Math.round(a.dur), 0);
+            var uid = crypto.randomBytes(8); uid[0] = uid[0] | 1;
+            var codec = toBuffer(a.h.codec === 'eac3' ? 'A_EAC3' : 'A_AC3');
+            var tb = Buffer.concat([xaBytes([0xD7, 0x81, a.no, 0x73, 0xC5, 0x88]), uid, xaBytes([0x83, 0x81, 0x02, 0x9C, 0x81, 0x00, 0x88, 0x81, 0x00]),
+                xaEl([0x86], codec), xaEl([0x23, 0xE3, 0x83], dd), xaEl([0x22, 0xB5, 0x9C], lang), xaEl([0x53, 0x6E], name),
+                xaEl([0xE1], Buffer.concat([xaEl([0xB5], rate), xaEl([0x9F], xaBytes([a.h.channels]))]))]);
+            own.push({ no: a.no, type: 2, bytes: xaEl([0xAE], tb) });
+        });
+        var aOrder = [];
+        (order || []).forEach(function (k) { if (own[k] && aOrder.indexOf(own[k]) === -1) { aOrder.push(own[k]); } });
+        own.forEach(function (x) { if (aOrder.indexOf(x) === -1) { aOrder.push(x); } });
+        var list = entries.filter(function (x) { return x.type !== 2 && x.type !== 17; }).concat(aOrder, entries.filter(function (x) { return x.type === 17; }));
+        var newTracks = xaEl(I.TRACKS, Buffer.concat(list.map(function (x) { return x.bytes; })), true);
+        // (the pieces, at their places in the output: the head (the EBML header, the segment's ID and
+        // size), a new SeekHead, the header elements, each stretch's sound before it, the elements
+        // after the clusters, the new Cues)
+        var headLen = ebmlEnd + 12, at = headLen, pieces = [], cuePts = [], seekOut = [];
+        function put(p) { p.at = at; at += p.len; pieces.push(p); return p; }
+        function named(id) { return id >= 0x10000000; }   // (a top-level element the SeekHead lists: a four-byte ID — not a Void or CRC-32)
+        var seekCount = top.filter(function (x) { return named(x.id) && x.id !== I.SEEKHEAD && x.id !== I.CUES; }).length + tail.filter(function (x) { return named(x.id) && x.id !== I.CUES; }).length + 1;
+        var seekPiece = put({ buf: null, len: 12 + 21 * seekCount });   // (each Seek: 21 bytes, its position in 8)
+        top.forEach(function (x) {
+            if (x.id === I.SEEKHEAD || x.id === I.CUES) { return; }
+            if (named(x.id)) { seekOut.push({ id: x.id, at: at }); }
+            if (x.id === I.TRACKS) { put({ buf: newTracks, len: newTracks.length }); return; }
+            put({ src: x.st, len: x.end - x.st });
+        });
+        groups.forEach(function (gr, gi) {
+            var end = gi + 1 < groups.length ? groups[gi + 1].pos : clustersEnd, tEnd = gi + 1 < groups.length ? groups[gi + 1].t : -1, first = -1;
+            auds.forEach(function (a, ai) {
+                var f0 = gi === 0 ? 0 : Math.min(a.frames, Math.ceil(gr.t * scale / a.dur)), f1 = tEnd < 0 ? a.frames : Math.min(a.frames, Math.ceil(tEnd * scale / a.dur)), s = f0;
+                while (s < f1) {
+                    var e = Math.min(f1, s + XA_CLUSTER_FRAMES), tc = Math.round(s * a.dur / scale);
+                    while (e - 1 > s && Math.round((e - 1) * a.dur / scale) - tc > 30000) { e--; }   // (a block's time from its cluster's: two bytes)
+                    var p = put({ aud: { a: ai, f0: s, f1: e, tc: tc }, len: 22 + (e - s) * (13 + a.h.size) });
+                    if (first < 0) { first = p.at; }
+                    s = e;
+                }
+            });
+            var vp = put({ src: gr.pos, len: end - gr.pos });
+            cuePts.push({ t: gr.t, at: first >= 0 ? first : vp.at });
+        });
+        tail.forEach(function (x) { if (x.id === I.CUES) { return; } if (named(x.id)) { seekOut.push({ id: x.id, at: at }); } put({ src: x.st, len: x.end - x.st }); });
+        var cues = xaEl(I.CUES, Buffer.concat(cuePts.map(function (c) {
+            return xaEl([0xBB], Buffer.concat([xaBytes([0xB3, 0x88]), xaU8(c.t), xaEl([0xB7], Buffer.concat([xaBytes([0xF7, 0x81, vTrack, 0xF1, 0x88]), xaU8(c.at - headLen)]))]));
+        })), true);
+        seekOut.push({ id: I.CUES, at: at });
+        put({ buf: cues, len: cues.length });
+        var seeks = seekOut.map(function (x) { return xaEl([0x4D, 0xBB], Buffer.concat([xaEl([0x53, 0xAB], xaBytes(xaIdBytes(x.id))), xaBytes([0x53, 0xAC, 0x88]), xaU8(x.at - headLen)])); });
+        seekPiece.buf = xaEl(I.SEEKHEAD, Buffer.concat(seeks), true);
+        if (seekPiece.buf.length !== seekPiece.len) { fail('its header couldn\'t be laid out'); return; }
+        r.get(0, ebmlEnd, function (e, eb) {
+            if (e || eb.length < ebmlEnd) { fail('the header couldn\'t be read'); return; }
+            var head = Buffer.concat([eb.slice(0, ebmlEnd), xaBytes([0x18, 0x53, 0x80, 0x67]), xaSize8(at - headLen)]);
+            pieces.unshift({ buf: head, len: head.length, at: 0 });
+            cb({ size: at, pieces: pieces, auds: auds, scale: scale, groups: groups.length });
+        });
+    }
+}
+// An inserted cluster's bytes: its time, then each frame as a SimpleBlock (a keyframe, no lacing).
+function xaCluster(a, aud, frames) {
+    var parts = [xaBytes([0x1F, 0x43, 0xB6, 0x75]), xaSize8(10 + (aud.f1 - aud.f0) * (13 + a.h.size)), xaBytes([0xE7, 0x88]), xaU8(aud.tc)];
+    for (var i = aud.f0; i < aud.f1; i++) {
+        var rel = Math.round(i * a.dur / a.scale) - aud.tc, hd = allocBuffer(13);
+        hd[0] = 0xA3; xaSize8(4 + a.h.size).copy(hd, 1); hd[9] = 0x80 | a.no; hd.writeInt16BE(rel, 10); hd[12] = 0x80;
+        parts.push(hd, frames.slice((i - aud.f0) * a.h.size, (i - aud.f0 + 1) * a.h.size));
+    }
+    return Buffer.concat(parts);
+}
+// One session per share file: its audio files and the layout, found once (null: none, or not laid out).
+function xaSession(tid, t, rel, aud, cb) {
+    var key = tid + '\n' + rel + '\n' + aud.join(','), now = Date.now();
+    Object.keys(_xa).forEach(function (k) { if (now - _xa[k].last > XA_IDLE_MS) { delete _xa[k]; } });
+    var x = _xa[key];
+    if (x) { x.last = now; if (x.wait) { x.wait.push(cb); } else { cb(x.plan); } return; }
+    if (Object.keys(_xa).length >= NET_CUES_MAX) { var old = Object.keys(_xa).sort(function (a, b) { return _xa[a].last - _xa[b].last; })[0]; delete _xa[old]; }
+    x = _xa[key] = { last: now, plan: null, wait: [cb] };
+    function done(plan) { x.plan = plan; var w = x.wait; x.wait = null; w.forEach(function (f) { f(plan); }); }
+    xaSidecars(t.f, rel, function (list) {
+        if (!list.length) { done(null); return; }
+        xaProbe(t.f, list, function (auds) {
+            if (!auds.length) { done(null); return; }
+            smbOpenFile(t.f, rel, function (err, readAt, close, size) {
+                if (err) { done(null); return; }
+                xaPlan(readAt, size, auds, aud, function (plan) {
+                    close();
+                    if (plan) { auds.forEach(function (a) { a.scale = plan.scale; }); log('share file: ' + auds.map(function (a) { return a.rel.slice(a.rel.lastIndexOf('/') + 1); }).join(', ') + ' played as its own audio track' + (auds.length > 1 ? 's' : '') + ' (' + plan.groups + ' places to jump to)'); }
+                    done(plan);
+                });
+            });
+        });
+    });
+}
+// The audio files for /smb/mi: as the file's own audio tracks there, after them.
+function xaInfo(f, rel, cb) {
+    xaSidecars(f, rel, function (list) {
+        if (!list.length) { cb([]); return; }
+        xaProbe(f, list, function (auds) { cb(auds.map(function (a) { return { codec: a.h.codec, channels: a.h.channels, lang: a.lang, name: 'Next to the file', default: false, forced: false, commentary: false, sidecar: true }; })); });
+    });
+}
+// The output's range, piece by piece: the video's bytes as they are (a second subtitle's text read
+// from them as they pass: tap), the inserted clusters made from the audio file's frames.
+function xaRelay(t, rel, plan, req, res, tapPlan) {
+    var gone = false;
+    res.on('close', function () { gone = true; });
+    var size = plan.size, start = 0, end = size - 1, partial = false, m = /^bytes=(\d*)-(\d*)$/.exec(String(req.headers.range || ''));
+    if (m && (m[1] !== '' || m[2] !== '')) {
+        partial = true;
+        if (m[1] === '') { start = Math.max(0, size - (+m[2])); } else { start = +m[1]; if (m[2] !== '') { end = Math.min(+m[2], size - 1); } }
+    }
+    if (start > end || start >= size) { res.writeHead(416, { 'Content-Range': 'bytes */' + size, 'Cache-Control': 'no-store' }); res.end(); return; }
+    var opens = {}, closes = [];
+    function reader(key, path, cb) {   // (each file opened once for this request, closed at its end)
+        if (opens[key]) { if (opens[key].ra) { cb(null, opens[key].ra); } else { opens[key].w.push(cb); } return; }
+        opens[key] = { ra: null, w: [cb] };
+        smbOpenFile(t.f, path, function (err, readAt, close) {
+            if (close) { closes.push(close); }
+            var o = opens[key], w = o.w; o.w = [];
+            if (err) { delete opens[key]; w.forEach(function (f) { f(err); }); return; }
+            o.ra = readAt;
+            w.forEach(function (f) { f(null, readAt); });
+        });
+    }
+    function finish(bad) { closes.forEach(function (f) { try { f(); } catch (e) {} }); closes = []; if (gone) { return; } if (bad) { try { res.destroy(); } catch (e) {} } else { try { res.end(); } catch (e2) {} } }
+    var h = { 'Content-Type': 'video/x-matroska', 'Content-Length': String(end - start + 1), 'Accept-Ranges': 'bytes', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' };
+    if (partial) { h['Content-Range'] = 'bytes ' + start + '-' + end + '/' + size; }
+    res.writeHead(partial ? 206 : 200, h);
+    var ps = plan.pieces, lo = 0, hi = ps.length - 1, pi = 0, pos = start, tap = null;
+    while (lo <= hi) { var mid = (lo + hi) >> 1; if (ps[mid].at <= start) { pi = mid; lo = mid + 1; } else { hi = mid - 1; } }
+    function send(buf, next) { if (gone) { finish(); return; } if (res.write(buf)) { next(); } else { res.once('drain', next); } }
+    (function piece() {
+        if (gone || pos > end || pi >= ps.length) { finish(); return; }
+        var p = ps[pi], off = pos - p.at, take = Math.min(p.len - off, end - pos + 1);
+        if (take <= 0) { pi++; piece(); return; }
+        function onward() { pos += take; pi++; piece(); }
+        if (p.buf) { send(p.buf.slice(off, off + take), onward); return; }
+        if (p.aud) {
+            var a = plan.auds[p.aud.a];
+            reader('a' + p.aud.a, a.rel, function (err, ra) {
+                if (err || gone) { finish(true); return; }
+                ra(p.aud.f0 * a.h.size, (p.aud.f1 - p.aud.f0) * a.h.size, function (re, frames) {
+                    if (re || !frames || frames.length < (p.aud.f1 - p.aud.f0) * a.h.size) { finish(true); return; }
+                    send(xaCluster(a, p.aud, frames).slice(off, off + take), onward);
+                });
+            });
+            return;
+        }
+        reader('v', rel, function (err, ra) {   // (the video's bytes, a piece at a time, the next one read while this one goes)
+            if (err || gone) { finish(true); return; }
+            var at = p.src + off, stop = at + take;
+            if (tapPlan && !tap) { tap = mkvBlanker(tapPlan, at); }
+            function readFrom(x) { var sl = { x: x, len: Math.min(SMB_READ, stop - x), done: false, data: null, then: null }; ra(x, sl.len, function (re, d) { sl.done = true; sl.data = re ? null : d; if (sl.then) { sl.then(); } }); return sl; }
+            (function chunk(sl) {
+                if (gone) { finish(); return; }
+                if (at >= stop) { onward(); return; }
+                sl = sl || readFrom(at);
+                var ahead = sl.x + sl.len < stop ? readFrom(sl.x + sl.len) : null;
+                function got() {
+                    var d = sl.data;
+                    if (!d || !d.length) { finish(true); return; }
+                    if (tap) { try { tap.push(d); } catch (eT) { tap = null; } }
+                    at += d.length;
+                    send(d, function () { chunk(ahead && ahead.x === at ? ahead : null); });
+                }
+                if (sl.done) { got(); } else { sl.then = got; }
+            })(null);
+        });
+    })();
+}
 function netControl(req, res, path, query) {
     var m = /^\/net\/([0-9a-f]{32})\/(f|cues)$/.exec(path), t = m && Object.prototype.hasOwnProperty.call(_netTickets, 't:' + m[1]) ? _netTickets['t:' + m[1]] : null;
     if (!t || Date.now() - t.last > NET_TICKET_IDLE_MS) { send(res, 404, 'text/plain', 'not found'); return; }
@@ -5650,11 +6026,24 @@ function netControl(req, res, path, query) {
         send(res, 200, 'application/json', JSON.stringify({ ready: cs0.plan !== undefined, codec: cs0.plan && cs0.plan.cue ? cs0.plan.cue.codec : '', cues: cuesNear(cs0, from) }));
         return;
     }
-    if (sub2 >= 0 || aud.length) {
-        var cs = netCueSession(m[1], t, rel, sub2, aud);
-        netCuePlan(cs, function () { smbFileRelay(t.f, rel, req, res, cs.plan || null); });
+    function plain() {
+        if (sub2 >= 0 || aud.length) {
+            var cs = netCueSession(m[1], t, rel, sub2, aud);
+            netCuePlan(cs, function () { smbFileRelay(t.f, rel, req, res, cs.plan || null); });
+            return;
+        }
+        smbFileRelay(t.f, rel, req, res);
+    }
+    if (t.kind === 'smb' && mkvNet && q.xa !== '0') {   // (audio files beside it: one more audio track each, #40)
+        xaSession(m[1], t, rel, aud, function (plan) {
+            if (!plan) { plain(); return; }
+            if (sub2 < 0) { xaRelay(t, rel, plan, req, res, null); return; }
+            var cs2 = netCueSession(m[1], t, rel, sub2, aud);
+            netCuePlan(cs2, function () { xaRelay(t, rel, plan, req, res, cs2.plan && cs2.plan.cue ? cs2.plan : null); });
+        });
         return;
     }
+    if (sub2 >= 0 || aud.length) { plain(); return; }
     if (t.kind === 'dav') {
         var url = davUrl(t.f, rel);
         if (!url) { send(res, 400, 'text/plain', 'not a path in the folder'); return; }

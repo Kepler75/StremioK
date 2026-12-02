@@ -1443,6 +1443,7 @@ I18N.add("hi", {
     "Second subtitle": "दूसरा सबटाइटल",
     "Second subtitle (at the top)": "दूसरा सबटाइटल (ऊपर)",
     "Second subtitle:": "दूसरा सबटाइटल:",
+    "Second subtitle: {language}": "दूसरा सबटाइटल: {language}",
     "See all": "सभी देखें",
     "See-through box": "पारदर्शी बॉक्स",
     "Seeders (high to low)": "सीडर (ज़्यादा से कम)",

@@ -2239,9 +2239,9 @@
         // Single-source live: skip the (already-skipped) source/info pages and go
         // straight back to the home grid, on the tab we came from.
         var zap = (_d && _d.channels && _d.channels.list.length > 1) ? zapChannel : null;
-        var lists = (_d && _d.live && typeof IPTV !== 'undefined' && IPTV.owns(videoId)) ? zapList : null;   // (the player's channel list: your playlists' channels)
+        var lists = (_d && _d.live) ? zapList : null;   // (the player's channel list: your playlists' channels, and your addons' (#43))
         var behindOk = !!(exitToBack && _d && _d.live) || undefined;   // (BACK: it can play on behind the menus, Settings › Playback › Live TV)
-        if (lists) {
+        if (lists && typeof IPTV !== 'undefined' && IPTV.owns(videoId)) {
             U.store.set('stremiok.iptv.last', { id: videoId, type: _d.type, name: label });   // (Settings › Home › Start on › Last IPTV channel)
             if (typeof IPTV !== 'undefined' && IPTV.noteRecent) { IPTV.noteRecent(videoId); }   // (the IPTV tab's 🕘 Recent)
         }

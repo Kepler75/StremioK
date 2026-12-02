@@ -3,6 +3,16 @@
 What changed in each version of StremioK, newest first. How everything works is in the
 [user guide](docs/USER-GUIDE.md).
 
+## 2.4.18 — 2026-12-02
+New:
+- **Pick the second subtitle's copy** (#37): pick from where, when a language has several (built
+  into the file, next to it, through an addon).
+- **Audio files next to a share's video** (#40): `Film.eng.ac3` or `.eac3` beside `Film.mkv` on an
+  SMB share plays as one more audio track.
+- **Addons' live channels treated like playlists** (#43): favorites (hold OK), the player's
+  channel list (LEFT) and CH+ / CH− through their group, and Hide channels with these words
+  leaves theirs out too.
+
 ## 2.4.17 — 2026-12-01
 New:
 - **Send a torrent to your qBittorrent or Transmission** (#39): set it up in Settings › Content ›

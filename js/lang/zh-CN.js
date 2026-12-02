@@ -1443,6 +1443,7 @@ I18N.add("zh-CN", {
     "Second subtitle": "第二字幕",
     "Second subtitle (at the top)": "第二字幕（显示在顶部）",
     "Second subtitle:": "第二字幕：",
+    "Second subtitle: {language}": "第二字幕： {language}",
     "See all": "查看全部",
     "See-through box": "半透明背景框",
     "Seeders (high to low)": "做种数（从高到低）",

@@ -29,6 +29,17 @@
         return out;
     }
     function fromPlaylist(m) { return !!(m && IPTV.owns(m.id)); }
+    // The player's channel list for an addon's channel (#43; your playlists' have IPTV.zapGroups):
+    // the IPTV tab's groups (★ Favorites, your playlists', then your addons' catalogs), opened on
+    // the group holding it. -> { groups, at } or null.
+    V.liveZapGroups = function (id, type) {
+        var t = ('' + (type || 'tv')).toLowerCase();
+        var kind = Stremio.getPrefs().liveTabs === 'iptv' ? 'all' : t === 'radio' ? 'radio' : (t === 'sport' || t === 'sports') ? 'sport' : 'tv';
+        var groups = groupsNow(kind).filter(function (g) { return g.list.length; }), at = -1;
+        groups.forEach(function (g, i) { if (at < 0 && !g.fav && g.list.some(function (m) { return m.id === id; })) { at = i; } });
+        groups.forEach(function (g, i) { if (at < 0 && g.list.some(function (m) { return m.id === id; })) { at = i; } });
+        return at >= 0 ? { groups: groups, at: at } : null;
+    };
     function alive() { return !!(_b && document.documentElement.contains(_b.wrap)); }
     // Focus in the channels (or the info beside them): the groups fold to a narrow strip and the
     // channels take the room (.groups-away, css/style.css); back in the groups: open again. The
@@ -168,7 +179,7 @@
             el.__goRIGHT = function () { return false; };
             el.__onselect = function () { _pv.tok++; if (_pv.timer) { clearTimeout(_pv.timer); _pv.timer = null; } play(i); };   // (the preview, if any: replaced by the channel full screen)
             el.__onplay = el.__onselect;
-            if (fromPlaylist(m)) { el.__onlongpress = function () { if (V.liveSchedule) { V.liveSchedule(m, el); } }; }   // (an addon's channel: no guide or favorites here)
+            el.__onlongpress = function () { if (V.liveSchedule) { V.liveSchedule(m, el); } };   // (an addon's channel too: Watch now, favorites — no guide, #43)
             b.cEl.appendChild(el);
         });
         b.cEl.appendChild(U.el('div', 'iptvb-more', b.cTop + b.cRows < n ? '▼' : ''));

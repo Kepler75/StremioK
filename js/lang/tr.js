@@ -1443,6 +1443,7 @@ I18N.add("tr", {
     "Second subtitle": "İkinci altyazı",
     "Second subtitle (at the top)": "İkinci altyazı (üstte)",
     "Second subtitle:": "İkinci altyazı:",
+    "Second subtitle: {language}": "İkinci altyazı: {language}",
     "See all": "Tümünü gör",
     "See-through box": "Yarı saydam kutu",
     "Seeders (high to low)": "Seeder (yüksekten düşüğe)",

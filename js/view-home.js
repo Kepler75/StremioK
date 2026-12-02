@@ -166,11 +166,34 @@
     function liveInIptv() { return Stremio.getPrefs().liveTabs === 'iptv'; }
     function catsForTab(key) {
         if (liveInIptv() && (key === 'sport' || key === 'radio')) { return []; }
+        var out;
         if (liveInIptv() && key === 'tv') {
             var all = (_homeCatalogs || []).filter(function (c) { return LIVE_ORDER[tabOf(c)] !== undefined; });
-            return all.map(function (c, i) { return { c: c, i: i }; }).sort(function (a, b) { return (LIVE_ORDER[tabOf(a.c)] - LIVE_ORDER[tabOf(b.c)]) || (a.i - b.i); }).map(function (x) { return x.c; });
+            out = all.map(function (c, i) { return { c: c, i: i }; }).sort(function (a, b) { return (LIVE_ORDER[tabOf(a.c)] - LIVE_ORDER[tabOf(b.c)]) || (a.i - b.i); }).map(function (x) { return x.c; });
+        } else {
+            out = (_homeCatalogs || []).filter(function (c) { return tabOf(c) === key; });
         }
-        return (_homeCatalogs || []).filter(function (c) { return tabOf(c) === key; });
+        return LIVE_ORDER[key] === undefined ? out : liveExtras(key, out);
+    }
+    // (#43) Your addons' channels as your playlists' are: Hide channels with these words leaves
+    // theirs out too, and your favorite ones are a ★ Favorites row first when no playlist gives one.
+    function liveExtras(key, cats) {
+        if (typeof IPTV === 'undefined') { return cats; }
+        var hide = IPTV.hiddenLive ? IPTV.hiddenLive() : null;
+        if (hide) {
+            cats = cats.map(function (c) {
+                if (!c.metas || !c.metas.length || IPTV.owns(c.metas[0] && c.metas[0].id)) { return c; }
+                var keep = c.metas.filter(function (m) { return !hide(m); });
+                return keep.length === c.metas.length ? c : Object.assign({}, c, { metas: keep });
+            });
+        }
+        var kinds = key === 'tv' && liveInIptv() ? ['tv', 'sport', 'radio'] : [key];
+        var favs = IPTV.liveFavMetas ? IPTV.liveFavMetas(kinds) : [];
+        var hasRow = cats.some(function (c) { return c.src && c.src.def && c.src.def._favs; });   // (your playlists' ★ Favorites row: it lists these too)
+        if (favs.length && !hasRow && !IPTV.getPlaylists().some(function (p) { return !p.off; })) {
+            cats = [{ id: 'live_favs', type: key, name: U.t('★ Favorites'), metas: favs, _liveFavs: true }].concat(cats);
+        }
+        return cats;
     }
     // The tab the channel browser draws: 'all' for IPTV with Sports and Radio inside it.
     function browserKind(tab) { return tab === 'tv' && liveInIptv() ? 'all' : tab; }
@@ -178,7 +201,7 @@
     // The IPTV tab's catalogs from your addons (not your playlists': their channels are iptv:…),
     // for the channel browser (js/view-iptv.js), which lists them after your playlists' groups.
     V.addonLiveCatalogs = function (kind) {
-        return catsForTab(kind === 'all' || !kind ? 'tv' : kind).filter(function (c) { return c.metas && c.metas.length && !IPTV.owns(c.metas[0] && c.metas[0].id); });
+        return catsForTab(kind === 'all' || !kind ? 'tv' : kind).filter(function (c) { return !c._liveFavs && c.metas && c.metas.length && !(typeof IPTV !== 'undefined' && IPTV.owns(c.metas[0] && c.metas[0].id)); });   // (your favorites: the browser's own ★ group)
     };
     var _homeCatalogs = null;   // [{name,type,metas}] — fetched once per session, filtered per tab
     var _homeTab = null;        // active tab key

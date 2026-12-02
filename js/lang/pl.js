@@ -1443,6 +1443,7 @@ I18N.add("pl", {
     "Second subtitle": "Drugie napisy",
     "Second subtitle (at the top)": "Drugie napisy (na górze)",
     "Second subtitle:": "Drugie napisy:",
+    "Second subtitle: {language}": "Drugie napisy: {language}",
     "See all": "Pokaż wszystko",
     "See-through box": "Półprzezroczyste tło",
     "Seeders (high to low)": "Seedy (od największej liczby)",

@@ -1443,6 +1443,7 @@ I18N.add("ja", {
     "Second subtitle": "2つ目の字幕",
     "Second subtitle (at the top)": "2つ目の字幕 (上部)",
     "Second subtitle:": "2つ目の字幕:",
+    "Second subtitle: {language}": "2つ目の字幕: {language}",
     "See all": "すべて表示",
     "See-through box": "半透明ボックス",
     "Seeders (high to low)": "シーダー数 (多い順)",
