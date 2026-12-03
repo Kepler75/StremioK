@@ -149,7 +149,7 @@ where it came from.
 | Arrows | Move. |
 | OK | Select. |
 | ▶ Play | A movie, episode (card, row or sources) or channel: plays the top source at once. |
-| Hold OK | An item's own menu, where it has one: *Hold OK for more* shows in the bottom-right corner then. |
+| Hold OK | An item's own menu, where it has one: *Hold OK for more* shows in the bottom-right corner. INFO does the same (outside the player). |
 | BACK | Back. On a main page (Home's tabs, Discover, Search, Settings) it goes to the top menu first (DOWN comes back to where you were); from the menu, to the page before, or *Exit StremioK?* on Home (OK exits, BACK stays). |
 | 0–9 | The top menu's items (see below); in the player, the subtitles' [timing, position and size](#keys-while-it-plays); on a live channel, a [channel number](#iptv-and-radio). |
 | UP / DOWN in the player | The quick bar / the menu ([While it plays](#while-it-plays)). |

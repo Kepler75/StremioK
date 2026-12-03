@@ -3,6 +3,14 @@
 What changed in each version of StremioK, newest first. How everything works is in the
 [user guide](docs/USER-GUIDE.md).
 
+## 2.4.21 — 2026-12-03
+New:
+- **INFO works as a held OK outside the player** (#45): the same menus (*Hold OK for more*), for
+  a remote whose held OK doesn't reach the TV as one. In the player INFO still shows the stream
+  info, as Blue does.
+- **USB files through StremioK's service** (Settings › Playback › Seeking & buffering): Always,
+  Over 2 GB only or Never.
+
 ## 2.4.20 — 2026-12-02
 New:
 - **TV guides for your addons' live channels** (#43): your *Extra TV guides* (Settings › Content ›

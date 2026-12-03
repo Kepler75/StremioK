@@ -667,10 +667,9 @@ them.
   nothing new is kept; while matching, the listing and the matches so far stay. *Clear the USB
   index* while one runs stops it too. Matching runs 300 titles at a time, two at once, waiting
   while StremioK is in the background.
-- **Big files on the 2017 TV:** its player can't read past 2 GB of a file played straight from
-  the drive (it plays from the start, but every jump stalls), so a file over 2 GB plays through
-  StremioK's service (a link on the TV itself) instead. Smaller files, and files on newer TVs,
-  play from the drive.
+- **Through the service:** straight from the drive, the 2017 TV's player stalls on every jump past
+  2 GB and can jam resuming a smaller file. So *USB files through StremioK's service* (a link on
+  the TV itself) is Always on Tizen 3 / 4, Over 2 GB only elsewhere; Never: none.
 - **Folder listings:** where the TV's own listing can't read something in a folder (the 2017 TV
   can't read a file over 2 GB that StremioK's service wrote), the folder is listed by the service.
   Tizen 3's listing fails a whole folder when it can't read one entry's details (a name it can't
@@ -994,8 +993,8 @@ Each endpoint's parameters are described at the top of `service/index.js`.
   service.
 - `/fssub` reads subtitle files up to 5 MB, in their own encoding (UTF-8, UTF-16, Windows-1250
   to -1256), as text for the page to read. `/fshash` reads a video's size and its first and last
-  64 KB. `/fsfile` serves a file with ranges, for the 2017 TV's player, which can't read past
-  2 GB of a file straight from the drive.
+  64 KB. `/fsfile` serves a file with ranges, for the 2017 TV's player, which can't jump
+  well in a file straight from the drive.
 - Bounded: 12 file lookups at a time for the whole service, 4 listings at once, and one drive
   walk at a time (the same drive asked again shares it; another is told the service is busy).
   A walk covers up to 5,000 folders and 20,000 files, 12 levels deep, and starts nothing new

@@ -14,7 +14,7 @@ var Keys = (function () {
         417: 'FF',
         412: 'REW',
         427: 'CHUP', 428: 'CHDOWN',
-        457: 'INFO',    // the remote's INFO: in the player, the stream info (as the blue key)
+        457: 'INFO',    // the remote's INFO: in the player, the stream info (as the blue key); elsewhere a held OK (App's onKey)
         458: 'GUIDE',   // the remote's GUIDE: StremioK's Guide tab, not the TV's own (App.guideKey)
         10232: 'PREV', 10233: 'NEXT',   // ⏮ / ⏭ (MediaTrackPrevious / MediaTrackNext)
         403: 'RED', 404: 'GREEN', 405: 'YELLOW', 406: 'BLUE',   // the colored keys (the player's audio, subtitles, sources, stream info)

@@ -194,6 +194,7 @@ var App = (function () {
         if (action === 'GUIDE') { guideKey(); return true; }
         if (Player.isBehind && Player.isBehind() && Player.behindKey(action)) { return true; }   // (▶ ■ CH+/−: live TV behind the menus)
         if (Player.isActive()) { return Player.handleKey(action); }   // (a held OK too: the player's Cast & more has a menu behind it)
+        if (action === 'INFO') { action = 'OK_LONG'; }   // (away from the player INFO is a held OK: the same menus, for a remote whose held OK doesn't reach the TV as one, #45)
         if (Views.moveKey && Views.moveKey(action)) { return true; }   // (a Continue Watching card being moved)
         switch (action) {
             case 'LEFT': Focus.move('LEFT'); return true;

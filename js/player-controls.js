@@ -1074,7 +1074,7 @@
         if (c._relay && c._relayFix) { return U.t('Through StremioK’s service: the sound repacked'); }
         if (c._relay) { return U.t('Through StremioK’s service'); }   // (as it is: its headers or captions, or asked for)
         if (c.localFile && c.localFile.dav) { return U.t('From your network folder'); }
-        if (c.localFile) { return /^http:\/\/localhost/.test(typeof LocalMedia !== 'undefined' && LocalMedia.openUrl ? LocalMedia.openUrl(c.url, c.localFile.size) : '') ? U.t('From the USB drive, through StremioK’s service (over 2 GB)') : U.t('From the USB drive'); }
+        if (c.localFile) { return /^http:\/\/localhost/.test(typeof LocalMedia !== 'undefined' && LocalMedia.openUrl ? LocalMedia.openUrl(c.url, c.localFile.size) : '') ? (c.localFile.size > 2147483647 ? U.t('From the USB drive, through StremioK’s service (over 2 GB)') : U.t('Through StremioK’s service')) : U.t('From the USB drive'); }
         return U.t('Straight from the server');
     }
     // The bitrate: what the TV's player says of its video and audio tracks (Bit_rate, in bits a

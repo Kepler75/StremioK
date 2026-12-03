@@ -839,11 +839,18 @@ var LocalMedia = (function () {
         _recent.set(url, st);
         return st;
     }
-    // The link the player opens for a file on a drive: a file over 2 GB through StremioK's
-    // service (/fsfile, with its token) where the token can be read — the 2017 TV's player can't
-    // read past 2 GB of a file straight from the drive (playing from the start goes, every jump
-    // stalls) —, else the file itself. The source's own link stays the file's (its identity).
+    // The link the player opens for a file on a drive: through StremioK's service (/fsfile, with
+    // its token) where the token can be read, else the file itself. Through the service: a file
+    // over 2 GB (the 2017 TV's player can't read past 2 GB of a file straight from the drive:
+    // playing from the start goes, every jump stalls), or as Settings › Playback › Seeking &
+    // buffering › USB files through StremioK's service says (2.4.20.1): Always (the default on
+    // Tizen 3 / 4), Over 2 GB only (elsewhere), Never (a TV whose player does well from the drive).
+    // Always: straight from the drive the 2017 TV's player jammed on the jump to where
+    // you left off — a 902 MB MP4 with its index at the end: it said it played, stuck at the same
+    // second, every reload too, and refused audio switches and pauses meanwhile; through the
+    // service it played on and took them. The source's own link stays the file's (its identity).
     var BIG = 2147483647;
+    function usbSvc() { try { return typeof PlayerParts !== 'undefined' && PlayerParts.playerCfg ? PlayerParts.playerCfg().usbSvc : 'big'; } catch (e) { return 'big'; } }
     // A network folder's file: its link with the folder's sign-in (NetFolders.playUrl).
     function openUrl(url, size) {
         if (typeof NetFolders !== 'undefined' && /^(https?|smb|dlna):/i.test(url || '')) { var nu = NetFolders.playUrl(url); if (nu) { return nu; } }
@@ -851,7 +858,8 @@ var LocalMedia = (function () {
         var abs = realPath(url);
         if (!size) { var hit = _recent.get(url); size = hit && hit._localFile ? hit._localFile.size : 0; }
         if (_xaUsb[abs] && _token && service()) { return svcUrl('/fsfile?path=' + encodeURIComponent(abs) + '&xa=1', _token); }   // (audio files beside it: through the service, one more track each, #40)
-        if (!(size > BIG) || !_token || !service()) { return url; }
+        var via = usbSvc();
+        if (via === 'never' || !(via === 'all' || size > BIG) || !_token || !service()) { return url; }
         return svcUrl('/fsfile?path=' + encodeURIComponent(abs), _token);
     }
     // A USB drive's MKV with an audio file beside it, named like it (Film.eng.ac3, .eac3, .aac):

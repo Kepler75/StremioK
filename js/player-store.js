@@ -279,6 +279,10 @@
             // default, read off the drive itself; a link's or a network folder's are more requests
             // as it starts, so only when chosen)
             fileInfo: d.fileInfo === 'all' || d.fileInfo === 'off' ? d.fileInfo : 'usb',
+            // (a USB drive's files through the service: local.js's openUrl. All of them by default on
+            // Tizen 3 / 4 — straight from the drive the 2017 TV's player could jam resuming one —,
+            // else only those over 2 GB, which that player can't jump in from the drive; or never)
+            usbSvc: d.usbSvc === 'all' || d.usbSvc === 'big' || d.usbSvc === 'never' ? d.usbSvc : oldPlayer() ? 'all' : 'big',
             // (an MKV's other subtitle tracks left out through the service: player-core's blankFits.
             // Never by default from Tizen 5: those TVs play many tracks well, and a reopen through
             // the service after the first jump cost time — StremioK Fast's default, GingerJones, MIT)

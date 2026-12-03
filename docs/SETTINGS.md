@@ -228,6 +228,7 @@ Variants (*Spanish (Latin America)*, *English (UK)*…), here and in Audio: thei
 | *Read the file's details* | **USB drives only**, All files, Off | Codec, HDR, tracks: Stream info. Links, network folders: more requests. |
 | *Leave out other subtitle tracks* | Always, More than 5 (**2017–18 TVs**), After a jump, **Never** | MKVs with many can stutter: through the service, your languages' only (none: the first). |
 | *HLS through StremioK's service* | Off, **Sources that need headers**, All HLS sources | The service sends headers the player can't. Hold OK on a source: once. |
+| *USB files through StremioK's service* | Always (**2017–18 TVs**), **Over 2 GB only**, Never | Straight from the drive, older TVs' players can jam resuming a file. |
 
 ### Player screen
 
