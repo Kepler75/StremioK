@@ -55,6 +55,10 @@
     function iptvBrowser(rows, kind) {
         _kind = kind || 'tv';
         var groups = groupsNow(_kind), old = _b && _b.kind === _kind ? _b : null;
+        // (focus in the browser drawn before — a favorite added from a channel's menu redraws the
+        // IPTV rows: back on the same channel, or group, not the top menu)
+        var was = Focus.current(), back = old && was && old.wrap.contains(was) ? (old.gEl.contains(was) ? 'g' : 'c') : null;
+        var backId = back === 'c' && old.groups[old.g] && old.groups[old.g].list[old.c] ? old.groups[old.g].list[old.c].id : null;
         rows.className = 'rows iptvb-rows';
         if (!groups.length) { rows.appendChild(U.el('div', 'row-empty', U.t('Nothing here yet.'))); _b = null; return; }
         var wrap = U.el('div', 'iptvb' + (previewOn() ? ' with-pip' : ''));
@@ -73,9 +77,11 @@
         rows.__noScroll = true;
         fit(b);
         b.c = Math.min(b.at[groups[g].name] || 0, groups[g].list.length - 1);
+        if (backId != null) { groups[g].list.forEach(function (m, i) { if (m.id === backId) { b.c = i; } }); }
         b.gTop = Math.max(0, Math.min(g - 2, groups.length - b.gRows));
         b.cTop = Math.max(0, Math.min(b.c - 2, groups[g].list.length - b.cRows));
         drawGroups(); drawChans(); drawInfo(); drawPip();
+        if (back) { var to = back === 'g' ? groupNode(g) : chanNode(b.c); if (to) { Focus.setFocus(to); } }
         if (!_hooked && epg() && epg().onChange) {
             _hooked = true;
             epg().onChange(function () { if (alive()) { drawChans(true); drawInfo(); } });

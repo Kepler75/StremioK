@@ -117,14 +117,17 @@ var NetFolders = (function () {
         save(all().map(function (x) { if (x.id !== f.id) { return x; } var g = Object.assign({}, x); if (digest) { g.digest = true; } else { delete g.digest; } return g; }));
     }
     // The service's ticket for a folder whose files play through it (Digest), asked as a file
-    // starts (prepare) and kept TICKET_MS (the service keeps it hours, while used).
+    // starts (prepare) and kept TICKET_MS (the service keeps it hours, while used). fresh: asked
+    // again whatever's kept — a file opened again (back from the background, a reload) may come
+    // after the service let it go (unused for hours: #37's 15 h in the background, its link
+    // "not found"); the same folder's ticket still in use comes back the same.
     var TICKET_MS = 3600000, _tickets = {};
     function needsTicket(f) { return !!(f && (f.digest || isSmb(f) || isDlna(f))); }   // (Digest, or a share: the TV's player can do neither)
-    function prepare(url) {
+    function prepare(url, fresh) {
         var f = folderOfUrl(url);
         if (!needsTicket(f)) { return null; }
         var t = _tickets[f.id];
-        if (t && Date.now() - t.at < TICKET_MS) { return Promise.resolve(t.ticket); }
+        if (t && !fresh && Date.now() - t.at < TICKET_MS) { return Promise.resolve(t.ticket); }
         return ask(f, 'open', null, 8000, 4096).then(function (r) {
             if (!r || !/^[0-9a-f]{32}$/.test(r.ticket || '')) { throw new Error('no ticket'); }
             _tickets[f.id] = { ticket: r.ticket, at: Date.now() };
@@ -193,18 +196,37 @@ var NetFolders = (function () {
     // Keep a folder probe() found (the same address again: replaced).
     // (the same address again, its sign-in changed say: the same folder, its id kept, so what was
     // saved under it (Continue Watching, its index) still finds it; in its place in the list)
-    function add(p) {
-        var had = all(), old = had.filter(function (f) { return f.url === p.url; })[0] || null;
+    // id: a folder edited (Settings: Edit address and sign-in): that one replaced, its id, name
+    // you gave it and on / off kept; its address changed: its index goes (its files' links were
+    // the old address's), Index again reads it.
+    function add(p, id) {
+        var had = all(), old = (id ? had.filter(function (f) { return f.id === id; })[0] : null) || had.filter(function (f) { return f.url === p.url; })[0] || null;
+        var dup = id ? had.filter(function (f) { return f.url === p.url && f.id !== id; })[0] : null;
+        if (dup) { throw new Error(U.t('“{name}” has that address already', { name: dup.name })); }
         if (!old && had.length >= MAX) { throw new Error(U.t('Up to {n} network folders', { n: MAX })); }
-        var f = { id: old ? old.id : newId(), name: p.name || nameOf(p.url), url: p.url, user: p.user || '', pass: p.pass || '', cert: p.cert || '', at: Date.now() };
+        var named = !!(old && old.named), moved = !!(old && old.url !== p.url);
+        var f = { id: old ? old.id : newId(), name: named ? old.name : p.name || nameOf(p.url), url: p.url, user: p.user || '', pass: p.pass || '', cert: p.cert || '', at: Date.now() };
+        if (named) { f.named = true; }
+        if (id && old && old.off) { f.off = true; }
         if (p.digest) { f.digest = true; }
         if (p.kind === 'smb') { f.kind = 'smb'; }
         if (p.kind === 'dlna') { f.kind = 'dlna'; f.control = p.control; }
         if (old) { delete _tickets[old.id]; }   // (its ticket was for the old sign-in)
         var l = old ? had.map(function (x) { return x === old ? f : x; }) : had.concat([f]);
         save(l);
-        U.log('local', 'Network folder “' + f.name + '” added' + (f.cert ? ' (its certificate trusted)' : ''));
+        if (moved && typeof LocalMedia !== 'undefined' && LocalMedia.forgetDrive) { LocalMedia.forgetDrive('dav:' + f.id); }
+        U.log('local', 'Network folder “' + f.name + '” ' + (id ? 'edited' : 'added') + (f.cert ? ' (its certificate trusted)' : ''));
         return f;
+    }
+    // Its name in Home › Local (empty: the one made from its address again).
+    function rename(id, name) {
+        name = ('' + (name || '')).replace(/\s+/g, ' ').trim().slice(0, 80);
+        save(all().map(function (f) {
+            if (f.id !== id) { return f; }
+            var g = Object.assign({}, f);
+            if (name) { g.name = name; g.named = true; } else { g.name = isDlna(f) ? f.name : nameOf(f.url); delete g.named; }
+            return g;
+        }));
     }
     function setOn(id, on) {
         save(all().map(function (f) {
@@ -222,7 +244,7 @@ var NetFolders = (function () {
 
     return {
         all: all, folders: folders, get: get, drives: drives, driveOf: driveOf, onChange: onChange,
-        addressProblem: addressProblem, nameOf: nameOf, probe: probe, add: add, setOn: setOn, remove: remove,
+        addressProblem: addressProblem, nameOf: nameOf, probe: probe, add: add, rename: rename, setOn: setOn, remove: remove,
         list: list, walk: walk, headers: headers, subPath: subPath, mediaInfo: mediaInfo, prepare: prepare, shares: shares, smbHostOf: smbHostOf, isSmb: isSmb, isDlna: isDlna, discover: discover, fileUrl: fileUrl, folderOfUrl: folderOfUrl, relOf: relOf, playUrl: playUrl
     };
 })();

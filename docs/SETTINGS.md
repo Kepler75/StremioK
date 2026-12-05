@@ -104,6 +104,7 @@ them, ↻ to download one again, and OK on one for *Rename*, *Turn off* /
 | *Stalker channels* | **First 100 pages**, Whole portal | How much of a portal is read (100 pages: about 1,400). *Whole portal*: minutes each ↻; a portal may block such a MAC. *Channel groups*: only those. |
 | *Stalker films and series* | **Kept 10 minutes**, Kept 5 minutes, Off | How long a portal's row, category or search is kept. |
 | *Channel list ›* *Merge duplicate channels* | **Off**, On: each copy a source, On: the best copy at once | One tile per channel listed twice or more: copies as sources, best first, or the best at once (the next if it fails). |
+| *Channel list ›* *Sort channels* | **As the playlist has them**, A–Z, in each group | How a group's channels are shown; their numbers stay the playlist's. |
 | *Channel list ›* *Countries first* | **None**, your list | These countries' (UK, US…) or first words' (VIP) groups first. |
 | *Channel list ›* *Hide channels with these words* | **None**, your list | Left out when its name or group has one (your addons' channels too); adult words suggested. |
 | *TV guide ›* *Extra TV guides* | **None**, epgshare01's by country, a link | Up to 6, for your addons' channels and those your playlists' guides leave empty. |
@@ -143,7 +144,7 @@ to add (OK adds one; hidden system apps on request). On the TV only.
 | Setting | Choices | What it does |
 |---------|---------|--------------|
 | *Add a network folder* | WebDAV, SMB share, DLNA server | Its address and sign-in, a share to pick, or a server found (see the [user guide](USER-GUIDE.md#a-network-folder)). |
-| Each folder | *Turn off* / *on*, *Index again*, *Remove* | Off: its sources set aside, its index kept. |
+| Each folder | *Turn off* / *on*, *Index again*, *Edit address and sign-in*, *Rename*, *Remove* | Off: its sources set aside, its index kept. |
 
 ### Media servers
 
@@ -172,9 +173,9 @@ on a USB drive. What it has is listed to tick and import. See [Getting started](
 
 ### Export configuration
 
-Addons (in order), playlists, portals, API keys, settings and, if ticked, your history
-(progress, watched marks, Continue Watching), as a file for your phone, or saved to a USB drive
-(`StremioK/stremiok-backup.txt`). It holds passwords: keep it private. An import replaces yours (StremioK restarts).
+Addons (in order), playlists, portals, API keys, settings, network folders, media servers,
+download client, Nuvio plugins and, if ticked, history (progress, watched marks, favorites),
+for your phone or a USB drive (`StremioK/stremiok-backup.txt`). It holds passwords: keep it private. Imports replace yours.
 
 ## Playback
 

@@ -312,9 +312,19 @@
         S.subMenuEl.appendChild(U.el('div', 'sm-title', m.title));
         if (m.node) { S.subMenuEl.appendChild(m.node); }   // (Continue on phone: its QR)
         var list = U.el('div', 'sm-list');
+        // (the one chosen: ✓ in a fixed space before its name, so a long name cut short still shows
+        // it — in a menu with a choice in it, every name starts at the same place. Written after the
+        // name, "Name  ✓" as before, and shown first by the style: sm-ticks)
+        var ticks = m.items.some(function (it) { return it.sel; });
         m.items.forEach(function (it, i) {
-            var node = U.el('div', 'sm-item' + (m.wide ? ' sm-tall' : '') + (i === m.idx ? ' sel' : ''));
-            node.appendChild(U.el('div', 'sm-main', it.label + (it.sel ? '  ✓' : '')));
+            var node = U.el('div', 'sm-item' + (m.wide ? ' sm-tall' : '') + (ticks ? ' sm-ticked' : '') + (i === m.idx ? ' sel' : ''));   // (sm-ticked: its second line under the name, past the ✓'s space)
+            if (!ticks) { node.appendChild(U.el('div', 'sm-main', it.label)); }
+            else {
+                var main = U.el('div', 'sm-main sm-ticks');
+                main.appendChild(U.el('span', 'sm-name', it.label));
+                main.appendChild(U.el('span', 'sm-tick', it.sel ? '  ✓' : ''));
+                node.appendChild(main);
+            }
             if (it.detail) { node.appendChild(U.el('div', 'sm-detail', it.detail)); }
             list.appendChild(node);
         });

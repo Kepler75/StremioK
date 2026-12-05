@@ -449,6 +449,10 @@ var EPG = (function () {
     function guided() {   // (your favorites first; your addons' channels after your playlists')
         var all = (typeof IPTV !== 'undefined' && IPTV.channels ? IPTV.channels() : []).concat(Object.keys(_addon).map(function (id) { return _addon[id]; })).filter(function (c) { return !!guideOf(c); });
         var fav = IPTV.isFavorite ? all.filter(function (c) { return IPTV.isFavorite(c.id); }) : [];
+        if (IPTV.favPlace) {   // (in your own order, #47)
+            var at = function (c) { var pl = IPTV.favPlace(c.id); return pl ? pl.at : 1e9; };
+            fav = fav.map(function (c, i) { return { c: c, a: at(c), i: i }; }).sort(function (x, y) { return x.a - y.a || x.i - y.i; }).map(function (x) { return x.c; });
+        }
         return fav.concat(all.filter(function (c) { return fav.indexOf(c) === -1; }));
     }
     // Many channels' programs from 'from' to 'to' (the Guide tab): Promise of { id: programs },

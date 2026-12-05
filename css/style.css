@@ -259,6 +259,10 @@ body.zoom-130 #sub-menu { max-height: 541px; } body.zoom-130 #sub-menu .sm-list 
 body.zoom-140 #sub-menu { max-height: 482px; } body.zoom-140 #sub-menu .sm-list { max-height: 392px; }
 #sub-menu .sm-item { padding: 12px 16px; border-radius: 8px; border: 3px solid transparent; }
 #sub-menu .sm-item .sm-main { font-size: 22px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#sub-menu .sm-item .sm-ticks { display: -webkit-flex; display: flex; }
+#sub-menu .sm-item .sm-ticks .sm-tick { -webkit-order: -1; order: -1; -webkit-flex: none; flex: none; width: 30px; white-space: nowrap; overflow: hidden; }
+#sub-menu .sm-item.sm-ticked .sm-detail { padding-left: 30px; }
+#sub-menu .sm-item .sm-ticks .sm-name { -webkit-flex: 1; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #sub-menu .sm-item .sm-detail { font-size: 16px; color: #9aa2b1; margin-top: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #sub-menu .sm-item.sm-tall .sm-detail { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; max-height: 42px; line-height: 21px; }
 #sub-menu .sm-item.sel { background: #818cf8; color: #0e1117; }
@@ -673,6 +677,9 @@ body.fx-full .row-loading .row-scroller { -webkit-animation: ph-pulse 1.6s ease-
 .card.local-folder { background: #1c2333; }
 .card.local-folder .fallback { font-size: 24px; color: #c9cfdb; }
 .card.local-video .fallback { font-size: 18px; word-break: break-word; }
+/* ...whose name is on the tile already (a folder, ⬆ Back, the index, a video or subtitle file
+   with no poster): not said again under it */
+.card.local-folder .cap, .card.local-video.name-only .cap, .card.local-sub.name-only .cap { display: none; }
 
 /* Hide spoilers: an unwatched episode's still, blurred */
 .ep-thumb.spoiler { -webkit-filter: blur(14px); filter: blur(14px); }

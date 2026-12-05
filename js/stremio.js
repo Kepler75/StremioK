@@ -610,14 +610,22 @@ var Stremio = (function () {
     // (a playlist's name, guide link, off), stalker (a portal) and store (one of EXPORT_STORE, what
     // you chose in Settings: not caches or your Trakt sign-in; integrations without the three keys,
     // which have their own lines, or Trakt's) and history (one of HISTORY_STORE, when ticked: where
-    // you stopped, watched marks…). Imported settings and history replace yours, only those listed.
+    // you stopped, watched marks…) and sources (one of SOURCES_STORE: network folders, media
+    // servers, the download client, Nuvio plugin repositories, sign-ins too; a plugin's code is
+    // downloaded again when first used). Imported settings, history and sources replace yours,
+    // only those listed. (Not media servers' watched marks, stremiok.media.watched: read again
+    // from the servers.)
     var EXPORT_LINE = '#!stremiok ';
     var EXPORT_STORE = ['stremiok.prefs', 'stremiok.feeds', 'stremiok.searchfeeds', 'stremiok.sourcefeeds', 'stremiok.ranking', 'stremiok.server', 'stremiok.formats',
         'stremiok.resblock', 'stremiok.subcfg', 'stremiok.audiocfg', 'stremiok.playercfg', 'stremiok.private', 'stremiok.youtube', 'stremiok.appshortcuts',
         'stremiok.appsallowed', 'stremiok.aiomanager', 'stremiok.iptv.stalkerall', 'stremiok.iptv.stalkerkeep', 'stremiok.iptv.every', 'stremiok.iptv.last', 'stremiok.iptv.tidy', 'stremiok.iptv.extraguides', 'stremiok.iptv.guidenames', 'stremiok.local.matching', 'stremiok.local.hidden',
-        'stremiok.addonsoff', 'stremiok.integrations'];
+        'stremiok.addonsoff', 'stremiok.integrations', 'stremiok.epalerts'];
     var HISTORY_STORE = ['stremiok.progress', 'stremiok.watched', 'stremiok.cworder', 'stremiok.subhist', 'stremiok.audiohist', 'stremiok.playedsrc', 'stremiok.seriessrc',
-        'stremiok.unsuitable', 'stremiok.aspects', 'stremiok.iptv.favs', 'stremiok.local.matches', 'stremiok.local.fixes'];
+        'stremiok.unsuitable', 'stremiok.aspects', 'stremiok.iptv.favs', 'stremiok.local.matches', 'stremiok.local.fixes',
+        'stremiok.live.favs', 'stremiok.iptv.recent', 'stremiok.searchhist', 'stremiok.audiodelay', 'stremiok.ytlang', 'stremiok.livefix', 'stremiok.liveformat',
+        'stremiok.keptsrc', 'stremiok.nuvio.marks'];
+    var SOURCES_STORE = ['stremiok.netfolders', 'stremiok.jellyfin.servers', 'stremiok.jellyfin.libs', 'stremiok.plex.servers', 'stremiok.plex.libs',
+        'stremiok.dlclient', 'stremiok.plugins'];
     function plural(n, one) { return n + ' ' + one + (n === 1 ? '' : 's'); }
     function iptvLists() { return (_hasIptv && IPTV.getPlaylists) ? IPTV.getPlaylists() : []; }
     // What there is to export: [{ key, label }] (settings always).
@@ -630,6 +638,7 @@ var Stremio = (function () {
         if (st) { out.push({ key: 'stalker', label: U.tn(st, '{n} Stalker portal (their MAC addresses)', '{n} Stalker portals (their MAC addresses)') }); }
         if (keys.length) { out.push({ key: 'keys', label: U.t('API keys: {keys}', { keys: keys.join(', ') }) }); }
         out.push({ key: 'settings', label: U.t('Your settings: look, Home, playback, subtitles, sources, streaming server, YouTube…') });
+        if (SOURCES_STORE.some(function (k) { return U.store.get(k, null) != null; })) { out.push({ key: 'sources', label: U.t('Network folders, media servers, download client, Nuvio plugins (their sign-ins too)') }); }
         if (HISTORY_STORE.some(function (k) { return U.store.get(k, null) != null; })) { out.push({ key: 'history', label: U.t('Your history: where you stopped, watched marks, Continue Watching…'), off: true }); }
         return out;
     }
@@ -683,11 +692,18 @@ var Stremio = (function () {
                 if (v !== null && v !== undefined) { out.push(EXPORT_LINE + 'history ' + JSON.stringify({ k: key.replace(/^stremiok\./, ''), v: v })); }
             });
         }
+        if (want.sources) {
+            out.push('');
+            SOURCES_STORE.forEach(function (key) {
+                var v = U.store.get(key, null);
+                if (v !== null && v !== undefined) { out.push(EXPORT_LINE + 'sources ' + JSON.stringify({ k: key.replace(/^stremiok\./, ''), v: v })); }
+            });
+        }
         return out.join('\n') + '\n';
     }
     function parseSetupList(text) {
         var out = { items: [], ignored: 0 }, seen = {}, mine = getAddonUrls(), integ = getIntegrations();
-        var have = iptvLists(), lists = have.map(function (x) { return x.url; }), details = {}, store = [], hist = [];
+        var have = iptvLists(), lists = have.map(function (x) { return x.url; }), details = {}, store = [], hist = [], srcs = [];
         function push(it) { var k = it.kind + ' ' + it.value; if (seen[k]) { return; } seen[k] = 1; out.items.push(it); }
         function stremiokLine(rest) {   // (an export's own lines: see exportSetup)
             var m = /^([a-z]+)\s+(\{[\s\S]*\})$/.exec(rest), o = null;
@@ -703,6 +719,7 @@ var Stremio = (function () {
             if (m[1] === 'store' && typeof o.k === 'string' && EXPORT_STORE.indexOf('stremiok.' + o.k) !== -1 && o.v !== undefined && o.v !== null) { store.push(o); return; }
             if (m[1] === 'profile' && typeof o.name === 'string') { out.profile = { name: U.drawable(o.name).trim().slice(0, 24), color: typeof o.color === 'string' ? o.color : '' }; return; }
             if (m[1] === 'history' && typeof o.k === 'string' && HISTORY_STORE.indexOf('stremiok.' + o.k) !== -1 && o.v !== undefined && o.v !== null) { hist.push(o); return; }
+            if (m[1] === 'sources' && typeof o.k === 'string' && SOURCES_STORE.indexOf('stremiok.' + o.k) !== -1 && o.v !== undefined && o.v !== null) { srcs.push(o); return; }
             out.ignored++;
         }
         ('' + (text || '')).split(/\r?\n/).forEach(function (line) {
@@ -730,6 +747,7 @@ var Stremio = (function () {
         });
         if (store.length) { push({ kind: 'settings', value: 'settings', entries: store, label: U.tn(store.length, 'Your settings ({n} part)', 'Your settings ({n} parts)'), have: false, note: U.t('replaces yours') }); }
         if (hist.length) { push({ kind: 'history', value: 'history', entries: hist, label: U.t('Your history and progress'), have: false, note: U.t('replaces yours') }); }
+        if (srcs.length) { push({ kind: 'sources', value: 'sources', entries: srcs, label: U.t('Network folders, media servers, download client, Nuvio plugins'), have: false, note: U.t('replaces yours') }); }
         return out;
     }
     function playlistDetails(id, d) {
@@ -739,7 +757,7 @@ var Stremio = (function () {
     }
     // Import the chosen lines (parseSetupList's items): what was added, as importSetupList says.
     function applySetupEntries(items) {
-        var result = { addons: 0, playlists: 0, omdb: false, tmdb: false, mdblist: false, settings: false, history: false, ignored: 0 };
+        var result = { addons: 0, playlists: 0, omdb: false, tmdb: false, mdblist: false, settings: false, history: false, sources: false, ignored: 0 };
         (items || []).forEach(function (it) {
             if (KEY_NAMES[it.kind]) { setIntegration(it.kind, it.value); result[it.kind] = true; }
             else if (it.kind === 'playlist') {
@@ -765,6 +783,9 @@ var Stremio = (function () {
             } else if (it.kind === 'history') {
                 it.entries.forEach(function (o) { var key = 'stremiok.' + o.k; if (HISTORY_STORE.indexOf(key) !== -1) { U.store.set(key, o.v); } });
                 result.history = true;
+            } else if (it.kind === 'sources') {
+                it.entries.forEach(function (o) { var key = 'stremiok.' + o.k; if (SOURCES_STORE.indexOf(key) !== -1) { U.store.set(key, o.v); } });
+                result.sources = true;
             }
             else if (it.kind === 'addon') {
                 var added = addAddon(it.value);

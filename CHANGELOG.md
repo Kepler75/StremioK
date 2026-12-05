@@ -3,6 +3,25 @@
 What changed in each version of StremioK, newest first. How everything works is in the
 [user guide](docs/USER-GUIDE.md).
 
+## 2.4.22 — 2026-12-05
+New:
+- **IPTV favorites in your own order** (#47): hold OK on a favorite channel (its card, or on the
+  Guide) › *Move in favorites*: Up, Down, To the top, To the bottom.
+- **Sort channels** (Settings › Content › IPTV › Channel list): as the playlist has them, or A–Z
+  in each group.
+- **Network folders can be edited:** a folder's menu has *Edit address and sign-in* and *Rename*.
+- **Export configuration keeps more:** network folders, media servers, the download client and
+  Nuvio plugin repositories (sign-ins too); with your history, live-channel favorites, recent
+  searches, audio delays and more.
+- **The chosen track's ✓ comes first** in the player's menus (#37), so a long track name cut short
+  no longer hides it.
+
+Fixed:
+- **A share's file plays again after hours in the background** (#37): it failed with "not found".
+- **The next episode keeps your subtitle language** when started from the player (*Next*).
+- Support for **TorBox's WebDAV folder** (it used to show 0 videos).
+- **Local** removed redundant names on unmatched tiles.
+
 ## 2.4.21 — 2026-12-03
 New:
 - **INFO works as a held OK outside the player** (#45): the same menus (*Hold OK for more*), for

@@ -984,7 +984,7 @@ var ViewParts = {};
             var img = U.el('img', 'poster');
             img.onerror = function () {
                 if (meta._posterAlt && !img.__alt) { img.__alt = true; U.deferImage(img, U.cardImage(meta._posterAlt, landscape ? 'landscape' : 'poster')); return; }   // (a second picture to try)
-                img.style.display = 'none'; c.classList.remove('art'); c.appendChild(U.el('div', 'fallback', meta.name || meta.title || ''));
+                img.style.display = 'none'; c.classList.remove('art'); c.classList.add('name-only'); c.appendChild(U.el('div', 'fallback', meta.name || meta.title || ''));
             };
             // (#46: a poster carries its own title: Cinema leaves the name off it on Home, where the
             // focused one's is above the row; a channel's or a station's logo keeps it)
@@ -992,6 +992,7 @@ var ViewParts = {};
             c.appendChild(img);
             U.deferImage(img, src);
         } else {
+            c.className += ' name-only';   // (no picture: its name on the tile; see .local-video.name-only)
             c.appendChild(U.el('div', 'fallback', meta.name || meta.title || ''));
         }
         c.appendChild(U.el('div', 'cap', meta.name || meta.title || ''));
@@ -1122,6 +1123,36 @@ var ViewParts = {};
         return true;
     }
     function catchupOk(id, p) { return !!(typeof IPTV !== 'undefined' && IPTV.catchupStream && IPTV.catchupStream(id, p.start, p.stop)); }
+    // ▲▼ Move in favorites (#47: your own order), from a favorite channel's menu (a card's, the
+    // Guide's): Up, Down, To the top, To the bottom, Done — the menu stays open, on what you picked,
+    // so OK again moves it on; its place in the title. The IPTV rows follow once it closes (Done
+    // or BACK): Home doesn't redraw under a menu, and a reload done while it was open left them
+    // as they were (seen on the 2017 TV: To the top, still 4th).
+    function moveFavoriteMenu(meta) {
+        var name = meta.name || meta.title || '', last = 'up', moved = false;
+        function title() { var pl = IPTV.favPlace(meta.id); return U.t('Move in favorites') + ':  ' + name + (pl ? '  ·  ' + U.t('{at} of {of}', { at: pl.at, of: pl.of }) : ''); }
+        function closed() {
+            setTimeout(function () {   // (closed for a pick, opened again at once: not yet)
+                if (!moved || isModalOpen()) { return; }
+                moved = false;
+                markHomeDirty();
+                refreshAddonRows('local:iptv');
+            }, 0);
+        }
+        function open() {
+            pickList(title(), [['up', U.t('▲  Up')], ['down', U.t('▼  Down')], ['top', U.t('▲  To the top')], ['bottom', U.t('▼  To the bottom')], ['done', U.t('✓  Done')]], last, function (v) {
+                if (v === 'done') { return; }
+                last = v;
+                if (IPTV.moveFavorite(meta.id, v)) { moved = true; }
+                open();
+            });
+            onModalClose(closed);
+        }
+        open();
+    }
+    function canMoveFavorite(id) { var pl = IPTV.favPlace && IPTV.favPlace(id); return !!pl && pl.of > 1; }
+    V.moveFavoriteMenu = moveFavoriteMenu; V.canMoveFavorite = canMoveFavorite;
+
     // Hold OK on a channel card: ▶ Watch now, ★ Add to / Remove from favorites, 🔍 Find in your
     // addons (what's on now, as the Guide's menu does: js/view-guide.js), and its schedule from 2
     // hours ago to tomorrow (what's on now marked, and picked); OK on a program says what it is.
@@ -1135,6 +1166,7 @@ var ViewParts = {};
             if (!hold.still()) { return; }   // (left meanwhile)
             var fav = IPTV.isFavorite(meta.id), t = Date.now() / 1000, at = 'play';
             var items = [['play', U.t('▶  Watch now')], ['fav', fav ? U.t('★  Remove from favorites') : U.t('★  Add to favorites')]];
+            if (fav && canMoveFavorite(meta.id)) { items.push(['move', U.t('▲▼  Move in favorites')]); }
             var onNow = list.filter(function (p) { return p.start <= t && t < p.stop && p.title; })[0];
             if (onNow && V.findInAddons) { items.push(['find', U.t('🔍  Find in your addons')]); }
             list.forEach(function (p, i) {
@@ -1144,6 +1176,7 @@ var ViewParts = {};
             });
             pickList((meta.name || '') + (list.length ? '  ·  ' + U.t('TV guide') : ''), items, at, function (v) {
                 if (v === 'play') { card.__onselect(); return; }
+                if (v === 'move') { moveFavoriteMenu(meta); return; }
                 if (v === 'find') { var home = scr('home'); V.findInAddons(onNow, function () { return !/\bhidden\b/.test(home.className); }); return; }
                 if (v === 'fav') {
                     IPTV.setFavorite(meta.id, !fav, meta);   // (an addon's channel: kept with its name and logo)

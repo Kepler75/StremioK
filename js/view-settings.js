@@ -1582,10 +1582,11 @@
                 if (imported.mdblist) { parts.push(U.t('MDBList key')); }
                 if (imported.settings) { parts.push(U.t('your settings')); }
                 if (imported.history) { parts.push(U.t('your history')); }
+                if (imported.sources) { parts.push(U.t('your network folders, media servers and plugins')); }
                 if (imported.addons || imported.playlists) { clearCatalogCache(); }
                 var message = parts.length ? U.t('Imported: {what}', { what: parts.join(', ') }) : U.t('Nothing imported');
                 if (parsed.ignored) { message += ' ' + U.t('({n} ignored)', { n: parsed.ignored }); }
-                if (imported.settings || imported.history) {   // (every part of StremioK reads them afresh)
+                if (imported.settings || imported.history || imported.sources) {   // (every part of StremioK reads them afresh)
                     U.toast(message + '. StremioK starts again with them…', 4000);
                     setTimeout(function () { try { window.location.reload(); } catch (e) {} }, 2500);
                     return;
@@ -1828,6 +1829,15 @@
     var SERVERS = [['', U.t('Off')], ['stremio', U.t('Stremio server')], ['torrserver', U.t('TorrServer')]];
     var SERVER_PORT = { stremio: 11470, torrserver: 8090 };
     var TORRENT_WAITS = [['45', U.t('45 seconds')], ['60', U.t('1 minute')], ['120', U.t('2 minutes')], ['180', U.t('3 minutes')], ['300', U.t('5 minutes')]];
+    // Streaming server and Download client drawn again (landing, a value changed): focus on the
+    // row changed (_cfgFocus: its __cfgKey), else the first. (Neither set focus: it was lost.)
+    var _cfgFocus = null;
+    function focusCfg(wrap) {
+        var l = wrap.querySelectorAll('.focusable'), want = null;
+        for (var i = 0; _cfgFocus && i < l.length; i++) { if (l[i].__cfgKey === _cfgFocus) { want = l[i]; } }
+        _cfgFocus = null;
+        Focus.setScope(scr('settings'), want || l[0] || undefined);
+    }
     function askServerAddress(kind, url) {
         var eg = 'http://192.168.0.10:' + SERVER_PORT[kind];
         App.openEntry({
@@ -1842,19 +1852,23 @@
         wrap.appendChild(U.el('h2', null, U.t('Streaming server')));
         wrap.appendChild(U.el('div', 'hint', 'Torrent-only sources play through it; Stremio’s can also convert a video the TV can’t play.'));
         var sv = Stremio.server();
-        wrap.appendChild(subPickRow(U.t('Server'), SERVERS, 'kind', {
+        var kindRow = subPickRow(U.t('Server'), SERVERS, 'kind', {
             get: function () { return { kind: Stremio.server().kind }; },
             set: function (cfg) {
                 var cur = Stremio.server();
+                _cfgFocus = 'kind';
                 if (!cfg.kind) { Stremio.setServer({ kind: '' }); renderSettings(); return; }
                 askServerAddress(cfg.kind, cur.kind === cfg.kind ? cur.url : '');
             }
-        }));
-        if (!sv.kind) { return; }
+        });
+        kindRow.__cfgKey = 'kind';
+        wrap.appendChild(kindRow);
+        if (!sv.kind) { focusCfg(wrap); return; }
         var addr = U.el('div', 'addon-item focusable cfg-row');
+        addr.__cfgKey = 'url';
         addr.appendChild(U.el('div', 'a-name', U.t('Address:') + '  ' + sv.url));
         addr.appendChild(U.el('div', 'a-url', U.t('Press OK to change')));
-        addr.__onselect = function () { askServerAddress(sv.kind, sv.url); };
+        addr.__onselect = function () { _cfgFocus = 'url'; askServerAddress(sv.kind, sv.url); };
         wrap.appendChild(addr);
         var test = U.el('div', 'addon-item focusable cfg-row'), said = U.el('div', 'a-url', U.t('Press OK to see whether it answers'));
         test.appendChild(U.el('div', 'a-name', U.t('Test')));
@@ -1874,17 +1888,19 @@
                 set: function (cfg) { Stremio.setServer({ kind: 'stremio', convert: cfg.convert === 'on' }); }
             }));
         }
+        focusCfg(wrap);
     }
 
     // Download client (#39): your qBittorrent or Transmission (see Stremio.dlClient); a torrent
     // source's menu then sends it there. Picking one asks for its address; Test signs in.
     var DLCS = [['', U.t('Off')], ['qbit', 'qBittorrent'], ['trans', 'Transmission']];
     var DLC_PORT = { qbit: 8080, trans: 9091 };
-    function dlcRow(wrap, name, value, onselect) {
+    function dlcRow(wrap, name, value, onselect, key) {
         var row = U.el('div', 'addon-item focusable cfg-row');
         row.appendChild(U.el('div', 'a-name', name + '  ' + value));
         row.appendChild(U.el('div', 'a-url', U.t('Press OK to change')));
-        row.__onselect = onselect;
+        row.__cfgKey = key;
+        row.__onselect = function () { _cfgFocus = key; onselect(); };
         wrap.appendChild(row);
     }
     function askDlcText(cfg, field, after) {
@@ -1908,30 +1924,33 @@
         wrap.appendChild(U.el('h2', null, U.t('Download client')));
         wrap.appendChild(U.el('div', 'hint', U.t('Hold OK on a torrent source and pick Send to …: the whole torrent goes to your client, which downloads it to its own folders.')));
         var c = Stremio.dlClient();
-        wrap.appendChild(subPickRow(U.t('Client'), DLCS, 'kind', {
+        var kindRow = subPickRow(U.t('Client'), DLCS, 'kind', {
             get: function () { return { kind: Stremio.dlClient().kind }; },
             set: function (cfg) {
                 var cur = Stremio.dlClient();
+                _cfgFocus = 'kind';
                 if (!cfg.kind) { Stremio.setDlClient({ kind: '' }); renderSettings(); return; }
                 askDlcAddress(cfg.kind, cur.kind === cfg.kind ? cur.url : '');
             }
-        }));
-        if (!c.kind) { return; }
-        dlcRow(wrap, U.t('Address:'), c.url, function () { askDlcAddress(c.kind, c.url); });
+        });
+        kindRow.__cfgKey = 'kind';
+        wrap.appendChild(kindRow);
+        if (!c.kind) { focusCfg(wrap); return; }
+        dlcRow(wrap, U.t('Address:'), c.url, function () { askDlcAddress(c.kind, c.url); }, 'url');
         dlcRow(wrap, U.t('User name:'), c.user || U.t('none'), function () {
             askDlcText({ title: U.t('{server}: user name', { server: c.name }), hint: U.t('The user name for its web interface (empty: none). RETURN cancels.'), value: c.user, placeholder: 'admin' }, 'user');
-        });
+        }, 'user');
         dlcRow(wrap, U.t('Password:'), c.pass ? '••••••' : U.t('none'), function () {
             askDlcText({ title: U.t('{server}: password', { server: c.name }), hint: U.t('Its password (kept on the TV; empty: none). RETURN cancels.'), value: '', placeholder: U.t('password'), secret: true }, 'pass');
-        });
+        }, 'pass');
         if (c.kind === 'qbit') {
             dlcRow(wrap, U.t('Category:'), c.cat || U.t('none'), function () {
                 askDlcText({ title: U.t('qBittorrent: category'), hint: U.t('The category torrents are added with, like Movies (empty: none). RETURN cancels.'), value: c.cat, placeholder: 'StremioK' }, 'cat');
-            });
+            }, 'cat');
         } else {
             dlcRow(wrap, U.t('Download folder:'), c.dir || U.t('Transmission’s own'), function () {
                 askDlcText({ title: U.t('Transmission: download folder'), hint: U.t('A folder on the computer running Transmission, like /downloads/films (empty: its own). RETURN cancels.'), value: c.dir, placeholder: '/downloads' }, 'dir');
-            });
+            }, 'dir');
         }
         var test = U.el('div', 'addon-item focusable cfg-row'), said = U.el('div', 'a-url', U.t('Press OK to see whether it answers'));
         test.appendChild(U.el('div', 'a-name', U.t('Test')));
@@ -1941,6 +1960,7 @@
             Stremio.testDlClient().then(function (r) { said.textContent = (r.ok ? '✓ ' : '✗ ') + r.text; });
         };
         wrap.appendChild(test);
+        focusCfg(wrap);
     }
 
     var IPTV_EVERY = [['0', U.t('Off')], ['1', U.t('Every hour')], ['3', U.t('Every 3 hours')], ['6', U.t('Every 6 hours')], ['12', U.t('Every 12 hours')]];
@@ -2072,7 +2092,7 @@
 
         // (tidying the channels, and the TV guides: pages of their own)
         var sub = [];
-        if (playlists.length && IPTV.tidyCfg) { sub.push(sectionRow(U.t('Channel list  ›'), U.t('Merge duplicate channels, countries first, hide channels with these words'), 'iptvlist')); }
+        if (playlists.length && IPTV.tidyCfg) { sub.push(sectionRow(U.t('Channel list  ›'), U.t('Merge duplicate channels, sort channels, countries first, hide channels with these words'), 'iptvlist')); }
         if (typeof EPG !== 'undefined' && (playlists.length || (EPG.addonCount && EPG.addonCount())) && EPG.extraGuides && EPG.available && EPG.available()) { sub.push(sectionRow(U.t('TV guide  ›'), U.t('Extra TV guides, TV guide names'), 'iptvguide')); }   // (your addons' channels read the extra ones too: #43)
         sub.forEach(function (r) { r.className += ' cfg-row'; wrap.appendChild(r); });
 
@@ -2132,6 +2152,11 @@
             ['best', U.t('On: one tile, the best copy played at once (the next ones if it doesn’t start)')]], 'merge', {
             get: function () { return { merge: IPTV.tidyCfg().merge }; },
             set: function (c) { Stremio.iptvSetTidy({ merge: c.merge }); refreshAddonRows('local:iptv'); }
+        }));
+        // (#47: a group's channels A–Z; only how they're shown, the numbers stay the playlist's)
+        wrap.appendChild(subPickRow(U.t('Sort channels'), [['list', U.t('As the playlist has them (default)')], ['az', U.t('A–Z, in each group')]], 'sort', {
+            get: function () { return { sort: IPTV.tidyCfg().sort }; },
+            set: function (c) { Stremio.iptvSetTidy({ sort: c.sort }); refreshAddonRows('local:iptv'); }
         }));
         var cn = U.el('div', 'addon-item focusable cfg-row');
         cn.appendChild(U.el('div', 'a-name', U.t('Countries first') + ':  ' + (cfg.countries.length ? cfg.countries.join(', ') : U.t('None'))));
@@ -3196,9 +3221,18 @@
                 var d = NetFolders.driveOf(f), st = LocalMedia.status(d);
                 if (!f.off && st.state === 'scanning') { V.confirmStopIndexing(d, st, renderSettings); return; }
                 var opts = f.off ? [['on', U.t('Turn on')]] : [['off', U.t('Turn off')], ['index', st.left ? U.t('Continue matching ({n} titles left)', { n: st.left }) : U.t('Index again')]];
-                pickList(f.name, opts.concat([['remove', U.t('Remove')]]), null, function (v) {
+                var edits = NetFolders.isDlna(f) ? [] : [['edit', U.t('Edit address and sign-in')]];
+                pickList(f.name, opts.concat(edits, [['rename', U.t('Rename')], ['remove', U.t('Remove')]]), null, function (v) {
                     _focusChild = 'nf:' + f.id;
-                    if (v === 'on' || v === 'off') {
+                    if (v === 'edit') {
+                        if (NetFolders.isSmb(f)) { askSmbHost(NetFolders.smbHostOf(f.url) || '', f); } else { askNetAddress(f.url, f); }
+                    } else if (v === 'rename') {
+                        App.openEntry({
+                            title: U.t('Network folder: name'), hint: U.t('Its name in Home › Local; leave it empty for the one from its address. RETURN cancels.'), value: f.name, placeholder: f.name,
+                            validate: function () { return null; },
+                            onConfirm: function (name) { App.back(); NetFolders.rename(f.id, name); markHomeDirty(); renderSettings(); }
+                        });
+                    } else if (v === 'on' || v === 'off') {
                         NetFolders.setOn(f.id, v === 'on');
                         markHomeDirty();
                         U.toast('“' + f.name + '” ' + (v === 'on' ? 'on' : 'off'));
@@ -3225,7 +3259,9 @@
         var st = LocalMedia.status(NetFolders.driveOf(f));
         return (NetFolders.isDlna(f) ? 'DLNA  ·  ' + ((('' + f.control).match(/^https?:\/\/([^\/]+)/) || [])[1] || '') : f.url) + (f.user ? '   ·   ' + U.t('as {user}', { user: f.user }) : '') + (f.cert ? '   ·   ' + U.t('its certificate trusted') : '') + '   ·   ' + usbDriveLine(st, true);
     }
-    function askNetAddress(value) {
+    // ed: a folder edited (its address, user name and password filled in; the certificate you
+    // trusted kept while the address stays on the same host).
+    function askNetAddress(value, ed) {
         App.openEntry({
             title: U.t('Network folder: address'),
             hint: U.t('Its WebDAV address, like http://192.168.0.50:8080/media (https:// too). RETURN cancels.'),
@@ -3234,15 +3270,16 @@
             onConfirm: function (url) {
                 App.back();
                 App.openEntry({
-                    title: U.t('Network folder: user name'), hint: U.t('The user name it asks for; leave it empty if it asks for none. RETURN cancels.'), value: '', placeholder: U.t('user name'),
+                    title: U.t('Network folder: user name'), hint: U.t('The user name it asks for; leave it empty if it asks for none. RETURN cancels.'), value: ed ? ed.user || '' : '', placeholder: U.t('user name'),
                     validate: function () { return null; },
                     onConfirm: function (user) {
                         App.back();
-                        if (!('' + user).trim()) { netProbe(url, '', '', ''); return; }
+                        var cert = ed && originOf(url) === originOf(ed.url) ? ed.cert || '' : '';
+                        if (!('' + user).trim()) { netProbe(url, '', '', cert, undefined, undefined, ed); return; }
                         App.openEntry({
-                            title: U.t('Network folder: password'), hint: U.t('Its password (kept on the TV, sent only to that folder). RETURN cancels.'), value: '', placeholder: U.t('password'), secret: true,
+                            title: U.t('Network folder: password'), hint: U.t('Its password (kept on the TV, sent only to that folder). RETURN cancels.'), value: ed ? ed.pass || '' : '', placeholder: U.t('password'), secret: true,
                             validate: function () { return null; },
-                            onConfirm: function (pass) { App.back(); netProbe(url, ('' + user).trim(), '' + pass, ''); }
+                            onConfirm: function (pass) { App.back(); netProbe(url, ('' + user).trim(), '' + pass, cert, undefined, undefined, ed); }
                         });
                     }
                 });
@@ -3251,7 +3288,8 @@
     }
     // A Windows / NAS share: its server, a user name (none: a guest) and password, then one of
     // its shares to pick (the server's own list).
-    function askSmbHost(value) {
+    function originOf(u) { var m = /^(https?:\/\/[^\/?#]+)/i.exec('' + (u || '')); return m ? m[1].toLowerCase() : ''; }
+    function askSmbHost(value, ed) {
         App.openEntry({
             title: U.t('Share: the server'),
             hint: U.t('Its name or address on your network, like 192.168.0.50 or nas.local. RETURN cancels.'),
@@ -3261,16 +3299,16 @@
                 var host = NetFolders.smbHostOf(v);
                 App.back();
                 App.openEntry({
-                    title: U.t('Share: user name'), hint: U.t('Its user name (DOMAIN\\name for a domain); leave it empty to go in as a guest. RETURN cancels.'), value: '', placeholder: U.t('user name'),
+                    title: U.t('Share: user name'), hint: U.t('Its user name (DOMAIN\\name for a domain); leave it empty to go in as a guest. RETURN cancels.'), value: ed ? ed.user || '' : '', placeholder: U.t('user name'),
                     validate: function () { return null; },
                     onConfirm: function (user) {
                         App.back();
                         user = ('' + user).trim();
-                        if (!user) { smbShares(host, '', ''); return; }
+                        if (!user) { smbShares(host, '', '', ed); return; }
                         App.openEntry({
-                            title: U.t('Share: password'), hint: U.t('Its password (kept on the TV, sent only to that server). RETURN cancels.'), value: '', placeholder: U.t('password'), secret: true,
+                            title: U.t('Share: password'), hint: U.t('Its password (kept on the TV, sent only to that server). RETURN cancels.'), value: ed ? ed.pass || '' : '', placeholder: U.t('password'), secret: true,
                             validate: function () { return null; },
-                            onConfirm: function (pass) { App.back(); smbShares(host, user, '' + pass); }
+                            onConfirm: function (pass) { App.back(); smbShares(host, user, '' + pass, ed); }
                         });
                     }
                 });
@@ -3290,33 +3328,35 @@
             });
         }, function (e) { U.spinner(false); U.toast((e && e.message) || U.t('It failed'), 7000); });
     }
-    function smbShares(host, user, pass) {
+    function smbShares(host, user, pass, ed) {
         U.spinner(true, U.t('Asking the server for its shares…'));
         NetFolders.shares(host, user, pass).then(function (list) {
             U.spinner(false);
             if (!list.length) { U.toast(U.t('It lists no shares you can open'), 6000); return; }
-            pickList(U.t('Its shares: pick one'), list.map(function (x) { return [x.name, x.name + (x.remark ? '  ·  ' + x.remark : '')]; }), null, function (name) {
-                netProbe('smb://' + host + '/' + name + '/', user, pass, '', 'smb');
+            var was = ed ? (/^smb:\/\/[^\/]+\/([^\/]+)\/$/i.exec(ed.url) || [])[1] || null : null;
+            pickList(U.t('Its shares: pick one'), list.map(function (x) { return [x.name, x.name + (x.remark ? '  ·  ' + x.remark : '')]; }), was, function (name) {
+                netProbe('smb://' + host + '/' + name + '/', user, pass, '', 'smb', undefined, ed);
             });
         }, function (e) { U.spinner(false); U.toast((e && e.message) || U.t('It failed'), 7000); });
     }
     // Ask the folder with that sign-in; a certificate it made itself: asked about first.
-    function netProbe(url, user, pass, cert, kind, server) {
+    // ed: a folder edited: replaced (NetFolders.add's id), not added.
+    function netProbe(url, user, pass, cert, kind, server, ed) {
         U.spinner(true, U.t('Asking the folder…'));
         NetFolders.probe(url, user, pass, cert, kind, server).then(function (p) {
             U.spinner(false);
             var f;
-            try { f = NetFolders.add(p); } catch (e) { U.toast(e.message, 5000); return; }
+            try { f = NetFolders.add(p, ed ? ed.id : undefined); } catch (e) { U.toast(e.message, 5000); return; }
             markHomeDirty();
             _settingsSection = 'netfolders';
             _focusChild = 'nf:' + f.id;
             renderSettings();
-            U.toast(U.t('✓ Added “{name}”: Home › Local shows it', { name: f.name }), 5000);
+            U.toast(ed ? U.t('✓ Saved “{name}”', { name: f.name }) : U.t('✓ Added “{name}”: Home › Local shows it', { name: f.name }), 5000);
         }, function (e) {
             U.spinner(false);
-            if (e && e.why === 'untrusted' && e.cert && !cert) {
+            if (e && e.why === 'untrusted' && e.cert && e.cert !== cert) {
                 confirm(U.t('“{url}”: trust this certificate? It isn’t from a known authority (one the folder made itself?)', { url: url }) + (e.name ? ', ' + U.t('for {name}', { name: e.name }) : '') + (e.until ? ', ' + U.t('until {date}', { date: e.until }) : '') +
-                    '. ' + U.t('Its fingerprint (SHA-256): {fp}. StremioK then accepts this certificate only, for this folder.', { fp: e.fp }), U.t('Trust this certificate'), function () { netProbe(url, user, pass, e.cert); }, { noLabel: U.t('Cancel'), plain: true });
+                    '. ' + U.t('Its fingerprint (SHA-256): {fp}. StremioK then accepts this certificate only, for this folder.', { fp: e.fp }), U.t('Trust this certificate'), function () { netProbe(url, user, pass, e.cert, kind, server, ed); }, { noLabel: U.t('Cancel'), plain: true });
                 return;
             }
             U.toast((e && e.message) || U.t('It failed'), 7000);

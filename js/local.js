@@ -878,10 +878,10 @@ var LocalMedia = (function () {
         }, function () { _xaUsb[abs] = false; });
     }
     // What must be asked for before a file plays (a network folder's ticket: NetFolders.prepare),
-    // or null (nothing: it plays at once).
-    function prepare(url) {
+    // or null (nothing: it plays at once). fresh: the ticket asked again (a file opened again).
+    function prepare(url, fresh) {
         if (/^file:\/\/\/opt\/media\//i.test(url || '')) { return usbSidecars(url); }
-        return typeof NetFolders !== 'undefined' && NetFolders.prepare && /^(https?|smb|dlna):/i.test(url || '') ? NetFolders.prepare(url) : null;
+        return typeof NetFolders !== 'undefined' && NetFolders.prepare && /^(https?|smb|dlna):/i.test(url || '') ? NetFolders.prepare(url, fresh) : null;
     }
     function isFolderUrl(url) { return typeof NetFolders !== 'undefined' && !!NetFolders.folderOfUrl(url); }
     function isLocalStream(s) { return !!(s && s._local === MARK && typeof s.url === 'string' && (/^file:\/\/\/opt\/media\//i.test(s.url) || isFolderUrl(s.url))); }

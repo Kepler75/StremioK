@@ -1087,6 +1087,8 @@ var _tokenDir;
 // package, then the default package's (none under TizenBrew).
 function appDirs() {
     var tries = [];
+    // (the Android app's own folder, which it hands over: android/app/…/NodeService.java)
+    if (typeof process !== 'undefined' && process.env && process.env.STREMIOK_DATA) { tries.push(process.env.STREMIOK_DATA); }
     if (typeof __filename === 'string') {
         var i = __filename.indexOf('/res/wgt/');
         if (i !== -1) {
@@ -4554,7 +4556,7 @@ function davEntries(xml, dirPath) {
         else { name = n.split('/').pop(); }
         if (!name || name.length > 255 || name.indexOf('\0') !== -1 || name === '.' || name === '..' || seen[name]) { continue; }
         seen[name] = 1;
-        var dir = /<(?:[\w.-]+:)?collection\s*\/?>/i.test(x);
+        var dir = /<(?:[\w.-]+:)?collection(?:\s[^>]*)?\/?>/i.test(x);   // (attributes too: TorBox's <D:collection xmlns:D="DAV:">, 2.4.21.5)
         var sm = /<(?:[\w.-]+:)?getcontentlength(?:\s[^>]*)?>\s*(\d+)\s*</i.exec(x);
         out.push({ name: name, dir: dir, size: dir ? 0 : (sm ? +sm[1] : 0) });
     }

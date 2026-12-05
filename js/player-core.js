@@ -574,12 +574,14 @@ var PlayerParts = {};
     // What the host sent may not be the file: a debrid service that refuses a request (too many
     // at once, say) can answer with a short stand-in clip instead (Real-Debrid: an 8 s, 0.4 MB
     // 720p MP4). Its details, kept as the file's, made an MKV look like an MP4 with no tracks for
-    // the rest of the session (Leave out other subtitle tracks never applied). Not kept: a size
-    // other than the source says, or, without one, under 8 MB and under a minute.
+    // the rest of the session (Leave out other subtitle tracks never applied). Not kept: under
+    // 8 MB and under a minute, or under half the size the source says. (Not any size other than
+    // the source's: a Usenet source's is the whole post's, recovery files too — 9186 MB said for
+    // a 7414 MB file, 2.4.21.3 — and its real file's tracks were thrown away: never left out.)
     var STANDIN_BYTES = 8 * 1048576, STANDIN_S = 60;
     function miReal(ctx, m, size) {
         if (!m || typeof m !== 'object' || !m.container || !(m.size > 0)) { return m; }
-        var off = size > 0 ? Math.abs(m.size - size) > size * 0.01 : m.size < STANDIN_BYTES && m.duration > 0 && m.duration < STANDIN_S;
+        var off = (m.size < STANDIN_BYTES && m.duration > 0 && m.duration < STANDIN_S) || (size > 0 && m.size < size / 2);
         if (!off) { return m; }
         if (stillOn(ctx)) { U.log('player', 'The host sent something else than the file (' + (m.container + '').toUpperCase() + ', ' + Math.round(m.duration || 0) + ' s, ' + (m.size / 1048576).toFixed(1) + ' MB' + (size > 0 ? ' of ' + (size / 1048576).toFixed(0) + ' MB' : '') + '): its details not kept'); }
         return null;
@@ -2492,7 +2494,11 @@ var PlayerParts = {};
         if (S.ctx.yt && typeof YTPlay !== 'undefined') { S.ctx.url = YTPlay.resolverUrl(S.ctx.yt, qualityHeight(), true, S.ctx.ytLang); }
         clearStartNote();
         spinner(true, message);
-        if (useAV) { startAV(S.ctx.url); } else { startHTML5(S.ctx.url); }
+        // (a share's file, through the service: its ticket asked again first — back from hours in
+        // the background, the service may have let the old one go, and the link said "not found")
+        var ctx = S.ctx, prep = ctx.localFile && typeof LocalMedia !== 'undefined' && LocalMedia.prepare && !/^file:/i.test(ctx.url || '') ? LocalMedia.prepare(ctx.url, true) : null;
+        var go = function () { if (S.ctx !== ctx || !S.active) { return; } if (useAV) { startAV(ctx.url); } else { startHTML5(ctx.url); } };
+        if (prep) { prep.then(go, go); } else { go(); }
     }
 
     // ---------- live TV behind the menus (Settings › Playback › Live TV) ----------

@@ -341,11 +341,13 @@
         if (!c.guideOnly && (!p || (p.start <= now && now < p.stop))) { items.push(['play', U.t('▶  Watch now')]); }
         if (!c.guideOnly && p && p.start <= now && V.catchupOk && V.catchupOk(c.id, p)) { items.push(['catchup', p.stop <= now ? '↺  ' + U.t('Watch it (catch-up)') : '⏮  ' + U.t('From the start')]); }
         items.push(['fav', fav ? U.t('★  Remove from favorites') : U.t('★  Add to favorites')]);
+        if (fav && V.canMoveFavorite && V.canMoveFavorite(c.id)) { items.push(['move', U.t('▲▼  Move in favorites')]); }
         if (p && p.title) { items.push(['find', U.t('🔍  Find in your addons')]); }
         pickList(c.name + (p && p.title ? '  ·  ' + p.title : ''), items, items[0][0], function (v) {
             if (v === 'play') { if (p) { pick(g, r, p); } else { playChannel(g, r); } return; }
             if (v === 'catchup') { V.playCatchup(c.id, c.name, c.logo, p); return; }
             if (v === 'find') { findInAddons(p); return; }
+            if (v === 'move') { V.moveFavoriteMenu(c); return; }
             IPTV.setFavorite(c.id, !fav);
             U.toast(fav ? U.t('Removed from favorites') : U.t('Added to favorites: ★ Favorites, first on the IPTV and Guide tabs'), 3000);
             refreshAddonRows('local:iptv');

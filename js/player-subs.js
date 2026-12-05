@@ -46,9 +46,12 @@
     // language, at the top, with the main one's timing
     var _cues2 = null, _sub2Label = '', _sub2Gen = 0, _cue2Idx = 0, _cue2T = 0;
 
-    // A new playback: no subtitles yet.
+    // A new playback: no subtitles yet. (_ticked too: the next episode started from the player
+    // keeps the one before's file in the TV's player until its own opens — after its headers are
+    // read, Leave out other subtitle tracks — and a pick made meanwhile took that file's tracks,
+    // or your second choice's subtitle file)
     function resetSubs() {
-        _subGen++; stopSubLoad();
+        _subGen++; stopSubLoad(); _ticked = false;
         _subTracks = []; _cues = null; _subOn = false; _subLabel = ''; _subTrackUrl = '';
         _subDelay = 0; _subTrackId = null; _embSub = null; _embLang = ''; _embWant = null;
         _embDelay = 0; _embQueue = []; _embNudge = null;
