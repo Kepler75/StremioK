@@ -3,6 +3,20 @@
 What changed in each version of StremioK, newest first. How everything works is in the
 [user guide](docs/USER-GUIDE.md).
 
+## 2.4.23 — 2026-12-07
+New:
+- **Delete from a USB drive** (#44): hold OK on a video in the Local tab › *Delete from the USB
+  drive*, or OK on a finished download › *Delete the file from the USB drive*. Subtitle and audio
+  files named after it go too. Disabled for kids' profiles.
+- **Logs to a network folder** (#42): Settings › Diagnostics › Logs › *Save to a network
+  folder*, an SMB share or a WebDAV folder of yours, into its StremioK folder.
+- From GingerJones' [StremioK Fast](https://github.com/GingerJones/StremioKFast):
+  - **After a jump, wait** (Settings › Playback › Seeking & buffering): Off, or 250 ms to 2 s
+    more loaded before playing on.
+  - **Addon links that redirect** (Torrentio's `/resolve/` links) are followed once, so the TV
+    talks to the debrid service itself on every jump.
+  - **Skip Recap + Intro:** one button when an intro follows a recap.
+
 ## 2.4.22 — 2026-12-05
 New:
 - **IPTV favorites in your own order** (#47): hold OK on a favorite channel (its card, or on the

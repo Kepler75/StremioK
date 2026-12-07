@@ -1614,6 +1614,18 @@
             U.toast(U.t('Saved to {drive}: {file}. Wait a few seconds before you take the drive out.', { drive: d.label || d.root, file: r && r.file || 'StremioK' }), 6000);
         }, function (e) { U.toast(U.t('Couldn’t save to the drive: {why}', { why: U.problem(e) }), 6000); });
     }
+    // The logs written to a network folder's StremioK folder (NetFolders.writeLogs, #42), said so.
+    function saveToNet(f, text) {
+        if (!f) { return; }
+        var name = f.name || NetFolders.nameOf(f.url);
+        U.toast(U.t('Saving to {drive}…', { drive: name }), 3000);
+        NetFolders.writeLogs(f, text).then(function (r) {
+            U.toast(U.t('Saved to {folder}: {file}', { folder: name, file: r.file || 'StremioK' }), 6000);
+        }, function (e) {
+            U.log('settings', 'Logs not saved to a network folder: ' + U.problem(e));
+            U.toast(U.t('Couldn’t save to {folder}: {why}', { folder: name, why: U.problem(e) }), 6000);
+        });
+    }
     function canUseDrives() { return typeof YTPlay !== 'undefined' && YTPlay.bakWrite && YTPlay.installMode() !== 'browser'; }
     // Settings › Content › Export configuration: what goes in, ticked at first (not your history), given to your
     // phone (V.phoneGive) as the file Import configuration file reads (Stremio.exportSetup).
@@ -2986,20 +2998,27 @@
     // (after a long pause: player-core's fastLongPause, from GingerJones' StremioK Fast, MIT)
     var LONG_PAUSES = [['buffer', U.t('Buffer while paused, play when ready')], ['on', U.t('Play straight on (no reload)')], ['same', U.t('Reload at the same place (default)')]];
     var LONG_BACKS = [['0', U.t('Off (exactly where it paused)')], ['1', '1 s'], ['2', '2 s'], ['3', '3 s'], ['5', '5 s'], ['10', '10 s']];
+    // (after a jump, wait: player-core's jumpSeek; an addon's redirect followed once: its
+    // resolveRedirect. Both from GingerJones' StremioK Fast, MIT)
+    var JUMP_WAITS = [['0', U.t('Off (play at once)')], ['250', '250 ms'], ['500', '500 ms'], ['1000', '1 s'], ['2000', '2 s']];
+    var REDIRECTS = [['follow', U.t('Open the link they lead to (default)')], ['as', U.t('As the addon gives them')]];
     var BLANKS = [['always', U.t('Always')], ['many', U.t('More than 5 subtitle tracks')], ['jump', U.t('After a jump (more than 5)')], ['never', U.t('Never')]];
     function settingsSeeking(wrap) {
         wrap.appendChild(U.el('h2', null, U.t('Seeking & buffering')));
-        var store = { get: function () { var c = Player.playerCfg(); return { seek: '' + c.seek, buffer: c.buffer, longPause: c.longPause, longBack: '' + c.longBack, reconnect: c.reconnect, hls: c.hls, fileInfo: c.fileInfo, blank: c.blank, usbSvc: c.usbSvc }; },
-            set: function (cfg) { Player.setPlayerCfg({ seek: +cfg.seek || 10, buffer: cfg.buffer, longPause: cfg.longPause, longBack: +cfg.longBack || 0, reconnect: cfg.reconnect, hls: cfg.hls, fileInfo: cfg.fileInfo, blank: cfg.blank, usbSvc: cfg.usbSvc }); } };
+        var store = { get: function () { var c = Player.playerCfg(); return { seek: '' + c.seek, buffer: c.buffer, longPause: c.longPause, longBack: '' + c.longBack, jumpWait: '' + c.jumpWait, redirect: c.redirect, reconnect: c.reconnect, hls: c.hls, fileInfo: c.fileInfo, blank: c.blank, usbSvc: c.usbSvc }; },
+            set: function (cfg) { Player.setPlayerCfg({ seek: +cfg.seek || 10, buffer: cfg.buffer, longPause: cfg.longPause, longBack: +cfg.longBack || 0, jumpWait: +cfg.jumpWait || 0, redirect: cfg.redirect, reconnect: cfg.reconnect, hls: cfg.hls, fileInfo: cfg.fileInfo, blank: cfg.blank, usbSvc: cfg.usbSvc }); } };
         wrap.appendChild(subPickRow(U.t('Seek step'), [['5', '5 s'], ['10', '10 s'], ['15', '15 s'], ['30', '30 s']], 'seek', store));
         wrap.appendChild(subPickRow(U.t('Buffer'), [['fastest', U.t('Fastest (1 s)')], ['fast', U.t('Fast (2 s)')], ['normal', U.t('Normal (the TV’s own)')], ['more', U.t('More')], ['most', U.t('Most')]], 'buffer', store));   // (Fast, Fastest: StremioK Fast's)
+        wrap.appendChild(subPickRow(U.t('After a jump, wait'), JUMP_WAITS, 'jumpWait', store));
         wrap.appendChild(subPickRow(U.t('After a long pause'), LONG_PAUSES, 'longPause', store));
         wrap.appendChild(subPickRow(U.t('After a long pause, go back'), LONG_BACKS, 'longBack', store));
+        wrap.appendChild(subPickRow(U.t('Addon links that redirect'), REDIRECTS, 'redirect', store));
         wrap.appendChild(subPickRow(U.t('HLS through StremioK’s service'), HLS_ROUTES, 'hls', store));
         wrap.appendChild(subPickRow(U.t('Read the file’s details'), FILE_INFOS, 'fileInfo', store));   // (its codec, HDR, tracks and their names: player-core's fileInfoAsk)
         wrap.appendChild(subPickRow(U.t('Leave out other subtitle tracks'), BLANKS, 'blank', store));
         if (typeof LocalMedia !== 'undefined' && LocalMedia.drives) { wrap.appendChild(subPickRow(U.t('USB files through StremioK’s service'), USB_SVCS, 'usbSvc', store)); }   // (local.js's openUrl)
         wrap.appendChild(U.el('div', 'hint', 'Seek step: FF / REW jump three. Buffer: Fast or Fastest starts sooner after a jump on a fast connection; More or Most starts slower but stops less on a slow one. HLS through StremioK’s service: for a host that wants headers the TV’s player can’t send; a step more before it starts.'));
+        wrap.appendChild(U.el('div', 'hint', 'After a jump, wait: a playing video waits that long once it lands, more of it loaded first. Addon links that redirect (Torrentio’s): the TV talks to the debrid service itself. Leave out: Never or After a jump starts every file straight from the server, the fastest.'));
         focusSettings();
     }
     // Playback › Player screen: what BACK does while a video plays; the time on the bar.
@@ -3011,12 +3030,18 @@
         wrap.appendChild(U.el('h2', null, U.t('Player screen')));
         var store = { get: function () { var c = Player.playerCfg(); return { back: c.back, time: c.time, osd: c.osd, clock: c.clock, pause: c.pause }; },
             set: function (cfg) { Player.setPlayerCfg({ back: cfg.back, time: cfg.time, osd: cfg.osd, clock: cfg.clock, pause: cfg.pause }); } };
+        // (Android: another app plays videos — VLC, MX Player…: player-core's externalPlay)
+        if (typeof AndroidPlayers !== 'undefined') {
+            var apps = [['', U.t('StremioK’s own (default)')]].concat(AndroidPlayers.players().map(function (a) { return [a.pkg, a.name]; }), [['ask', U.t('Ask each time')]]);
+            wrap.appendChild(subPickRow(U.t('Play videos in'), apps, 'player', { get: function () { return { player: Player.playerCfg().player }; }, set: function (c) { Player.setPlayerCfg({ player: c.player }); } }));
+        }
         wrap.appendChild(subPickRow(U.t('BACK while a video plays'), BACKS, 'back', store));
         wrap.appendChild(subPickRow(U.t('Time shown'), TIMES, 'time', store));
         wrap.appendChild(subPickRow(U.t('Progress bar on screen'), OSD_TIMES, 'osd', store));
         wrap.appendChild(subPickRow(U.t('Clock on screen'), CLOCK_TIMES, 'clock', store));
         wrap.appendChild(subPickRow(U.t('While paused'), [['bar', U.t('The progress bar')], ['details', U.t('The title’s details too')]], 'pause', store));
         wrap.appendChild(U.el('div', 'hint', U.t('Press twice: BACK only says “Press BACK again to leave”, and leaves if pressed again within 3 seconds. A live channel kept behind the menus isn’t asked.')));
+        if (typeof AndroidPlayers !== 'undefined') { wrap.appendChild(U.el('div', 'hint', U.t('Play videos in another app: live channels and trailers still play here. MX Player says where you stopped, for Continue Watching; VLC starts where you were. Hold OK on a source: Play in another app, this once.'))); }
         focusSettings();
     }
     // Playback › Live TV: Live TV behind the menus (BACK on a live channel), Reconnect live channels.
@@ -3083,6 +3108,19 @@
             toUsb.appendChild(U.el('div', 'a-url', U.t('The same text file, in a StremioK folder on the drive')));
             toUsb.__onselect = function () { usbDrive(function (d) { saveToDrive(d, 'logs', logsText()); }); };
             wrap.appendChild(toUsb);
+        }
+        var netFolders = canUseDrives() && typeof NetFolders !== 'undefined' && NetFolders.writeLogs ? NetFolders.all().filter(NetFolders.takesFiles) : [];
+        if (netFolders.length) {   // (#42: a share or a WebDAV folder of yours, with its sign-in)
+            var toNet = U.el('div', 'addon-item focusable');
+            toNet.appendChild(U.el('div', 'a-name', U.t('⇩  Save to a network folder')));
+            toNet.appendChild(U.el('div', 'a-url', U.t('The same text file, in a StremioK folder there (a share or a WebDAV folder)')));
+            toNet.__onselect = function () {
+                if (netFolders.length === 1) { saveToNet(netFolders[0], logsText()); return; }
+                pickList(U.t('Which network folder?'), netFolders.map(function (f) { return [f.id, f.name || NetFolders.nameOf(f.url)]; }), null, function (id) {
+                    saveToNet(netFolders.filter(function (f) { return f.id === id; })[0], logsText());
+                });
+            };
+            wrap.appendChild(toNet);
         }
         startupLines(wrap);
         focusSettings();

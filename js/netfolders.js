@@ -72,6 +72,8 @@ var NetFolders = (function () {
         toolarge: U.t('Its answer was too large'),
         busy: U.t('Another folder is being indexed: try again when it’s done'),
         smb3: U.t('It only speaks SMB 3 (StremioK speaks SMB 2)'),
+        readonly: U.t('It doesn’t take files (a read-only folder or account)'),
+        full: U.t('It’s full'),
         other: U.t('It failed')
     };
     // The service's answer, or what went wrong: an Error with why (and, untrusted, the
@@ -132,6 +134,19 @@ var NetFolders = (function () {
             if (!r || !/^[0-9a-f]{32}$/.test(r.ticket || '')) { throw new Error('no ticket'); }
             _tickets[f.id] = { ticket: r.ticket, at: Date.now() };
             return r.ticket;
+        });
+    }
+    // The logs written to a folder (#42: Settings › Diagnostics › Logs), into its StremioK folder,
+    // a new file each time -> { file, size }. A share or a WebDAV folder; not a media server (DLNA
+    // takes no files).
+    function takesFiles(f) { return !!f && !isDlna(f); }
+    function writeLogs(f, text) {
+        if (!takesFiles(f)) { return Promise.reject(new Error(U.t('It doesn’t take files (a read-only folder or account)'))); }
+        if (typeof YTPlay === 'undefined' || !YTPlay.netLog) { return Promise.reject(new Error(U.t('no StremioK service here'))); }
+        return YTPlay.netLog(f.url, headers(f), text).then(function (r) {
+            if (!r || typeof r !== 'object') { throw new Error(U.t('No answer from StremioK’s service')); }
+            if (r.why) { var e = new Error((WHY[r.why] || U.t('It failed')) + (r.message && r.why !== 'auth' && r.why !== 'readonly' && r.why !== 'full' ? ' (' + r.message + ')' : '')); e.why = r.why; throw e; }
+            return { file: '' + (r.file || ''), size: +r.size || 0 };
         });
     }
     // What's in a video there, from its header (the service's /dav/mi: see mediaInfo).
@@ -245,6 +260,6 @@ var NetFolders = (function () {
     return {
         all: all, folders: folders, get: get, drives: drives, driveOf: driveOf, onChange: onChange,
         addressProblem: addressProblem, nameOf: nameOf, probe: probe, add: add, rename: rename, setOn: setOn, remove: remove,
-        list: list, walk: walk, headers: headers, subPath: subPath, mediaInfo: mediaInfo, prepare: prepare, shares: shares, smbHostOf: smbHostOf, isSmb: isSmb, isDlna: isDlna, discover: discover, fileUrl: fileUrl, folderOfUrl: folderOfUrl, relOf: relOf, playUrl: playUrl
+        list: list, walk: walk, takesFiles: takesFiles, writeLogs: writeLogs, headers: headers, subPath: subPath, mediaInfo: mediaInfo, prepare: prepare, shares: shares, smbHostOf: smbHostOf, isSmb: isSmb, isDlna: isDlna, discover: discover, fileUrl: fileUrl, folderOfUrl: folderOfUrl, relOf: relOf, playUrl: playUrl
     };
 })();

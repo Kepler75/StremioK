@@ -531,8 +531,9 @@ HDR10 · Atmos · 5.1 · MKV`).
 - **Skip Intro**, **Skip Recap** and **Skip Preview** appear when StremioK knows where they are
   (from [TheIntroDB](https://theintrodb.org), [SkipDB](https://skipdb.tv) and
   [IntroDB](https://introdb.app); for anime, also [AniSkip](https://aniskip.com)). OK skips.
-  With *Skipping* set to a countdown (Settings › Playback › Skipping), it skips on its own
-  (*Skip Intro · 5*), with **Cancel** to keep watching; the countdown waits while you're paused.
+  A recap then an intro: **Skip Recap + Intro**.
+  With *Skipping* set to a countdown (Settings › Playback › Skipping), it skips on its own,
+  with **Cancel**; it waits while you're paused.
 - **Skip Credits → Next** appears at the credits; without known credits, in the last 10
   seconds. With *Next episode* set to a countdown, *Next episode · 10* plays it at zero, with
   **Watch Credits** to stay.
@@ -835,7 +836,8 @@ Home's **Local** tab shows the USB drives plugged into the TV.
   Continue Watching, but there are no addon subtitles and nothing goes to Trakt.
 - **Hold OK on a video:** *Play*, *Title page*, *Mark watched / not watched*, *Match to a title…*
   (movie or series, the name to search, then one of the results; a show's episodes all follow),
-  *Not a movie or episode*, *Back to the automatic match*.
+  *Not a movie or episode*, *Back to the automatic match*, *🗑 Delete from the USB drive…*
+  (asked first; its subtitle and audio files beside it go too; not on a network folder).
 
 ### Indexing a drive
 
@@ -878,7 +880,7 @@ drive*, or UP › *⬇ Download* while it plays.
   else; closing StremioK may stop it, and it picks up where it stopped when you start again.
 - The **Downloads** list is at the top of the Local tab while it has anything: each with its
   progress, speed and time left, or done, or what went wrong. OK on one: *Cancel* (its partial
-  file deleted), *Retry*, or *Remove from the list*.
+  file deleted), *Retry*, *Remove from the list*, or, done, *Delete the file from the USB drive*.
 - Done, it's at once a source on its title page ("💾 USB drive"), matched to the title it was
   downloaded for, with its subtitle file.
 

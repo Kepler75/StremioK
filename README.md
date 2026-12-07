@@ -113,7 +113,7 @@ Much of the IPTV side (the channel list in the player, live TV behind the menus,
 channel browser, guides by country, fixes for big Xtream playlists) comes from
 [ediziks' fork](https://github.com/ediziks/StremioK). Thank you, ediziks!
 
-Some buffering options come from [GingerJones' StremioK Fast](https://github.com/GingerJones/StremioKFast). Thank you!
+Some buffering and skipping options come from [GingerJones' StremioK Fast](https://github.com/GingerJones/StremioKFast). Thank you!
 
 ## License
 

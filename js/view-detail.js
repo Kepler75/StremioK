@@ -1724,17 +1724,20 @@
         var canStart = !cantPlay && !howHere() && savedPlace(_d.streamId);
         var canDownload = !cantPlay && typeof Downloads !== 'undefined' && Downloads.available() && (Downloads.isFileLink ? Downloads.isFileLink(stream) : /^https?:\/\//i.test(stream.url || '')) && !stream._localFile && !stream._yt;
         var canService = !cantPlay && serviceHlsOk(stream);
+        var canOther = !cantPlay && typeof AndroidPlayers !== 'undefined' && (/^https?:\/\//i.test(stream.url || '') || !!stream.infoHash) && !stream._yt && !stream._drm;   // (Android: VLC, MX Player…)
         var canSend = !(typeof Profiles !== 'undefined' && Profiles.kids()) && !!Stremio.canSendTorrent && Stremio.canSendTorrent(stream);   // (a torrent, to your download client: #39)
-        if (!canStart && !canDownload && !canService && !canSend) { toggleUnsuitable(stream); return; }
+        if (!canStart && !canDownload && !canService && !canSend && !canOther) { toggleUnsuitable(stream); return; }
         var unsuit = isUnsuitable(_d.id, stream), opts = [];
         if (canStart) { opts.push(['start', U.t('Play from the start')]); }
         if (canService) { opts.push(['service', U.t('Play through StremioK’s service')]); }
         if (canDownload) { opts.push(['download', U.t('⬇  Download to USB drive')]); }
+        if (canOther) { opts.push(['other', U.t('Play in another app')]); }
         if (canSend) { opts.push(['send', U.t('⬇  Send to {client}', { client: Stremio.dlClient().name })]); }
         opts.push(['suit', unsuit ? U.t('Put back among the sources') : U.t('Not suitable')]);
         pickList(Stremio.streamName(stream), opts, null, function (k) {
             if (k === 'start') { startPlayback(stream, _d.streamId, _d.streamLabel || _d.meta.name, { fromStart: true }); }
             else if (k === 'service') { startPlayback(stream, _d.streamId, _d.streamLabel || _d.meta.name, { viaService: true, fromStart: !!howHere() }); }
+            else if (k === 'other') { startPlayback(stream, _d.streamId, _d.streamLabel || _d.meta.name, { external: true, fromStart: !!howHere() }); }
             else if (k === 'download') { downloadSource(stream); }
             else if (k === 'send') {
                 U.toast(U.t('Sending to {client}…', { client: Stremio.dlClient().name }));
@@ -2323,7 +2326,7 @@
         var ctx = { url: stream.url, type: _d.type, addonType: _d.addonType, id: videoId, name: label, parent: _d.id,
             poster: _d.meta.poster, background: _d.meta.background, streams: playableSources(_d.fallbacks || undefined), _headers: U.sanitizeHeaders(stream._headers) || undefined, zap: zap, zapTo: zap ? zapToChannel : null, zapList: lists, behindOk: behindOk,
             localSubs: stream._localSubs, localFile: stream._localFile,
-            subExtra: fileHintsOf(stream), sourceSubs: sourceSubsOf(stream), formatInfo: Stremio.streamInfo(stream), fromStart: !!(how && how.fromStart) || undefined, viaService: !!(how && how.viaService) || undefined,
+            subExtra: fileHintsOf(stream), sourceSubs: sourceSubsOf(stream), formatInfo: Stremio.streamInfo(stream), fromStart: !!(how && how.fromStart) || undefined, viaService: !!(how && how.viaService) || undefined, external: (how && how.external) || undefined,
             titleIds: titleIdsOf(_d.meta, videoId), stream: stream, nextSource: nextSourceFor, liveFallbacks: !!(_d.fallbacks || (lists && (_d.streams || []).filter(Stremio.isPlayable).length > 1)) || undefined,   // (an IPTV channel's other copies, if this one doesn't play)
             downloadAs: typeof Downloads !== 'undefined' ? downloadTitle(videoId) : undefined, info: pauseInfo(videoId),
             onStarted: learn.onStarted, onFailed: learn.onFailed, learnFor: learnFor };

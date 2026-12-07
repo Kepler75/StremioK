@@ -572,7 +572,14 @@
                 if (now.state === 'failed') { opts.push(['retry', U.t('Retry')]); }
                 if (now.state === 'queued' || now.state === 'downloading' || now.state === 'waiting') { opts.push(['cancel', U.t('Cancel (its partial file deleted)')]); }
                 opts.push(['clear', now.state === 'done' ? U.t('Remove from the list (the file stays)') : U.t('Remove from the list')]);
+                var dd = now.state === 'done' && LocalMedia.knownDrives().filter(function (y) { return !y.dav && (now.dir === y.root || now.dir.indexOf(y.root + '/') === 0); })[0];
+                if (dd && LocalMedia.canDelete(dd)) { opts.push(['delete', U.t('🗑  Delete the file from the USB drive…')]); }
                 pickList(now.title || now.name, opts, null, function (k) {
+                    if (k === 'delete') {
+                        var rel = (now.dir === dd.root ? '' : now.dir.slice(dd.root.length + 1) + '/') + now.name;
+                        confirmDelete(dd, { name: now.name, rel: rel, size: now.size || 0 }, function () { Downloads.clear(now); });
+                        return;
+                    }
                     if (k === 'retry') { Downloads.retry(now); }
                     else if (k === 'cancel') { confirm(U.t('Cancel “{name}”? What’s been downloaded is deleted.', { name: now.title || now.name }), U.t('Cancel it'), function () { Downloads.cancel(now); }, { noLabel: U.t('Keep going') }); }
                     else { Downloads.clear(now); }
@@ -656,8 +663,10 @@
         opts.push(['match', m ? U.t('Match to another title…') : U.t('Match to a title…')]);
         if (m) { opts.push(['none', U.t('Not a movie or episode (a plain file)')]); }
         if (m && m.fixed) { opts.push(['auto', U.t('Back to the automatic match')]); }
+        if (LocalMedia.canDelete(d)) { opts.push(['delete', U.t('🗑  Delete from the USB drive…')]); }
         pickList(x.name, opts, null, function (k) {
             _local.focusRel = x.rel;
+            if (k === 'delete') { confirmDelete(d, x); return; }
             if (k === 'play') { LocalMedia.play(d, x, _local.listing.entries, function () { renderHome(); }); }
             else if (k === 'page') { App.openDetail(m.type, m.id, { id: m.id, type: m.type, name: m.name, poster: m.poster }, m.type === 'series' ? m.vid : null); }
             else if (k === 'watched') { Player.setWatched(pType, pId, !watched); renderHome(); }
@@ -665,6 +674,26 @@
             else if (k === 'auto') { LocalMedia.setMatch(x.rel, x.size, null); LocalMedia.matchFolder(d, [x]).then(function () { renderHome(); }); }
             else if (k === 'match') { matchByHand(d, x); }
         });
+    }
+    // Delete a video from the USB drive (#44): asked first, naming it, its size and the subtitle /
+    // audio files beside it that go with it; BACK or No keeps it. Then the folder's listing without them.
+    function confirmDelete(d, x, after) {
+        var sides = _local.listing ? LocalMedia.sidesOf(_local.listing.entries, x) : [];
+        var msg = U.t('Delete “{name}” from the USB drive? It can’t be undone.', { name: x.name }) + (x.size ? '  (' + LocalMedia.humanSize(x.size) + ')' : '') +
+            (sides.length ? '  ' + U.tn(sides.length, 'Its subtitle or audio file beside it goes too.', 'Its {n} subtitle and audio files beside it go too.') : '');
+        confirm(msg, U.t('Delete'), function () {
+            U.spinner(true, U.t('Deleting…'));
+            LocalMedia.removeFile(d, x).then(function () {
+                U.spinner(false);
+                _local.listing = null; _local.key = ''; _local.focusRel = '__first';   // (the folder read again, as it is now)
+                U.toast(U.t('Deleted: {name}', { name: x.name }));
+                if (after) { after(); }
+                redrawLocal();
+            }, function (e) {
+                U.spinner(false);
+                U.toast(U.t('Not deleted: {why}', { why: String((e && e.message) || e).replace(/^HTTP \d+ for [^:]*:\s*/, '').replace(/^failed:\s*/, '') }), 6000);
+            });
+        }, { noLabel: U.t('Keep it') });
     }
     // Match by hand: movie or series, the name to search for, then one of the results.
     function matchByHand(d, x) {

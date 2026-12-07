@@ -57,6 +57,9 @@
  *   /fsfile?path=<file> -> a USB file, with Range (206): the 2017 TV's player can't read past
  *                       2 GB of a file straight from the drive (every jump stalls), so StremioK
  *                       plays one that big from here (LocalMedia.openUrl)
+ *   /fsdel?path=<file>[&sides=1] (POST) -> JSON { deleted: [names] }: a video, subtitle or audio
+ *                       file on a USB drive deleted, at your word (#44; see fsDelete for what it
+ *                       refuses); sides=1: the subtitle and audio files named after it beside it
  *   /fslist?path=<dir> -> JSON { entries: [{ name, dir, size }], bad: [{ name, err }], total }:
  *                       a USB folder (under /opt/media/ only), each entry looked at on its own
  *                       (the app's own listing fails a whole folder over one it can't read)
@@ -66,6 +69,9 @@
  *                       are; ASS / SSA as SRT; Windows-1252 and UTF-16 files converted)
  *   /fshash?path=<file> -> JSON { size, hash }: a video's OpenSubtitles hash (its size and the
  *                       first and last 64 KB), so subtitle addons can find ones made for it
+ *   /netlog?u=<folder> (POST: the logs; + X-Dav-Auth, X-Dav-Cert) -> JSON { file, size } or
+ *                       { why, message }: Diagnostics' logs written to a network folder (an SMB
+ *                       share or a WebDAV folder), into its StremioK folder (#42; see netLog)
  *   /dav/list?u=<folder>&p=<path>, /dav/walk?u=, /dav/sub?u=&p= (+ X-Dav-Auth, X-Dav-Cert) ->
  *                       a network folder's (WebDAV) listing, every video and subtitle file under
  *                       it, a subtitle file as UTF-8 (see davControl); the token or the header
@@ -1832,6 +1838,7 @@ function miHttpReader(url, who, lan, stops, seen) {
         h.Range = 'bytes=' + off + '-' + (off + len - 1);
         h['Accept-Encoding'] = 'identity';
         var opts = { hostname: pu.hostname, port: pu.port, path: pu.path, method: 'GET', headers: h, agent: agentFor(pu.protocol) };
+        if (pu.auth && pu.hostname === firstHost) { opts.auth = pu.auth; }   // (a WebDAV folder's sign-in in its link: its own host only)
         if (pu.protocol === 'https:' && caList().length) { opts.ca = caList(); }
         function end(err, total) {
             if (ended) { return; }
@@ -2524,6 +2531,152 @@ function bakOn(res, path, drive, q, body) {
     bakRead(drive, answer);
 }
 
+// ---- The logs to a network folder: /netlog (POST) ----
+// #42: Diagnostics' logs written to one of your network folders, an SMB share (smb://, as
+// smbFolder takes it) or a WebDAV folder (http(s)://, as davFolder), with its sign-in (X-Dav-Auth,
+// X-Dav-Cert: never kept here). Only into its StremioK folder (made if missing), as a new
+// stremiok-logs-<date and time>.txt (bakName; -2, -3… if that name's taken): nothing there is
+// replaced, read or deleted, and no path comes from the page but the folder's. BAK_MAX at most.
+// A share is written on a connection of its own, closed after (smbLog): the connections reading
+// and playing use are never touched. What the user can fix: 200 { why, message }, as /smb/ and
+// /dav/ answer it (why 'readonly': the folder or account doesn't take files; 'full').
+var NETLOG_TRIES = 5;
+var SMB_ST_READONLY = [0xc0000022, 0xc00000a2], SMB_ST_FULL = [0xc000007f, 0xc0000044], SMB_ST_TAKEN = 0xc0000035;
+function netLogName(n) { var b = bakName('logs'); return n ? b.replace(/\.txt$/, '-' + (n + 1) + '.txt') : b; }
+function smbLog(f, data, leaving, cb) {
+    cb = once(cb);
+    var c = new SmbConn({ host: f.host, port: f.port, share: f.share, user: f.user, pass: f.pass, domain: f.domain });
+    var dir = [f.base, BAK_DIR].filter(Boolean).join('/');
+    function end(err, r) { c._die('done'); cb(err, r); }
+    function fix(e) {
+        if (e && SMB_ST_READONLY.indexOf(e.ntStatus) !== -1) { e.why = 'readonly'; e.message = 'this share (or this account) doesn\'t take files'; }
+        if (e && SMB_ST_FULL.indexOf(e.ntStatus) !== -1) { e.why = 'full'; e.message = 'the share is full'; }
+        return e;
+    }
+    leaving.push(function () { c._die('left'); });
+    c.connect(function (err) {
+        if (err) { cb(err); return; }
+        c.create(dir, true, function (e1, d) {
+            if (e1) { end(fix(e1)); return; }
+            c.close(d.id);
+            (function tryName(n) {
+                var name = netLogName(n);
+                c.create(dir + '/' + name, false, function (e2, h) {
+                    if (e2 && e2.ntStatus === SMB_ST_TAKEN && n + 1 < NETLOG_TRIES) { tryName(n + 1); return; }
+                    if (e2) { end(fix(e2)); return; }
+                    c.write(h.id, data, function (e3) {
+                        c.close(h.id);
+                        if (e3) { end(fix(e3)); return; }
+                        log('Network folder: logs written to ' + f.host + '/' + f.share + '/' + dir + '/' + name + ' (' + data.length + ' bytes)');
+                        end(null, { file: BAK_DIR + '/' + name, size: data.length });
+                    });
+                });
+            })(0);
+        });
+    });
+}
+// A WebDAV folder: MKCOL its StremioK folder (there already: fine), then PUT the file, asked first
+// not to replace one (If-None-Match: *; a server that ignores it gets a name nobody else uses).
+function davLog(f, data, leaving, cb) {
+    cb = once(cb);
+    var dirUrl = davUrl(f, BAK_DIR, true);
+    function status(sc, what) {
+        if (sc === 401) { return davWhy('auth', 'wrong user name or password'); }
+        if (sc === 403 || sc === 405 || sc === 501) { return davWhy('readonly', 'this folder (or this account) doesn\'t take files'); }
+        if (sc === 507 || sc === 413) { return davWhy('full', 'the folder is full'); }
+        if (sc === 404 || sc === 409) { return davWhy('missing', 'no such folder there'); }
+        return davWhy('other', what + ': HTTP ' + sc);
+    }
+    leaving.push(davReq(f, 'MKCOL', dirUrl, {}, null, 65536, function (err, sc) {
+        if (err) { cb(err); return; }
+        if (!(sc >= 200 && sc < 300) && sc !== 405 && sc !== 301) { cb(status(sc, 'its StremioK folder')); return; }   // (405: it's there already; on a server that takes nothing, the PUT says so)
+        (function tryName(n) {
+            var name = netLogName(n), url = davUrl(f, BAK_DIR + '/' + name);
+            leaving.push(davReq(f, 'PUT', url, { 'Content-Type': 'text/plain; charset=utf-8', 'If-None-Match': '*' }, data, 65536, function (e2, sc2) {
+                if (e2) { cb(e2); return; }
+                if (sc2 === 412 && n + 1 < NETLOG_TRIES) { tryName(n + 1); return; }
+                if (!(sc2 >= 200 && sc2 < 300)) { cb(status(sc2, 'the file')); return; }
+                log('Network folder: logs written to ' + f.pu.host + f.pu.pathname + BAK_DIR + '/' + name + ' (' + data.length + ' bytes)');
+                cb(null, { file: BAK_DIR + '/' + name, size: data.length });
+            }));
+        })(0);
+    }));
+}
+function netLogControl(req, res, query, body, leaving) {
+    var q = davQ(query), u = String(q.u || ''), data = toBuffer(body);
+    if (!data.length) { send(res, 400, 'text/plain', 'nothing to write'); return; }
+    if (data.length > BAK_MAX) { send(res, 413, 'text/plain', 'too much'); return; }
+    if (/^smb:/i.test(u)) {
+        var sf = smbFolder(req, q);
+        if (!sf) { send(res, 400, 'text/plain', 'not a share in the home network'); return; }
+        smbLog(sf, data, leaving, function (err, r) {
+            if (err) { send(res, 200, 'application/json', JSON.stringify(smbProblem(err))); return; }
+            send(res, 200, 'application/json', JSON.stringify(r));
+        });
+        return;
+    }
+    var f = davFolder(req, q);
+    if (!f) { send(res, 400, 'text/plain', 'bad folder'); return; }
+    davLog(f, data, leaving, function (err, r) {
+        if (!err) { send(res, 200, 'application/json', JSON.stringify(r)); return; }
+        if (err.status === 400) { send(res, 400, 'text/plain', err.message); return; }
+        davProblem(f, err, function (p) { send(res, 200, 'application/json', JSON.stringify(p)); });
+    });
+}
+
+// ---- Deleting a file on a USB drive: /fsdel (POST, #44) ----
+// Only what the Local tab or a finished download shows, deleted when you've said yes on screen:
+// one file at a time, by its full path, and only if it is
+//   - on a mounted USB drive (under /opt/media/<drive>/, no "." or ".." in the path, not the
+//     drive itself), still inside that drive once links are resolved (fsRealOk);
+//   - a plain file (not a folder, not a link: lstat), named as a video, a subtitle or a separate
+//     audio file (#40) — nothing else on the drive can be named;
+//   - not a download still going (_dls).
+// sides=1: the subtitle and audio files beside it named after it (Film.en.srt, Film.eng.ac3 for
+// Film.mkv), each checked the same way. Each deletion is logged. Nothing here reads or changes
+// what the other USB endpoints do.
+var DEL_NAME = /\.(mkv|mp4|m4v|avi|ts|m2ts|mts|mov|webm|wmv|mpe?g|flv|3gp|ogv|vob|srt|vtt|ass|ssa|smi|sub|txt|ac3|eac3|ec3|aac)$/i;
+function fsDelOk(p) {
+    return fsDirOk(p) && /^\/opt\/media\/[^\/]+\/./.test(p) && !/\/$/.test(p) && DEL_NAME.test(p.split('/').pop());
+}
+function fsDelBusy(p) {
+    return _dls.some(function (x) { return x.dir + '/' + x.name === p && (x.state === 'queued' || x.state === 'downloading' || x.state === 'waiting'); });
+}
+function fsDelOne(p, cb) {
+    var fs = require('fs');
+    if (!fsDelOk(p)) { cb({ status: 400, message: 'not a video, subtitle or audio file on a USB drive' }); return; }
+    if (fsDelBusy(p)) { cb({ status: 409, message: 'still downloading' }); return; }
+    fsRealOk(p, function (err) {
+        if (err) { cb(err); return; }
+        fs.lstat(p, function (e1, st) {
+            if (e1) { cb({ status: errStatus(e1), message: e1.code || e1.message }); return; }
+            if (!st.isFile() || st.isSymbolicLink()) { cb({ status: 400, message: 'not a plain file' }); return; }
+            fs.unlink(p, function (e2) {
+                if (e2) { cb({ status: errStatus(e2), message: e2.code || e2.message }); return; }
+                log('USB: deleted ' + p.replace(/^\/opt\/media\//, '') + ' (' + st.size + ' bytes)');
+                cb(null);
+            });
+        });
+    });
+}
+function fsDelete(p, sides, cb) {
+    cb = once(cb);
+    fsDelOne(p, function (err) {
+        if (err) { cb(err); return; }
+        var name = p.split('/').pop(), deleted = [name];
+        if (!sides || !VIDEO_EXT.test(name)) { cb(null, { deleted: deleted }); return; }
+        var dir = p.slice(0, p.length - name.length - 1), stem = name.replace(/\.[^.]+$/, '').toLowerCase() + '.';
+        require('fs').readdir(dir, function (e, names) {
+            var near = (names || []).filter(function (n) { return n !== name && n.toLowerCase().indexOf(stem) === 0 && (SUB_EXT.test(n) || XA_EXT.test(n)); }).slice(0, 50);
+            (function next() {
+                if (!near.length) { cb(null, { deleted: deleted }); return; }
+                var n = near.shift();
+                fsDelOne(dir + '/' + n, function (e2) { if (!e2) { deleted.push(n); } next(); });
+            })();
+        });
+    });
+}
+
 // ---- HTTP ----
 function send(res, code, type, body) {
     try {
@@ -2555,7 +2708,7 @@ function handle(req, res) {
         // The app's own guide POSTs: a browser sends an Origin with every POST (the app's page is
         // file://: "null"); let through with the token, or the guide ticket (for an app that can't
         // read the token: see /epg/ticket), which no web page has (/epg/ only).
-        if (who === 'origin' && req.method === 'POST' && /^\/(epg\/(load|get|clear)|drm\/license|dlc\/ask|entry\/give|plug\/fetch|bak\/write)$/.test(path) && /^(null|file:\/\/)$/.test(String(req.headers.origin || '')) && (hasToken(parts[1]) || hasTicket(parts[1]))) { who = null; }   // (and a DRM license's: see drmControl)
+        if (who === 'origin' && req.method === 'POST' && /^\/(epg\/(load|get|clear)|drm\/license|dlc\/ask|entry\/give|plug\/fetch|bak\/write|fsdel|netlog)$/.test(path) && /^(null|file:\/\/)$/.test(String(req.headers.origin || '')) && (hasToken(parts[1]) || hasTicket(parts[1]))) { who = null; }   // (and a DRM license's: see drmControl)
         if (who) { send(res, 403, 'text/plain', 'not allowed (' + who + ')'); return; }
         if (req.method === 'OPTIONS') { if (isFs) { send(res, 403, 'text/plain', 'not allowed'); return; } res.writeHead(200); res.end(); return; }
         var epgPost = req.method === 'POST' && /^\/epg\/(load|get|clear)$/.test(path);   // (a guide's channels: in the body, see epgControl)
@@ -2564,7 +2717,9 @@ function handle(req, res) {
         var givePost = req.method === 'POST' && path === '/entry/give';   // (a configuration file for the phone: see entryControl)
         var plugPost = req.method === 'POST' && path === '/plug/fetch';   // (a Nuvio plugin's request: see plugControl)
         var bakPost = req.method === 'POST' && path === '/bak/write';   // (a backup or the logs for a USB drive: see bakControl)
-        if (req.method !== 'GET' && !epgPost && !drmPost && !dlcPost && !givePost && !plugPost && !bakPost) { send(res, 405, 'text/plain', 'GET only'); return; }   // (before any work)
+        var delPost = req.method === 'POST' && path === '/fsdel';   // (a file on a USB drive deleted: see fsDelete)
+        var logPost = req.method === 'POST' && path === '/netlog';   // (the logs for a network folder: see netLog)
+        if (req.method !== 'GET' && !epgPost && !drmPost && !dlcPost && !givePost && !plugPost && !bakPost && !delPost && !logPost) { send(res, 405, 'text/plain', 'GET only'); return; }   // (before any work)
         if (req.url.length > (/^\/(epg\/|iptv\/m3u$)/.test(path) ? 32768 : /^\/(fsdl\/add|live\/(open|master)|dav\/(list|walk|sub|mi|open)|smb\/[a-z]+|dlna\/[a-z]+)$/.test(path) ? 8192 : 2048)) { send(res, 414, 'text/plain', 'request too long'); return; }   // (a download's link can be long; a guide's channels, a bitset)
         // (StremioK gave up on it — a screen left, the player closed: what it still waits for is
         // dropped; 'close' before the response finished means that on every Node)
@@ -2592,6 +2747,16 @@ function handle(req, res) {
             req.setEncoding('utf8');
             req.on('data', function (c) { if (bover) { return; } bbody += c; if (bbody.length > BAK_MAX) { bover = true; send(res, 413, 'text/plain', 'too much'); } });
             req.on('end', function () { if (!bover) { bakControl(req, res, path, parts[1], bbody); } });
+            return;
+        }
+        if (path === '/netlog') {
+            if (!logPost) { send(res, 405, 'text/plain', 'POST only'); return; }
+            if (!entryAllowed(req, parts[1]) && !hasTicket(parts[1])) { send(res, 403, 'text/plain', 'not allowed (token)'); req.resume(); return; }
+            if (+(req.headers['content-length'] || 0) > BAK_MAX) { send(res, 413, 'text/plain', 'too much'); req.resume(); return; }
+            var lbody = '', lover = false;
+            req.setEncoding('utf8');
+            req.on('data', function (c) { if (lover) { return; } lbody += c; if (lbody.length > BAK_MAX) { lover = true; send(res, 413, 'text/plain', 'too much'); } });
+            req.on('end', function () { if (!lover) { netLogControl(req, res, parts[1], lbody, leaving); } });
             return;
         }
         if (/^\/entry\//.test(path)) { entryControl(req, res, path, parts[1]); return; }
@@ -2652,6 +2817,21 @@ function handle(req, res) {
                 return;
             }
             fsFileServe(req, res, fq.path);
+            return;
+        }
+        if (path === '/fsdel') {   // (a file on a USB drive deleted, a POST only: see fsDelete)
+            req.resume();   // (nothing in its body)
+            if (!delPost) { send(res, 405, 'text/plain', 'POST only'); return; }
+            if (!_fsToken || (!entryAllowed(req, parts[1]) && !hasTicket(parts[1]))) { send(res, 403, 'text/plain', 'not allowed (token)'); return; }
+            var dq = davQ(parts[1]), dp = String(dq.path || '');
+            if (!fsDelOk(dp)) { send(res, 400, 'text/plain', 'not a video, subtitle or audio file on a USB drive'); return; }
+            whenMounted(mountOf(dp), function (ok) {
+                if (!ok) { send(res, 400, 'text/plain', 'not a USB drive' + usbSeen(dp)); return; }
+                fsDelete(dp, dq.sides === '1', function (err, r) {
+                    if (err) { send(res, err.status && err.status < 600 ? err.status : 500, 'text/plain', 'failed: ' + (err.message || 'unknown')); return; }
+                    send(res, 200, 'application/json', JSON.stringify(r));
+                });
+            });
             return;
         }
         if (/^\/fsdl\//.test(path)) {   // (downloads to a USB drive: see dlControl)
@@ -4052,6 +4232,7 @@ function liveFile(s, req, res) {
         if (ask) { h.Range = ask; }
         arm();
         var opts = { hostname: pu.hostname, port: pu.port, path: pu.path, headers: h };
+        if (pu.auth && pu.hostname === firstHost) { opts.auth = pu.auth; }   // (a WebDAV folder's sign-in in its link: to its own host only, never one it sends us on to)
         if (pu.protocol === 'https:' && caList().length) { opts.ca = caList(); }
         try {
             r = (pu.protocol === 'https:' ? https : http).get(opts, function (resp) {
@@ -4943,6 +5124,45 @@ SmbConn.prototype.read = function (id, offset, length, cb) {
         if (off < 0 || off + len > r.length || len > length) { cb(smbErr(-2)); return; }
         cb(null, r.slice(off, off + len), st === SMB_ST.BUFFER_OVERFLOW);
     });
+};
+// ---- Writing (#42: the logs to a share) ----
+// Only for netLog, on a connection of its own (never one of _smbConns, which reading and playing
+// share): create() and write() are new; open(), read(), list() and the connection's set-up are
+// reading's, as they were. create: a folder opened or made (FILE_OPEN_IF), or a new file
+// (FILE_CREATE: never one that's there) opened to write. cb(err, { id }) or cb(err) with
+// err.ntStatus, the server's status.
+var SMB2_WRITE = 9, SMB_WRITE_PIECE = 65536;
+SmbConn.prototype.create = function (path, dir, cb) {
+    var name = smbU16(smbPath(path)), body = smbFill(56 + Math.max(name.length, 1));
+    body.writeUInt16LE(57, 0); body.writeUInt32LE(2, 4);
+    body.writeUInt32LE(dir ? 0x00100081 : 0x00120196, 24);   // (a folder: list it; a file: write data, its attributes, read them, synchronize)
+    body.writeUInt32LE(dir ? 0x10 : 0x80, 28); body.writeUInt32LE(dir ? 7 : 1, 32);
+    body.writeUInt32LE(dir ? 3 : 2, 36);   // (FILE_OPEN_IF / FILE_CREATE)
+    body.writeUInt32LE(dir ? 1 : 0x40, 40); body.writeUInt16LE(120, 44); body.writeUInt16LE(name.length, 46);
+    name.copy(body, 56);
+    this._send(SMB2.CREATE, body, 1, function (st, hdr, r) {
+        if (st !== 0) { var e = smbErr(st); e.ntStatus = st >>> 0; cb(e); return; }
+        if (r.length < 80) { cb(smbErr(-2)); return; }
+        if (!!(r.readUInt32LE(56) & 0x10) !== !!dir) { cb(Object.assign(new Error(dir ? 'StremioK is a file there, not a folder' : 'a folder by that name'), { why: 'other' })); return; }
+        cb(null, { id: r.slice(64, 80) });
+    });
+};
+// data written at offset, SMB_WRITE_PIECE at a time (every SMB 2 server takes that much): cb(err).
+SmbConn.prototype.write = function (id, data, cb) {
+    var self = this, at = 0;
+    (function next() {
+        if (at >= data.length) { cb(null); return; }
+        var piece = data.slice(at, Math.min(data.length, at + SMB_WRITE_PIECE)), body = smbFill(48 + piece.length);
+        body.writeUInt16LE(49, 0); body.writeUInt16LE(64 + 48, 2); body.writeUInt32LE(piece.length, 4); smbW64(body, 8, at); id.copy(body, 16);
+        piece.copy(body, 48);
+        self._send(SMB2_WRITE, body, 1, function (st, hdr, r) {
+            if (st !== 0) { var e = smbErr(st); e.ntStatus = st >>> 0; cb(e); return; }
+            var n = r.length >= 8 ? r.readUInt32LE(4) : 0;
+            if (n < 1 || n > piece.length) { cb(smbErr(-2, 'writing')); return; }
+            at += n;
+            next();
+        });
+    })();
 };
 // The share list (connected to IPC$): NetrShareEnum (MS-SRVS) over the \srvsvc pipe, DCE/RPC by
 // hand. Disk shares only; hidden and administrative ones (C$, ADMIN$, print$) left out.

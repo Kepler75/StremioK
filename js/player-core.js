@@ -688,7 +688,7 @@ var PlayerParts = {};
         _stall = { t: -1, since: 0, bufSince: 0, recoveries: [] };
         recoReset();
         _prefetchedNext = false; S.playStarted = false; S.playing = false;
-        _segments = null; _creditsSec = null; _creditsHandled = false; _segmentsFor = null;
+        _segments = null; _creditsSec = null; _creditsHandled = false; _segmentsFor = null; openingReset(); if (_jumpWait && _jumpWait.timer) { clearTimeout(_jumpWait.timer); } _jumpWait = null;
         S.buffering = false; S.pendingSeek = null; S.lastSeekAt = 0; S.settleFrom = 0; S.avCheckFrom = 0; _seekRecovering = false; _jumpUndone = null; _pausedOnce = false; _pausedSince = 0; _jumpBack = null; _asked = null; _fastPre = null;
         updateHint();
 
@@ -718,6 +718,10 @@ var PlayerParts = {};
         if (prep) {
             var plain = go;
             go = function () { prep.then(function () { if (S.ctx === ctx && S.active) { plain(); } }, function () { if (S.ctx === ctx && S.active) { plain(); } }); };
+        }
+        if (redirectable(ctx)) {   // (an addon's redirect link: where it leads, asked once first)
+            var unresolved = go;
+            go = function () { resolveRedirect(ctx).then(function () { if (S.ctx === ctx && S.active && !ctx._gaveUp) { unresolved(); } }); };
         }
         if (ctx.stream && ctx.stream._pickFile && typeof Stremio !== 'undefined' && Stremio.torrentFile) {
             // (the source before stopped first: its callbacks are about it, not this one)
@@ -982,16 +986,61 @@ var PlayerParts = {};
     var BUFFERS = { fastest: [1, 1], fast: [2, 2], more: [8, 10], most: [15, 20] };
     // An IPTV channel played straight from its server (not through StremioK's service, which asks with its own)
     function iptvLive(url) { return !!(S.ctx && /^iptv:/.test(S.ctx.id || '') && !(S.ctx.stream && S.ctx.stream._vod) && !/^https?:\/\/(localhost|127\.0\.0\.1)[:\/]/i.test(url || '')); }
+    // Android: another app plays it (VLC, MX Player…: Settings › Playback › Player, or hold OK on a
+    // source › Play in another app; android/web/shim.js's AndroidPlayers). Not a channel, a trailer,
+    // YouTube or a notice clip, nor a link only this app can open. Where it stopped (MX Player
+    // says; VLC doesn't) is saved as here; past FINISHED_END it's watched. ctx.external: true asks.
+    var FINISHED_END = 0.95;
+    function externalApp(ctx, url) {
+        if (typeof AndroidPlayers === 'undefined' || !ctx || S.isLive || ctx.trailer || ctx.yt || isNotice() || !/^https?:\/\//i.test(url || '')) { return null; }
+        if (ctx.external) { return ctx.external === true ? '' : '' + ctx.external; }
+        var p = P.playerCfg().player;
+        return !p ? null : p === 'ask' ? '' : p;
+    }
+    function externalName(pkg) {
+        var hit = pkg ? AndroidPlayers.players().filter(function (a) { return a.pkg === pkg; })[0] : null;
+        return hit ? hit.name : U.t('another app');
+    }
+    function externalPlay(url, token) {
+        var ctx = S.ctx, pkg = externalApp(ctx, url);
+        if (pkg === null) { return false; }
+        var name = externalName(pkg), h = U.sanitizeHeaders(ctx._headers), hd = {};
+        if (h && h.ua) { hd['User-Agent'] = h.ua; }
+        if (h && h.ref) { hd.Referer = h.ref; }
+        if (h && h.cookie) { hd.Cookie = h.cookie; }
+        var subs = (ctx.sourceSubs || []).map(function (t) { return { url: t.url, lang: t.lang || '' }; });
+        var ok = false;
+        try {
+            ok = AndroidPlayers.play(pkg, { url: redirected(url), title: ctx.name || '', position: Math.floor((ctx.resumeSec || 0) * 1000), headers: hd, subs: subs }, function (posMs, durMs) {
+                if (!S.active || token !== _playToken || S.ctx !== ctx) { return; }
+                spinner(false);
+                U.log('player', 'Back from ' + name + (posMs >= 0 && durMs > 0 ? ' at ' + Math.floor(posMs / 1000) + ' s of ' + Math.floor(durMs / 1000) : ' (it didn’t say where it stopped)'));
+                if (posMs >= 0 && durMs > 0) {
+                    S.cur = posMs / 1000; S.dur = durMs / 1000; ctx._played = true;
+                    if (S.cur / S.dur >= FINISHED_END) { _creditsHandled = true; markFinished(true); }
+                } else { S.dur = 0; }   // (nothing known: the place saved stays as it was)
+                exit();
+            });
+        } catch (e) { ok = false; }
+        if (!ok) {
+            U.toast(U.t('{app} couldn’t play it: playing it here', { app: name }), 5000);
+            return false;
+        }
+        U.log('player', 'Playing in ' + name + ' (' + where(url) + ')');
+        spinner(true, U.t('Playing in {app}…', { app: name }));
+        return true;
+    }
     function openAV(url, token) {
         var drm = S.ctx && S.ctx.stream && S.ctx.stream._drm;
-        if (drm && !drm.ok) {   // (ClearKey, or a license StremioK can't ask for)
+        if (drm && !drm.ok && !(exoDrm() && drm.shaka)) {   // (ClearKey, or a license StremioK can't ask for; Android's ExoPlayer plays a ClearKey one)
             U.log('player', 'Not played: ' + drmName(drm) + (drm.sys === 'clearkey' ? '' : ' without a license server StremioK can use') + ' (' + where(url) + ')');
             spinner(false);
             failedStart(drm.sys === 'clearkey' ? U.t('This ClearKey channel’s keys can’t be read (its playlist’s #KODIPROP lines)') : U.t('This channel’s DRM can’t be played on the TV ({drm})', { drm: drmName(drm) }));
             return;
         }
+        if (externalPlay(url, token)) { return; }
         try {
-            avplay.open(url);
+            avplay.open(redirected(url));   // (an addon's redirect followed: its debrid link, resolveRedirect)
             // Best-effort per-stream HTTP headers (some IPTV channels need a UA / Referer).
             // Guarded: unsupported properties simply throw and are ignored.
             try {
@@ -1079,7 +1128,8 @@ var PlayerParts = {};
                     }
                 }
             });
-            if (drm) { drmSetup(drm); }
+            if (drm && exoDrm()) { avplay.setDrmInfo(JSON.stringify(drm)); }
+            else if (drm) { drmSetup(drm); }
             try { avplay.setStreamingProperty('ADAPTIVE_INFO', adaptiveInfo()); } catch (e0) {}
             _openedAt = Date.now();
             setTimeout(startCheck, startMs() + 500);
@@ -1163,7 +1213,9 @@ var PlayerParts = {};
     // playback stays with the TV's player (engineFor: chosen as each starts, and after one, back).
     var SHAKA_SRC = 'js/vendor/shaka-player.compiled.js', SHAKA_START_MS = 40000;
     var _shakaPl = null, _shakaGone = null, _shakaLoad = null;
-    function shakaDrm(ctx) { var d = ctx && ctx.stream && ctx.stream._drm; return d && d.sys === 'clearkey' && d.shaka ? d : null; }
+    // (Android: ExoPlayer asks every DRM itself, ClearKey too: android/web/shim.js's setDrmInfo)
+    function exoDrm() { return hasAV && typeof avplay !== 'undefined' && !!avplay && typeof avplay.setDrmInfo === 'function'; }
+    function shakaDrm(ctx) { var d = ctx && ctx.stream && ctx.stream._drm; return d && d.sys === 'clearkey' && d.shaka && !exoDrm() ? d : null; }
     function loadShaka() {
         if (typeof shaka !== 'undefined') { return Promise.resolve(); }
         if (!_shakaLoad) {
@@ -1364,6 +1416,50 @@ var PlayerParts = {};
         return null;
     }
 
+    // Recaps and intros (from GingerJones' StremioK Fast, MIT): every one in the skip data (not
+    // only the first); a segment's last half second isn't inside it (landing at its end doesn't
+    // bring the button back); the button offered again whenever you play or jump into one (not
+    // once a playback); none for a moment after a skip, while the TV still reports the old time.
+    // A recap and an intro OPENING_JOIN seconds apart at most: one button for both, and this
+    // part's beside it.
+    var OPENING_JOIN = 20, _opening = null;
+    function openingReset() { _opening = { key: null, lastT: -1, quietUntil: 0, quietTo: -1 }; }
+    openingReset();
+    function openingSkipped(to) { _opening.quietUntil = Date.now() + 4000; _opening.quietTo = to; _opening.key = null; }
+    function openingParts() {
+        var parts = [];
+        ['recap', 'intro'].forEach(function (k) {
+            ((_segments && _segments[k]) || []).forEach(function (g) {
+                var a = g && g.start != null ? g.start : 0;
+                if (g && g.end != null && g.end > a + 1) { parts.push({ type: k, start: a, end: g.end }); }
+            });
+        });
+        parts.sort(function (x, y) { return x.start - y.start; });
+        return parts;
+    }
+    function openingSkip(t) {
+        var st = _opening, i;
+        var jumped = st.lastT >= 0 && Math.abs(t - st.lastT) > 3;
+        st.lastT = t;
+        if (st.quietTo >= 0) {   // (just skipped: the TV can still say the old time for a moment)
+            if (t >= st.quietTo - 1) { st.quietTo = -1; }
+            else if (Date.now() < st.quietUntil) { return true; }
+            else { st.quietTo = -1; }
+        }
+        var parts = openingParts(), cur = null;
+        for (i = 0; i < parts.length; i++) { if (t >= parts[i].start && t < parts[i].end - 0.5) { cur = parts[i]; break; } }
+        if (!cur) { if (st.key) { st.key = null; P.hideOpening(); } return false; }
+        var key = cur.type + '@' + cur.start;
+        if (key === st.key && !jumped) { return true; }   // (offered already for this part, or put away)
+        st.key = key;
+        var end = cur.end, kinds = {};
+        kinds[cur.type] = true;
+        for (i = 0; i < parts.length; i++) {   // (the recap or intro that follows on from it: together)
+            if (parts[i].start > cur.start && parts[i].start <= end + OPENING_JOIN) { end = Math.max(end, parts[i].end); kinds[parts[i].type] = true; }
+        }
+        P.showOpening(cur, end, !!(kinds.recap && kinds.intro));
+        return true;
+    }
     function checkSegments() {
         if (S.isLive) { return; }
         var t = S.cur;
@@ -1379,8 +1475,7 @@ var PlayerParts = {};
         var credits = creditsSegments();
         if (inSeg(credits, false) && !skipShown('credits')) { showSkip('credits', credits[0]); return; }
         if (!_segments) { return; }
-        if (inSeg(_segments.recap, true) && !skipShown('recap')) { showSkip('recap', _segments.recap[0]); return; }
-        if (inSeg(_segments.intro, true) && !skipShown('intro')) { showSkip('intro', _segments.intro[0]); return; }
+        if (openingSkip(t)) { return; }   // (recaps and intros: see openingSkip)
         // a preview with an end ("next time on…" in the middle; one running to the end comes with the credits)
         if (inSeg(_segments.preview, true) && !skipShown('preview')) { showSkip('preview', _segments.preview[0]); return; }
     }
@@ -1577,13 +1672,40 @@ var PlayerParts = {};
         }
     }
 
+    // After a jump, wait (Settings › Playback › Seeking & buffering; from GingerJones' StremioK
+    // Fast, MIT): Off, as before. Otherwise a playing video is paused, sent to the new place, and
+    // played again that many ms after the TV says it has landed (a little more of it loaded first).
+    // A jump during the wait starts it over; a video you had paused stays paused.
+    var _jumpWait = null;
+    function jumpSeek(ms, st) {
+        var wait = +P.playerCfg().jumpWait || 0;
+        var resume = st === 'PLAYING' || !!(_jumpWait && _jumpWait.resume);
+        if (_jumpWait && _jumpWait.timer) { clearTimeout(_jumpWait.timer); }
+        _jumpWait = null;
+        if (!wait || !resume) { try { avplay.seekTo(ms); } catch (e) { /* non-fatal */ } return; }
+        var tok = _playToken, job = _jumpWait = { resume: true, timer: null, started: false };
+        try { avplay.pause(); } catch (e0) {}
+        function landed() {
+            if (_jumpWait !== job || job.started) { return; }
+            job.started = true;
+            if (job.timer) { clearTimeout(job.timer); }
+            job.timer = setTimeout(function () {
+                if (_jumpWait !== job) { return; }
+                _jumpWait = null;
+                if (S.active && tok === _playToken) { try { avplay.play(); } catch (e1) {} }
+            }, wait);
+        }
+        job.timer = setTimeout(landed, 6000);   // (the TV never said: played anyway)
+        try { avplay.seekTo(ms, landed, landed); } catch (e2) { landed(); }
+    }
+
     // Seek only when AVPlay is in a seekable state; retry briefly otherwise.
     function doAVSeek(targetSec, attempt) {
         S.lastSeekAt = Date.now();
         var st = '';
         try { st = avplay.getState(); } catch (e) {}
         if (st === 'PLAYING' || st === 'PAUSED' || st === 'READY') {
-            try { avplay.seekTo(Math.floor(targetSec * 1000)); } catch (e2) { /* non-fatal */ }
+            jumpSeek(Math.floor(targetSec * 1000), st);
         } else if (attempt < 4 && S.active) {
             var tok = _playToken;
             setTimeout(function () { if (S.active && tok === _playToken) { doAVSeek(targetSec, attempt + 1); } }, 350);   // (the same playback still)
@@ -2225,6 +2347,49 @@ var PlayerParts = {};
     // player's byte range. Not YouTube, DRM, USB files or the service's own links; redirects into
     // the home network as Local-network links from internet addons says; the service not
     // answering: as it is.
+    // An addon's redirect link (Torrentio's …/resolve/realdebrid/…, …/playback/…): followed once
+    // before it opens, stopping as the headers come (nothing downloaded), and the link it ends on
+    // opened, so the TV's player talks to the debrid server itself, not the addon, on every jump
+    // (Settings › Playback › Seeking & buffering › Addon links that redirect; from GingerJones'
+    // StremioK Fast, MIT). Not asked, or no answer in time: the addon's link, as before.
+    var REDIRECT_LINK = /\/resolve\/|\/playback\//i;
+    function redirectable(ctx) {
+        return !!(ctx && P.playerCfg().redirect !== 'as' && !ctx.viaService && !ctx.localFile && !ctx.yt && !ctx.trailer && !S.isLive &&
+            /^https?:\/\//i.test('' + (ctx.url || '')) && REDIRECT_LINK.test('' + (ctx.url || '')));
+    }
+    function resolveRedirect(ctx) {
+        var url = ctx.url;
+        if (ctx._redirFor === url) { return Promise.resolve(); }   // (asked already for this link: a reopen)
+        return new Promise(function (resolve) {
+            var xhr = null, done = false;
+            function finish(to) {
+                if (done) { return; }
+                done = true;
+                try { if (xhr) { xhr.abort(); } } catch (e) {}
+                ctx._redirFor = url; ctx._redirTo = '';
+                // (a notice clip where the file should be — the debrid service refusing it —: the
+                // addon's link kept, so the notice is told as before: noticeOf)
+                var notice = to && NOTICE_PATH.test(('' + to).replace(/^https?:\/\/[^\/]+/, '').split(/[?#]/)[0]);
+                if (to && to !== url && !notice && /^https?:\/\//i.test(to)) {
+                    ctx._redirTo = to;
+                    U.log('player', 'The addon\'s link led to ' + (ctx.private ? 'the source' : hostOf(to)) + ': opened directly');
+                }
+                resolve();
+            }
+            try {
+                xhr = new XMLHttpRequest();
+                xhr.open('GET', url, true);
+                xhr.timeout = 8000;
+                xhr.onreadystatechange = function () {   // (headers in: where the redirects ended)
+                    if (xhr.readyState >= 2) { finish(xhr.status > 0 && xhr.status < 400 ? xhr.responseURL : null); }
+                };
+                xhr.onerror = function () { finish(null); };
+                xhr.ontimeout = function () { finish(null); };
+                xhr.send();
+            } catch (e) { finish(null); }
+        });
+    }
+    function redirected(url) { var c = S.ctx; return c && c._redirFor === url && c._redirTo ? c._redirTo : url; }
     function fileViaService(ctx) {
         if (!ctx || ctx._relay || ctx.yt || ctx.trailer || ctx.localFile || (ctx.stream && ctx.stream._drm)) { return false; }
         if (typeof YTPlay === 'undefined' || !YTPlay.fileOpen || YTPlay.installMode() === 'browser') { return false; }
@@ -2650,6 +2815,6 @@ var PlayerParts = {};
     P.handleCredits = handleCredits; P.isPaused = isPaused; P.play_ = play_; P.pause_ = pause_;
     P.sponsorHighlight = sponsorHighlight;
     P.chapters = chapters; P.chapterAt = chapterAt; P.chapterLabel = chapterLabel;
-    P.seekTo = seekTo; P.doAVSeek = doAVSeek; P.seekBy = seekBy; P.exit = exit; P.isNotice = isNotice;
+    P.openingSkipped = openingSkipped; P.seekTo = seekTo; P.doAVSeek = doAVSeek; P.seekBy = seekBy; P.exit = exit; P.isNotice = isNotice;
     P.reload = function () { if (S.active && S.ctx) { reopen(S.isLive ? U.t('Reloading the channel…') : U.t('Reloading…')); } };   // (the menu's Reload)
 })(PlayerParts);

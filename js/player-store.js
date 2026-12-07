@@ -263,6 +263,7 @@
     // longPause: 'buffer' (buffer while paused, play when ready) | 'on' (straight on) | 'same' (set again
     // at the paused place: StremioK's own); longBack: seconds back after a long pause (0–10)
     var LONG_PAUSES = ['buffer', 'on', 'same'];
+    var JUMP_WAITS = [0, 250, 500, 1000, 2000];
     // A Tizen 3 or 4 TV (2017–2018): its player chokes on an MKV's many subtitle tracks even
     // played straight through (#30: 50 SRT tracks, the picture breaking up at the same busy
     // minutes every time, subtitles on or not), so Leave out other subtitle tracks is More than 5
@@ -290,6 +291,13 @@
             // (after a long pause: player-core's fastLongPause. From GingerJones' StremioK Fast, MIT)
             longPause: LONG_PAUSES.indexOf(d.longPause) !== -1 ? d.longPause : 'same',
             longBack: +d.longBack >= 0 && +d.longBack <= 10 ? Math.round(+d.longBack) : 0,
+            // (ms a playing video stays paused after a jump, once the TV has landed: player-core's
+            // jumpSeek; and an addon's redirect link (Torrentio's /resolve/…) followed once before it
+            // opens: player-core's resolveRedirect. Both from GingerJones' StremioK Fast, MIT)
+            jumpWait: JUMP_WAITS.indexOf(+d.jumpWait) !== -1 ? +d.jumpWait : 0,
+            redirect: d.redirect === 'as' ? 'as' : 'follow',
+            // (Android: '' StremioK's own player, 'ask' Android's chooser, or an app's package: player-core's externalPlay)
+            player: typeof d.player === 'string' && /^(ask|[\w.]+)$/.test(d.player) ? d.player : '',
             // (Settings › Playback › Player screen: BACK leaves at once, or asks first ('twice');
             // the time on the bar: the length and "Ends", or what's left (−mm:ss), or both)
             back: d.back === 'twice' || d.back === 'osd' ? d.back : 'once',   // (Player screen › BACK while a video plays: at once, press twice, or the bar first)

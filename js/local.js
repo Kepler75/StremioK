@@ -495,6 +495,36 @@ var LocalMedia = (function () {
         rebuild();
         emit('index');
     }
+    // Delete a file from a USB drive (#44), with the subtitle and audio files named after it beside it:
+    // through the service (YTPlay.fsDelete), then out of the drive's index, so title pages stop
+    // offering it, and a plain file's place in Continue Watching with it. -> { deleted: [names] }.
+    // A network folder's files: never (canDelete).
+    var SIDE_RE = /\.(srt|vtt|ass|ssa|smi|sub|txt|ac3|eac3|ec3|aac)$/i;
+    function canDelete(drive) {
+        return !!drive && !isNet(drive) && typeof YTPlay !== 'undefined' && !!YTPlay.fsDelete && YTPlay.installMode() !== 'browser' &&
+            !(typeof Profiles !== 'undefined' && Profiles.kids && Profiles.kids());
+    }
+    // The files beside a video that go with it: named after it, subtitles or separate audio.
+    function sidesOf(entries, x) {
+        var st = stem(x.name).toLowerCase() + '.';
+        return (entries || []).filter(function (y) { return !y.dir && y.name !== x.name && y.name.toLowerCase().indexOf(st) === 0 && SIDE_RE.test(y.name); });
+    }
+    function removeFile(drive, x) {
+        if (!canDelete(drive)) { return Promise.reject(new Error('not here')); }
+        var abs = drive.root + '/' + x.rel;
+        return YTPlay.fsDelete(abs, isVideo(x.name)).then(function (r) {
+            var gone = (r && r.deleted) || [x.name], dir = dirOf(x.rel), ix = _index[drive.root];
+            var rels = gone.map(function (n) { return (dir ? dir + '/' : '') + n; });
+            if (ix) {
+                ix.files = (ix.files || []).filter(function (f) { return rels.indexOf(f.p) === -1; });
+                ix.subs = (ix.subs || []).filter(function (p) { return rels.indexOf(p) === -1; });
+                saveIndex(drive); rebuild(); emit('index');
+            }
+            if (isVideo(x.name) && !matchOf(x.rel, x.size) && typeof Player !== 'undefined' && Player.removeProgress) { Player.removeProgress('movie', plainId(x.rel, x.size)); }
+            U.log('local', 'Deleted from ' + drive.label + ': ' + gone.join(', '));
+            return { deleted: gone };
+        });
+    }
     // Forget the drives' indexes (here and kept on the TV): title pages stop offering their files
     // until a drive is indexed again.
     // (the USB drives' only: a network folder keeps its own, see forgetDrive)
@@ -1034,7 +1064,7 @@ var LocalMedia = (function () {
 
     return {
         available: available, ready: ready, watch: watch, present: present, ensure: ensure, recheck: recheck, forgetDrive: forgetDrive, isNet: isNet, isFolderUrl: isFolderUrl, isRead: isRead, onChange: onChange, drives: drives, knownDrives: knownDrives, hasDrive: hasDrive, refreshDrives: refreshDrives,
-        serviceToken: function () { return readToken(); }, askService: askService, addDownloaded: addDownloaded, openUrl: openUrl, list: list, isVideo: isVideo, isSub: isSub, isHidden: isHidden, showHidden: showHidden, setShowHidden: setShowHidden, humanSize: humanSize,
+        serviceToken: function () { return readToken(); }, askService: askService, addDownloaded: addDownloaded, canDelete: canDelete, sidesOf: sidesOf, removeFile: removeFile, openUrl: openUrl, list: list, isVideo: isVideo, isSub: isSub, isHidden: isHidden, showHidden: showHidden, setShowHidden: setShowHidden, humanSize: humanSize,
         parseName: parseName, choose: choose, matchOf: matchOf, lookup: lookup, matchFolder: matchFolder, parsedOf: parsedOf, setMatch: setMatch, forgetMatches: forgetMatches, searchTitles: searchTitles,
         scan: scan, stopScan: stopScan, continueMatching: continueMatching, status: status, clearIndex: clearIndex, streamsFor: streamsFor, subsForTitle: subsForTitle, isStandaloneSub: isStandaloneSub, __sidecars: sidecars, __standaloneSubs: standaloneSubs, streamForUrl: streamForUrl, isLocalStream: isLocalStream, subtitleExtra: subtitleExtra, fileInfo: fileInfo, prepare: prepare, serviceUrl: serviceUrl,
         play: play, playPlain: playPlain, resumePlain: resumePlain, plainId: plainId, parsePlainId: parsePlainId,

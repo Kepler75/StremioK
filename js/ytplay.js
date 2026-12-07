@@ -76,6 +76,31 @@ var YTPlay = (function () {
             });
         });
     }
+    // A file on a USB drive deleted (#44: Local's hold OK, a finished download), with the subtitle
+    // and audio files named after it beside it (sides) -> { deleted: [names] }. POSTed as bakWrite is;
+    // the service refuses anything but a video, subtitle or audio file there (see its fsDelete).
+    function fsDelete(path, sides) {
+        if (MODE === 'browser') { return Promise.reject(new Error('no service')); }
+        return ensureService().then(entryAuth).then(function (a) {
+            return (a.q ? Promise.resolve(a.q) : ticketOf(a)).then(function (cred) {
+                var q = 'path=' + encodeURIComponent(path) + (sides ? '&sides=1' : '') + (cred ? '&' + cred.replace(/^&/, '') : '');
+                return U.postJSON(PROXY + '/fsdel?' + q, '', 20000, 65536, a.h);
+            });
+        });
+    }
+    // The logs written to a network folder (#42): u its address, h its sign-in's headers
+    // (NetFolders.headers), into its StremioK folder -> { file, size }, or { why, message } for
+    // what the user can fix. POSTed as bakWrite is.
+    function netLog(u, h, text) {
+        if (MODE === 'browser') { return Promise.reject(new Error('no service')); }
+        return ensureService().then(entryAuth).then(function (a) {
+            return (a.q ? Promise.resolve(a.q) : ticketOf(a)).then(function (cred) {
+                var q = 'u=' + encodeURIComponent(u) + (cred ? '&' + cred.replace(/^&/, '') : ''), hh = {};
+                [a.h, h].forEach(function (x) { Object.keys(x || {}).forEach(function (k) { hh[k] = x[k]; }); });
+                return U.postJSON(PROXY + '/netlog?' + q, text, 40000, 65536, hh);
+            });
+        });
+    }
     // The backup on a USB drive -> { text, at }; rejects when there's none.
     function bakRead(drive) {
         if (MODE === 'browser') { return Promise.reject(new Error('no service')); }
@@ -436,6 +461,6 @@ var YTPlay = (function () {
         return MODE === 'tizenbrew' ? U.t('TizenBrew module') : MODE === 'wgt' ? U.t('Sideloaded app (.wgt)') : U.t('Browser (development)');
     }
 
-    return { ensureService: ensureService, resolverUrl: resolverUrl, infoUrl: infoUrl, canPlay: canPlay, liveOpen: liveOpen, fileOpen: fileOpen, mediaInfo: mediaInfo, linkProbe: linkProbe, speedTest: speedTest, pluginNet: pluginNet, hlsMaster: hlsMaster, aiomAddons: aiomAddons, stalkerList: stalkerList, stalkerVod: stalkerVod, drmLicense: drmLicense, dlcAsk: dlcAsk, stalkerPlayUrl: stalkerPlayUrl, stalkerArchiveUrl: stalkerArchiveUrl, stalkerGenres: stalkerGenres, stalkerLink: stalkerLink, xtvodAsk: xtvodAsk, iptvRead: iptvRead, iptvText: iptvText, iptvForget: iptvForget, epgLoad: epgLoad, epgGet: epgGet, epgFiles: epgFiles, epgClear: epgClear, entryOpen: entryOpen, imageBytes: imageBytes, entryGive: entryGive, bakWrite: bakWrite, bakRead: bakRead, entrySeen: entrySeen, entryPoll: entryPoll, entryClose: entryClose, subsUrl: subsUrl, audioLang: audioLang, setAudioLang: setAudioLang, installMode: function () { return MODE; },
+    return { ensureService: ensureService, resolverUrl: resolverUrl, infoUrl: infoUrl, canPlay: canPlay, liveOpen: liveOpen, fileOpen: fileOpen, mediaInfo: mediaInfo, linkProbe: linkProbe, speedTest: speedTest, pluginNet: pluginNet, hlsMaster: hlsMaster, aiomAddons: aiomAddons, stalkerList: stalkerList, stalkerVod: stalkerVod, drmLicense: drmLicense, dlcAsk: dlcAsk, stalkerPlayUrl: stalkerPlayUrl, stalkerArchiveUrl: stalkerArchiveUrl, stalkerGenres: stalkerGenres, stalkerLink: stalkerLink, xtvodAsk: xtvodAsk, iptvRead: iptvRead, iptvText: iptvText, iptvForget: iptvForget, epgLoad: epgLoad, epgGet: epgGet, epgFiles: epgFiles, epgClear: epgClear, entryOpen: entryOpen, imageBytes: imageBytes, entryGive: entryGive, bakWrite: bakWrite, bakRead: bakRead, fsDelete: fsDelete, netLog: netLog, entrySeen: entrySeen, entryPoll: entryPoll, entryClose: entryClose, subsUrl: subsUrl, audioLang: audioLang, setAudioLang: setAudioLang, installMode: function () { return MODE; },
         installLabel: installLabel, unavailableMessage: unavailableMessage, isRunning: isRunning, port: PORT };
 })();
