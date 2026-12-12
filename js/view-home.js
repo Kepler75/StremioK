@@ -206,12 +206,31 @@
     var _homeCatalogs = null;   // [{name,type,metas}] — fetched once per session, filtered per tab
     // (#43) Your addons' live channels Home lists (the IPTV, Sports and Radio tabs' rows, and your
     // favorite ones) told to the TV guide, which matches them in your Extra TV guides (js/epg.js).
+    // The TV guide gets every channel of your addons' live catalogs, not only the cards a Home
+    // row shows (#48): the catalog as it came, kept here by row (type|name), and one that pages
+    // asked for its next pages after its row is in, in the background (up to GUIDE_CHANNELS,
+    // HOME_PAGES pages more), so Home isn't slower. Not in Home's saved copy.
+    var GUIDE_CHANNELS = 500;
+    var _guideLists = {};
+    function keepForGuide(cat, metas) {
+        var key = cat.type + '|' + cat.name;
+        if ((cat.addon && cat.addon.__local) || metas.pending || !metas.length
+            || LIVE_ORDER[tabOf({ type: cat.type, name: cat.name, addon: cat.addon, def: cat.def, metas: metas })] === undefined) { delete _guideLists[key]; return; }
+        _guideLists[key] = metas;
+        // (fewer than a row asked for: the catalog ran out; Unlimited: every page asked already)
+        if (metas.length < rowCards() || metas.length >= GUIDE_CHANNELS || !catalogPages(cat)) { return; }
+        pageOn(cat, metas.slice(), GUIDE_CHANNELS, HOME_PAGES).then(function (all) {
+            if (_guideLists[key] !== metas || all.length <= metas.length) { return; }   // (read again meanwhile, or nothing more)
+            _guideLists[key] = all;
+            guideAddonChannels();
+        });
+    }
     function guideAddonChannels() {
         if (typeof EPG === 'undefined' || !EPG.setAddonChannels || typeof IPTV === 'undefined') { return; }
         var out = [];
         (_homeCatalogs || []).forEach(function (c) {
             if (LIVE_ORDER[tabOf(c)] === undefined || !c.metas || !c.metas.length || IPTV.owns(c.metas[0] && c.metas[0].id)) { return; }
-            c.metas.forEach(function (m) { if (m && m.id && !IPTV.owns(m.id)) { out.push(Object.assign({}, m, { _group: c.name })); } });
+            (_guideLists[c.type + '|' + c.name] || c.metas).forEach(function (m) { if (m && m.id && !IPTV.owns(m.id)) { out.push(Object.assign({}, m, { _group: c.name })); } });
         });
         (IPTV.liveFavMetas ? IPTV.liveFavMetas(['tv', 'sport', 'radio']) : []).forEach(function (m) { if (m && m.id && !IPTV.owns(m.id)) { out.push(m); } });
         EPG.setAddonChannels(out);
@@ -237,7 +256,7 @@
         return _homeCatalogs !== null && !_homeLoading && Date.now() - _homeLoadedAt > HOME_MAX_AGE;
     }
     function homeDirty() { return _homeDirty || homeStale(); }
-    function clearCatalogCache() { _homeCatalogs = null; _homeDirty = true; _reloadOnly = null; U.store.remove(HOME_SNAP_KEY); if (U.bigStore) { U.bigStore.remove(HOME_CACHE_KEY); } }
+    function clearCatalogCache() { _homeCatalogs = null; _guideLists = {}; _homeDirty = true; _reloadOnly = null; U.store.remove(HOME_SNAP_KEY); if (U.bigStore) { U.bigStore.remove(HOME_CACHE_KEY); } }
     // One addon added, refreshed or removed (or an IPTV playlist changed, or the feeds
     // reordered): reload just its rows; every other row keeps what it has, with no request.
     // url: the addon ('local:iptv' for IPTV); none: nothing to fetch (only the set / order
@@ -1866,7 +1885,7 @@
                         if (oldLoading[cat.type + '|' + cat.name]) { acc[i].loading = true; }   // (its Loading… stays: an Xtream list still being read)
                         return Promise.resolve();
                     }
-                    return catalogUpTo(cat, rowCards()).then(function (metas) { acc[i].metas = metas; if (metas.pending) { acc[i].loading = true; } }, function () {
+                    return catalogUpTo(cat, rowCards()).then(function (metas) { acc[i].metas = metas; keepForGuide(cat, metas); if (metas.pending) { acc[i].loading = true; } }, function () {
                         acc[i].metas = oldFor(cat);
                     }).then(function () { arrived[i] = true; partial(); });
                 };
@@ -1918,18 +1937,22 @@
     function catalogUpTo(cat, n) {
         return Stremio.getCatalog(cat).then(function (first) {
             if ((cat.addon && cat.addon.__local) || first.stale || !first.length || first.length >= n || !catalogPages(cat)) { return first; }
-            var out = first.slice(), seen = {};
-            out.forEach(function (m) { seen[m.id] = 1; });
-            function next(page) {
-                if (out.length >= n || page > (n === Infinity ? HOME_PAGES_ALL : HOME_PAGES)) { return out; }
-                return Stremio.getCatalog(cat, { skip: out.length }).then(function (more) {
-                    var added = 0;
-                    more.forEach(function (m) { if (!seen[m.id]) { seen[m.id] = 1; out.push(m); added++; } });
-                    return added ? next(page + 1) : out;
-                }, function () { return out; });
-            }
-            return next(2);
+            return pageOn(cat, first.slice(), n, (n === Infinity ? HOME_PAGES_ALL : HOME_PAGES) - 1);
         });
+    }
+    // out (titles so far, added to) taken on to n titles, asking at most pages more pages.
+    function pageOn(cat, out, n, pages) {
+        var seen = {};
+        out.forEach(function (m) { seen[m.id] = 1; });
+        function next(k) {
+            if (out.length >= n || k > pages) { return Promise.resolve(out); }
+            return Stremio.getCatalog(cat, { skip: out.length }).then(function (more) {
+                var added = 0;
+                more.forEach(function (m) { if (!seen[m.id]) { seen[m.id] = 1; out.push(m); added++; } });
+                return added ? next(k + 1) : out;
+            }, function () { return out; });
+        }
+        return next(1);
     }
     var SERIES_NAME = /(^|[^a-z0-9])(s\d{1,2}(e\d{1,3})?|\d{1,2}x\d{2}|season[\s._-]*\d+|temporada[\s._-]*\d+|complete[\s._-]*series)([^a-z0-9]|$)/i;
     function otherRowName(kind, name) { return kind + ' · ' + ('' + name).replace(/^Other · /, ''); }

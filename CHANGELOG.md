@@ -3,6 +3,12 @@
 What changed in each version of StremioK, newest first. How everything works is in the
 [user guide](docs/USER-GUIDE.md).
 
+## 2.4.24 — 2026-12-12
+Fixed:
+- **TV guide for all of an addon's live channels** (#48): channels past *Titles in a Home row*
+  (30 by default) had no programs. The guide now gets every channel of an addon's live catalog,
+  up to 500; Home rows still show as many as before.
+
 ## 2.4.23 — 2026-12-07
 New:
 - **Delete from a USB drive** (#44): hold OK on a video in the Local tab › *Delete from the USB
