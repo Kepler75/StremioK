@@ -182,6 +182,15 @@
     }
     var DTS_LIKE = /\bdts|truehd|mlp|audio\/x-dts/i;
     function noDts() { return !!(P.tizenMajor && P.tizenMajor() >= 4); }
+    // The audio track that plays once the pick is made (preferredPos, else the one playing), for the
+    // player's DTS check (player-core's dtsCheck): { tracks, pos, kind: 'dts' | 'truehd' | '' }.
+    P.audioToPlay = function () {
+        var tracks = getAudioTracks(), pos = preferredPos(tracks);
+        if (pos < 0) { var now = playingAudioIndex(tracks); for (var k = 0; k < tracks.length; k++) { if (tracks[k].index === now) { pos = k; break; } } }
+        if (pos < 0 && tracks.length) { pos = 0; }
+        var own = P.fileTracks ? P.fileTracks('audio', tracks) : null, what = pos >= 0 ? ((own && own[pos] && own[pos].codec) || '') + ' ' + (trackInfo(tracks[pos]).fourCC || '') : '';
+        return { tracks: tracks, pos: pos, own: own, kind: /truehd|mlp/i.test(what) ? 'truehd' : DTS_LIKE.test(what) ? 'dts' : '' };
+    };
 
     // The audio track the player is on: AVPlay reports it (a file can flag a track
     // other than the first as its default); otherwise assume the first track.

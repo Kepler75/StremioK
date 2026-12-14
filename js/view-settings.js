@@ -165,6 +165,9 @@
     // once), or Safe (picked once it plays) whose reload waits 3, 6 or 10 s after a start or a
     // jump: the 2017 TV's player crashes on a jump made right after another (10 s it needed).
     var AUDIO_SWITCH = [['quick', U.t('Quick (no wait)')], ['safe3', U.t('Safe, waits 3 seconds')], ['safe6', U.t('Safe, waits 6 seconds')], ['safe10', U.t('Safe, waits 10 seconds (safest)')]];
+    // Convert DTS on the TV: off, PCM (stereo, the default) or AC-3 (stereo, 192 kb/s) — see the
+    // player's dtsCheck and the service's dtsConverter.
+    var AUDIO_DTS = [['pcm', U.t('PCM (stereo, default)')], ['ac3', U.t('AC-3 (stereo, 192 kb/s)')], ['off', U.t('Off')]];
     function settingsAudio(wrap) {
         var store = { get: Player.getAudioCfg, set: Player.setAudioCfg };
         var switching = {
@@ -182,6 +185,11 @@
         wrap.appendChild(subPickRow(U.t('Switching to it'), AUDIO_SWITCH, 'mode', switching));
         wrap.appendChild(U.el('div', 'hint',
             U.t('The track in your preferred language plays on its own; with none, the second choice. The red key switches while watching. Switching to it: Quick starts in your language at once. Safe is for files where Quick names your language but you hear another (the 2017 TV needs 10 seconds).')));
+        if (!(Player.tizenMajor && Player.tizenMajor() < 4)) {   // (the 2017 TV plays DTS itself)
+            wrap.appendChild(subPickRow(U.t('Convert DTS on the TV'), AUDIO_DTS, 'dts', store));
+            wrap.appendChild(U.el('div', 'hint',
+                U.t('Samsung TVs from 2018 on play no DTS. An MKV whose sound is DTS (no other track in your language) is opened again through StremioK’s service, which turns its DTS into stereo PCM or AC-3 as the file passes, on the TV itself, without a streaming server. Only the DTS core is used (DTS-HD’s extras left out). With a streaming server set up, that converts instead. Off: as before, no sound from DTS.')));
+        }
         if (typeof YTPlay !== 'undefined' && YTPlay.installMode && YTPlay.installMode() === 'tizenbrew') {
             wrap.appendChild(U.el('div', 'hint', U.t('⚠ Under TizenBrew none of this applies: StremioK has no TV player there, and only a file’s first audio track plays. The sideloaded app can switch.')));
         }

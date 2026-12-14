@@ -347,6 +347,32 @@ data](PRIVACY.md); for working on the code, the [developer guide](DEVELOPER-GUID
 - A series' episode without a choice of its own takes the one made last in that series, by its
   language, the same channel count preferred.
 
+### DTS converted on the TV
+
+Samsung's TVs from 2018 on (Tizen 4 and later) neither decode DTS nor pass it on: a DTS track
+plays silent. *Convert DTS on the TV* (Settings › Playback › Audio: **PCM**, AC-3, Off) has the
+service convert it as the file passes (see [the service's](#dts-conversion-in-the-file-relay)).
+
+- **When** (`dtsCheck` in `js/player-core.js`): once a source opened (the TV's track list known),
+  the track that will play (player-audio's pick, `P.audioToPlay`: your language's, DTS only where
+  the language has nothing else) is DTS by the file's header or the TV's fourCC, on Tizen 4+, a
+  file (not live, YouTube or DRM). TrueHD isn't converted.
+- **How:** with a streaming server that converts (`Stremio.convertUrl`, Convert on): that server,
+  as for a source the TV refused. Otherwise an MKV link (`canDelay`) or a share's / media
+  server's MKV (`/net/…`) is opened again at the same place through the service with
+  `&dts=pcm|ac3&dtsTrack=<its place among the audio tracks>`, that track first in the audio order
+  (`_audioOrder`). The file's header is read for the mapping when it wasn't (6 s at most; else the
+  TV's order). Choosing a track in the menu converts it when it's DTS, and stops converting when
+  it isn't (`dtsFor`). 5 s are buffered before it plays (unless *Buffer* says otherwise).
+- **Watched** (`dtsWatch`): `/live/<id>/dts` (`/net/<ticket>/dts?p=…`) every 3 s: the service's
+  `[dts]` log lines copied into Diagnostics › Logs (source `dts`, each starting `[dts]`), what
+  the TV lists (`getTotalTrackInfo`: the new track first?), whether a sound track is active after
+  8 s, the realtime factor and how far ahead of the picture it has converted every 30 s.
+  It fails — the service couldn't (not an MKV, no DTS core, no room, no decoder), it's slower
+  than 1.2× realtime after 20 s of sound, it didn't start in 25 s, or no sound track plays —:
+  said, and the next source (as a source that didn't start). The player's tags and Stream info
+  say *DTS → PCM (converted on the TV)*.
+
 ## Formats
 
 A start that fails because of the format (not a dead link or the network) is blamed on the video
@@ -921,7 +947,7 @@ Each endpoint's parameters are described at the top of `service/index.js`.
 | YouTube | `/yt`, `/ytinfo`, `/ytsubs`, `/ytsb`, `/ytlist` | A video's HLS master; its audio languages, end screen, cards and chapters; its captions as WebVTT; SponsorBlock sections and DeArrow; searches, channels and playlists | local address, no `Origin` |
 | USB drives | `/fslist`, `/fswalk`, `/fssub`, `/fshash`, `/fsfile` | A folder's listing; every video and subtitle file under a folder (the index); a subtitle file as UTF-8; a video's OpenSubtitles hash; a file served with ranges | + token or header |
 | Network folders | `/dav/…`, `/smb/…`, `/dlna/…`: `list`, `walk`, `sub`, `mi`, `open`; `/smb/shares`, `/dlna/discover` | A folder's listing, index, subtitle file and details; a player's ticket; a server's shares; the media servers found | + token or header |
-| Network files | `/net/<ticket>/f` | A Digest, SMB or DLNA folder's file, for the player | its ticket |
+| Network files | `/net/<ticket>/f`, `cues`, `dts` | A Digest, SMB or DLNA folder's file, for the player; an MKV's second subtitle's text; how its DTS conversion goes | its ticket |
 | USB backup | `/bak/write` (a POST), `/bak/read` | The backup or logs saved to a drive; the backup read back | + token, header or the guide ticket |
 | Downloads | `/fsdl/add`, `list`, `cancel`, `clear`, `space` | Downloads to a USB drive, and a drive's free space | + token or header |
 | Phone page | `/entry/open`, `poll`, `close` | Opens, polls and closes the one-time page | + token or header |
@@ -935,6 +961,7 @@ Each endpoint's parameters are described at the top of `service/index.js`.
 | File details | `/live/mi`, `/fsmi`, `/dav/mi` | A video's header: codecs, HDR, tracks | + token or header |
 | Link check | `/live/probe` | Whether a source's link leads to a video, an error or a web page | + token or header |
 | Live relay | `/live/open`, then `/live/<id>/…` | Checks a channel's sound and captions; relays it repacked, captions as subtitles | open: + token or header |
+| File relay | `/live/file`, then `/live/<id>/f`, `cues`, `dts` | A file with its headers; an MKV's subtitle tracks left out, audio reordered or delayed, second subtitle's text, DTS converted | file: + token or header |
 
 ### YouTube
 
@@ -1091,6 +1118,68 @@ home network follow *Local-network links from internet addons*.
 **Many subtitle tracks** (`&blank=1&keep=`): an MKV goes through the file relay as *Leave out
 other subtitle tracks* says, others' IDs Void, yours and your audio first, nothing moved. None of
 yours in it: as it is.
+
+### DTS conversion in the file relay
+
+`/live/file?…&dts=pcm|ac3[&dtsTrack=n]` (and `/net/<ticket>/f?p=…&dts=` for an SMB share's or a
+media server's MKV): the MKV's DTS track (the one asked for by its place among the audio tracks,
+else the first DTS one) is converted as the file passes; `/live/<id>/dts?n=` (`/net/<ticket>/dts`)
+says how it goes (`dtsState`: the decoder, the rates, the realtime factor, how far it got, errors,
+the `[dts]` log lines after `n`).
+
+- **Nothing changes size.** Each of the track's blocks (SimpleBlock or BlockGroup) is replaced in
+  its own bytes by a SimpleBlock (the same track number and time, a keyframe) holding the new
+  sound, the rest of its room a Void element. Every offset stays the file's — SeekHead, Cues,
+  cluster sizes, `Content-Length`, the player's byte ranges — so a jump works as for *Leave out
+  other subtitle tracks*: a range is read from the cluster at or before it (`blankFrom`; from the
+  Cues, 64 MB back at most; further, or with no cluster listed, the reader goes on to the next
+  cluster's start and makes the track's blocks before it Void, never DTS where the track list
+  says PCM). A range ending inside one of its blocks is read 256 KB further, so that block comes
+  out converted as it does in the next range.
+- **The track list** (Tracks) is rewritten to the same length: the DTS track's entry gets
+  `A_PCM/INT/LIT` (16 bit, 2 channels, its rate) or `A_AC3` (2 channels, 48 kHz), without its
+  CodecPrivate, ContentEncodings, DefaultDuration, CodecName, CodecDelay and SeekPreRoll; the
+  entry goes first among the audio ones; a CRC-32 and the left-out subtitle tracks' entries make
+  room. Too long still: grown into a Void right after the list (mkvmerge leaves about 1 KB), else
+  FlagLacing and other defaults, its Name, finally its TrackUID left out.
+- **PCM's rate is what fits the DTS's room** (16-bit stereo is 4 bytes a sample, DTS has a fixed
+  bit rate): 48 kHz over 1536 kb/s, 44.1 kHz for 1509–1536 kb/s (a Blu-ray's DTS, a DTS-HD MA
+  core: the extension's bytes aren't counted on), 22.05 kHz for 768 kb/s. Down-sampled by linear
+  interpolation after the DTS subbands above the new Nyquist are zeroed (no aliasing). **AC-3:**
+  48 kHz (or the DTS's 44.1 / 32 kHz), 192 kb/s (less only where that doesn't fit), one 1536-sample
+  frame in the block where its last sample is (fixed lacing for two), its time its first
+  sample's less the encoder's 256-sample delay; the blocks between: Void.
+- **The same bytes whichever request reads them:** a block's output depends on its own time only
+  (its start put on the DTS frames' 512-sample grid; the resampler's count of output samples and
+  the AC-3 frames' places are worked out from there), so a range read after a jump fits the bytes
+  the player already has. Only the first frame after a fresh start differs in its sample values
+  (the decoder's history), never in size.
+- **Header-removal compression** (mkvmerge's, ContentCompAlgo 3) is put back before decoding;
+  zlib-compressed or encrypted tracks, DTS without a core (DTS Express, lossless-only), 14-bit or
+  little-endian DTS: not converted (said why).
+- **The decoder** (`service/vendor/src/dts_core.c`, from FFmpeg 6.1's `dca_core`, LGPL 2.1 or
+  later): the DTS core only — the XCh / XXCh / X96 / XLL extensions and DTS-HD's substream are
+  skipped —, mixed down to stereo in the subband domain before the synthesis filter (two
+  QMF banks instead of six; L + 0.707 C + 0.707 Ls, R + 0.707 C + 0.707 Rs, LFE left out, scaled
+  so it doesn't clip). The AC-3 encoder (`ac3_enc.c`, after FFmpeg's `ac3enc`): stereo 2/0,
+  no coupling or block switching, a float MDCT, A/52's bit allocation. Built freestanding with clang to
+  WebAssembly (`dts.wasm`, MVP features only, so Node 8's V8 takes it) and with binaryen's
+  `wasm2js` to asm.js (`dts.asm.js`, ES5) for a Node without WebAssembly (`build.sh`). Checked
+  against FFmpeg: stereo 103.9 dB SNR, 5.1 mixed down 108.1 dB against FFmpeg's own downmix;
+  WebAssembly and asm.js give the same bytes.
+- **Speed** (one core of a 2020s x86 PC): WebAssembly 150× realtime for PCM, 80–90× for AC-3
+  (Node 8 and 22); asm.js on Node 4 35–48× (PCM) and 30–34× (AC-3). A TV's ARM core
+  (Cortex-A73/A76) is some 4–8× slower: about 5–10× realtime with asm.js, 15–35× with
+  WebAssembly. Under 1.2× after 20 s of sound, it's given up (the app moves on).
+- **Instances:** 3 at most, ever, taken in turn by the requests (one unused for 3 s is free):
+  a new asm.js instance for every request made Node 4's V8 stop optimizing it after about 35
+  (2× realtime).
+- **Not under TizenBrew** (its service is `index.js` alone, without `service/vendor`): said why.
+- **Which Node a TV has:** Tizen 3 (2017) has Node 4 (no WebAssembly: asm.js); which one Tizen
+  9 / 10 (2025–2026 models) bring wasn't known when this was written: the first `[dts]` line
+  says (`Node vX (arm, V8 …), WebAssembly: yes|no`), and the right build is taken either way.
+- **Logs:** the service's `[dts]` lines (Node version, WebAssembly yes / no, the decoder ready,
+  the track, the realtime factor every 30 s, errors with their stack) are kept (400) for the app.
 
 Closed captions (CEA-608 in H.264, HEVC or MPEG-2 pictures) at a segment's start: the look reads
 the whole segment, up to 8 MB. Asked for (`&cc=CC1-en`; `&fix=0`: sound as it is), the relay adds

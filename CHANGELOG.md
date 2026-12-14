@@ -3,6 +3,19 @@
 What changed in each version of StremioK, newest first. How everything works is in the
 [user guide](docs/USER-GUIDE.md).
 
+## 2.4.26 — 2026-12-14
+New:
+- **DTS sound on TVs from 2018 on, converted on the TV** (Settings › Playback › Audio › *Convert
+  DTS on the TV*: **PCM**, AC-3, Off). Samsung's newer TVs play no DTS, so an MKV whose sound is
+  DTS (and has no other track in your language) used to play silent. Now it's opened again
+  where it is through StremioK's own service, which turns the DTS into stereo PCM (or AC-3,
+  192 kb/s) as the file passes — on the TV, no streaming server needed. Jumps work as before; the
+  player's tags say *DTS → PCM (converted on the TV)*. A DTS-HD track plays its DTS core. If it
+  doesn't work or the TV is too slow for it, you're told and the next source plays. Internet
+  MKV links, SMB shares and media servers; not USB drives, WebDAV folders or TizenBrew. With a
+  streaming server that converts, that one is used instead. Diagnostics › Logs has `[dts]` lines
+  (the TV's Node version, how fast it converts).
+
 ## 2.4.25 — 2026-12-14
 New:
 - **Reload playlists from the IPTV tab** (#50): hold OK on a playlist's channel › *↻ Reload

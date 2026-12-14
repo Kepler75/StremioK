@@ -353,6 +353,8 @@ var PlayerParts = {};
             t = Stremio.formatTags(S.ctx.formatInfo || (Stremio.streamInfo ? Stremio.streamInfo({ url: S.ctx.url, name: S.ctx.name }) : null), S.actual);
         }
         if ((S.speed || 1) !== 1) { t = (t ? t + '   ' : '') + speedName(S.speed); }   // (not at 1×: the speed)
+        var dl = P.dtsLabel ? P.dtsLabel() : '';
+        if (dl) { t = (t ? t + '   ' : '') + dl; }   // (its DTS converted on the TV: dtsCheck)
         if (el.textContent !== t) { el.textContent = t; }
     }
     function playerFormats() {
@@ -512,7 +514,7 @@ var PlayerParts = {};
     // whether it's private stay.
     var SOURCE_FIELDS = ['url', 'variantUrl', 'initialQualityHeight', 'yt', 'ytLang', '_headers', 'localSubs', 'localFile', 'subExtra', 'sourceSubs', 'formatInfo', 'onStarted', 'onFailed', 'stream',
         '_reported', 'fromStart', 'resumeSec', 'switching', 'viaService', '_relay', '_relayFor', '_relayCc', '_relayFix', '_ownUrl', '_av', '_played', '_svcTried', '_svcRetry', '_gaveUp',
-        '_blank', '_blankOf', '_blankChecked', '_audioOrder', '_sub2', '_audioServed'];   // (_ownUrl: each copy its own link, see formatStart; _played: this source has played a second, reloads or not; _blank…: Leave out other subtitle tracks, each file its own — the next source read anew)
+        '_blank', '_blankOf', '_blankChecked', '_audioOrder', '_sub2', '_audioServed', '_dts', '_dtsTrack', '_dtsTried', '_dtsDone', '_dtsServer', '_dtsWatch'];   // (_ownUrl: each copy its own link, see formatStart; _played: this source has played a second, reloads or not; _blank…: Leave out other subtitle tracks, each file its own — the next source read anew; _dts…: its DTS converted on the TV, see dtsCheck)
     // keep: a source that didn't start gives way to the next (nextSourceOnFail): the same place to
     // resume, and Play from the start as it was.
     function replaceSource(s, keep) {
@@ -918,6 +920,8 @@ var PlayerParts = {};
         if (S.ctx && S.ctx.localFile && S.ctx._sub2 >= 0 && NET_FILE.test('' + u)) { u = ('' + u).replace(/&sub2=\d+/, '') + '&sub2=' + S.ctx._sub2; }
         // (and its audio tracks in the order wanted, yours first: the TV starts on it, #40)
         if (S.ctx && S.ctx.localFile && S.ctx._audioOrder && S.ctx._audioOrder.length && svcFile('' + u)) { u = ('' + u).replace(/&audio=[\d,]+/, '') + '&audio=' + S.ctx._audioOrder.join(','); S.ctx._audioServed = true; }
+        // (its DTS converted on the TV: dtsCheck)
+        if (S.ctx && S.ctx.localFile && NET_FILE.test('' + u)) { u = ('' + u).replace(/&dts=[a-z0-9]+(&dtsTrack=\d+)?/, '') + (S.ctx._dts ? '&dts=' + S.ctx._dts + (S.ctx._dtsTrack >= 0 ? '&dtsTrack=' + S.ctx._dtsTrack : '') : ''); }
         return u;
     }
     function startAV(url, settle) {
@@ -1055,6 +1059,7 @@ var PlayerParts = {};
             // A bigger buffer (Settings › Playback › Seeking & buffering): seconds loaded before it
             // starts, and before it goes on after running dry (the TV's own when Normal)
             var buf = BUFFERS[P.playerCfg().buffer];
+            if (!buf && S.ctx && S.ctx._dts && !S.isLive) { buf = DTS_BUFFER; }   // (its DTS converted on the TV: a few seconds converted ahead before it plays, see dtsCheck)
             if (buf) {
                 try {
                     avplay.setBufferingParam('PLAYER_BUFFER_FOR_PLAY', 'PLAYER_BUFFER_SIZE_IN_SECOND', buf[0]);
@@ -1159,6 +1164,7 @@ var PlayerParts = {};
                 startTicker();
                 showOSD(false);
                 measureLive(token);
+                dtsCheckSoon(token);
             }, function (err) {
                 if (!S.active || token !== _playToken) { return; }
                 spinner(false);
@@ -1934,12 +1940,13 @@ var PlayerParts = {};
         var ctx = S.ctx, mi = S.mi;
         if (!ctx || !useAV || S.isLive || !mi || mi.container !== 'mkv' || !mi.audio || mi.audio.length < 2) { return false; }
         var net = netSub2(ctx) || audioSvc(ctx), relay = !!(ctx._relay && ctx._relayFor === ctx.url && /\/live\/[0-9a-f]{32}\/f$/.test('' + ctx._relay));
-        if (!net && !relay) { return false; }
+        if (!net && !relay && !dtsPicked(ctx, mi, index)) { return false; }
         var tracks = P.getAudioTracks ? P.getAudioTracks() : [], own = P.fileTracks ? P.fileTracks('audio', tracks) : null, k = -1;
         for (var i = 0; i < tracks.length; i++) { if (tracks[i].index === index) { k = i; break; } }
         var f = own && k >= 0 ? own[k] : null, fi = f ? mi.audio.indexOf(f) : -1;
         if (fi < 0) { return false; }
         ctx._audioOrder = [fi].concat((ctx._audioOrder || []).filter(function (x) { return x !== fi; }));
+        dtsFor(ctx, mi, fi);   // (a DTS track converted on the TV, another not: dtsCheck)
         U.log('player', 'Audio: the file\'s track ' + (fi + 1) + ' first, the file opened again where it is (not switched in place)');
         if (net) { reopen(U.t('Changing the audio…')); return true; }
         ctx._relay = null; ctx._relayFor = null;
@@ -1948,6 +1955,13 @@ var PlayerParts = {};
         startFileRelay(ctx, false);
         return true;
     };
+    // (not through the service yet, a DTS track chosen that it can convert: opened through it)
+    function dtsPicked(ctx, mi, index) {
+        if (!(tizenMajor() >= 4) || dtsMode() === 'off' || !canDelay(ctx)) { return false; }
+        var tracks = P.getAudioTracks ? P.getAudioTracks() : [], own = P.fileTracks ? P.fileTracks('audio', tracks) : null;
+        for (var i = 0; i < tracks.length; i++) { if (tracks[i].index === index) { return !!(own && own[i] && own[i].codec === 'dts'); } }
+        return false;
+    }
     // Where the service's kept text is asked for ('' not through it yet).
     P.sub2Cues = function () {
         var ctx = S.ctx;
@@ -1955,6 +1969,143 @@ var PlayerParts = {};
         var r = ctx && ctx._sub2 >= 0 && ctx._relay && ctx._relayFor === ctx.url ? '' + ctx._relay : '';
         return /\/live\/[0-9a-f]{32}\/f$/.test(r) ? r.replace(/\/f$/, '/cues') : '';
     };
+    // ---------- DTS converted on the TV (Settings › Playback › Audio › Convert DTS on the TV) ----------
+    // Samsung's TVs from 2018 on (Tizen 4 and later) neither decode DTS nor pass it on: a file whose
+    // track to play (your language's, player-audio's pick; DTS only where nothing else is) is DTS
+    // plays without sound. Once it opened (the TV's track list known), such an MKV is opened again
+    // where it is through StremioK's service, which turns that track into stereo PCM or AC-3 as the
+    // file passes (the service's dtsConverter; the converted track first). With a streaming server
+    // that converts (Settings › Content › Streaming server, Convert on): that one instead, as for a
+    // source the TV refused. Then watched (dtsWatch): the service's [dts] lines into Diagnostics,
+    // the realtime factor and how far ahead it is every DTS_LOG_MS, whether the TV lists the new
+    // track; it failing (not convertible, too slow, no sound): said, and the next source.
+    var DTS_POLL_MS = 3000, DTS_LOG_MS = 30000, DTS_SOUND_MS = 8000, DTS_READY_MS = 25000, DTS_BUFFER = [5, 5];
+    function dtsMode() { var a = P.getAudioCfg ? P.getAudioCfg() : {}; return a.dts === 'off' || a.dts === 'ac3' ? a.dts : 'pcm'; }
+    function dtsLog(text) { U.log('dts', '[dts] ' + text); }
+    function dtsLabel(mode) { return mode === 'ac3' ? U.t('DTS → AC-3 (converted on the TV)') : U.t('DTS → PCM (converted on the TV)'); }
+    P.dtsLabel = function () { var c = S.ctx; return c && c._dts && c._dtsDone !== 'failed' ? dtsLabel(c._dts) : ''; };
+    function dtsCheckSoon(token) {
+        var ctx = S.ctx;
+        if (!ctx) { return; }
+        if (ctx._dts) { dtsWatch(ctx, token); return; }   // (opened converted: watched)
+        setTimeout(function () { if (S.active && S.ctx === ctx && token === _playToken) { dtsCheck(ctx, token); } }, 400);   // (the TV's track list settled)
+    }
+    function dtsCheck(ctx, token) {
+        if (!useAV || S.isLive || ctx._dtsTried || ctx.yt || ctx.trailer || ctx.preview || (ctx.stream && ctx.stream._drm) || !(tizenMajor() >= 4)) { return; }
+        var mode = dtsMode();
+        if (mode === 'off' || !P.audioToPlay) { return; }
+        var pick = P.audioToPlay();
+        if (pick.kind !== 'dts' || pick.pos < 0) { return; }
+        ctx._dtsTried = true;
+        var http = canDelay(ctx), net = netDts(ctx);
+        var server = !ctx.localFile && !ctx._headers && typeof Stremio !== 'undefined' && Stremio.convertUrl ? Stremio.convertUrl(ctx.url) : null;
+        dtsLog('The track to play is DTS (' + (pick.tracks.length) + ' audio tracks, this TV: Tizen ' + tizenMajor() + '); ' + (server ? 'converting it on the streaming server' : http || net ? 'converting it on the TV to ' + mode.toUpperCase() : 'not convertible here (' + (ctx.localFile ? 'a file not through the service' : 'not an MKV link') + ')'));
+        if (server) {   // (a streaming server that converts: as convertOnFail, while it plays)
+            ctx._dtsServer = true; ctx._converted = true; ctx._convertedFrom = ctx.url;
+            replaceSource({ url: server, stream: ctx.stream, subExtra: ctx.subExtra, sourceSubs: ctx.sourceSubs, localSubs: ctx.localSubs, converted: true }, false);
+            spinner(true, U.t('DTS: converting it on your streaming server…'));
+            return;
+        }
+        if (!http && !net) { dtsFail(ctx, U.t('DTS sound, which this TV can’t play')); return; }
+        // (which of the file's tracks: the file's header — read now if it wasn't — else the TV's order)
+        var job = S.mi ? null : fileInfoAsk(ctx, true), look = U.cancelToken(), done = false;
+        function go(mi) {
+            if (done) { return; }
+            done = true;
+            if (!S.active || S.ctx !== ctx || token !== _playToken) { return; }
+            var own = mi && P.fileTracks ? P.fileTracks('audio', pick.tracks) : null, f = own ? own[pick.pos] : null;
+            var fi = f && mi.audio ? mi.audio.indexOf(f) : -1;
+            if (fi < 0) { fi = pick.pos; }
+            if (mi && mi.container && mi.container !== 'mkv') { dtsFail(ctx, U.t('DTS sound in a {format} file: only an MKV’s is converted', { format: ('' + mi.container).toUpperCase() })); return; }
+            if (mi && mi.audio && mi.audio[fi] && mi.audio[fi].codec !== 'dts') { dtsLog('The file\'s track ' + (fi + 1) + ' is ' + mi.audio[fi].codec + ', not DTS: left as it is'); return; }
+            ctx._dts = mode; ctx._dtsTrack = fi;
+            ctx._audioOrder = [fi].concat((ctx._audioOrder || []).filter(function (x) { return x !== fi; }));
+            dtsLog('Opening it again at ' + U.fmtTime(placeNow()) + ' with the file\'s audio track ' + (fi + 1) + ' converted to ' + (mode === 'ac3' ? 'AC-3' : 'PCM') + ' (' + (net ? 'a share\'s file' : where(ctx.url)) + ')');
+            var msg = U.t('DTS: converting the sound on the TV…');
+            toast(dtsLabel(mode), 4000);
+            if (net) { reopen(msg); return; }
+            ctx._relay = null; ctx._relayFor = null;
+            ctx.resumeSec = Math.floor(placeNow()); _stall.t = -1; _stall.since = 0; _stall.bufSince = 0;
+            clearStartNote(); spinner(true, msg);
+            startFileRelay(ctx, false);
+        }
+        if (!job) { go(S.mi); return; }
+        var mi0 = _miSeen.get(job.key);
+        if (mi0) { go(mi0); return; }
+        job.ask(look).then(function (m) { if (m && typeof m === 'object' && m.container) { _miSeen.set(job.key, m); if (!S.mi && S.ctx === ctx) { fileInfoIn(ctx, m); } go(m); } else { go(null); } }, function () { go(null); });
+        setTimeout(function () { look.cancel(); go(S.mi || null); }, BLANK_ASK_MS);
+    }
+    // A share's (SMB) or a media server's (DLNA) MKV: converted by the service; a WebDAV folder's isn't.
+    function netDts(ctx) { return netSub2(ctx) && /^(smb|dlna):/i.test(ctx.localFile.abs || '') && /\.mkv$/i.test(netPath(opened(ctx.url))); }
+    function netPath(u) { var m = /[?&]p=([^&#]*)/.exec('' + u); try { return m ? decodeURIComponent(m[1]) : ''; } catch (e) { return ''; } }
+    // A track chosen from the menu (P.audioReopen): its DTS converted when it's DTS (convertible
+    // here), else none; true when that changed.
+    function dtsFor(ctx, mi, fi) {
+        var want = useAV && !S.isLive && tizenMajor() >= 4 && dtsMode() !== 'off' && mi.audio[fi] && mi.audio[fi].codec === 'dts' && (canDelay(ctx) || netDts(ctx)) ? dtsMode() : '';
+        if ((ctx._dts || '') === want && (!want || ctx._dtsTrack === fi)) { return false; }
+        ctx._dts = want; ctx._dtsTrack = want ? fi : -1; ctx._dtsDone = ''; ctx._dtsWatch = null; ctx._dtsTried = true;
+        dtsLog(want ? 'The file\'s audio track ' + (fi + 1) + ' chosen: DTS, converted to ' + want.toUpperCase() : 'The file\'s audio track ' + (fi + 1) + ' chosen: not DTS, nothing converted');
+        return true;
+    }
+    // Where the service says how the conversion goes ('' none).
+    function dtsStateUrl(ctx) {
+        if (netDts(ctx)) { return ('' + opened(ctx.url)).replace(/\/f\?/, '/dts?'); }
+        var r = ctx._relay && ctx._relayFor === ctx.url ? '' + ctx._relay : '';
+        return /\/live\/[0-9a-f]{32}\/f$/.test(r) ? r.replace(/\/f$/, '/dts') : '';
+    }
+    function dtsFail(ctx, why) {
+        if (ctx._dtsDone === 'failed') { return; }
+        ctx._dtsDone = 'failed';
+        dtsLog('Given up: ' + why);
+        renderOSD();
+        if (nextSourceOnFail({ text: why }, true)) { return; }
+        toast(why + '  ·  ' + U.t('No other source to try'), 8000);
+    }
+    function dtsWatch(ctx, token) {
+        if (ctx._dtsWatch === token) { return; }
+        ctx._dtsWatch = token;
+        var url = dtsStateUrl(ctx), seen = 0, lastLog = 0, listed = false, startAt = Date.now(), soundAt = 0, first = true, answered = false;
+        if (!url) { dtsLog('No conversion to watch (the file isn\'t through the service)'); return; }
+        function on() { return S.active && S.ctx === ctx && token === _playToken && ctx._dtsDone !== 'failed'; }
+        function poll() {
+            if (!on()) { return; }
+            U.getJSON(url + (url.indexOf('?') === -1 ? '?' : '&') + 'n=' + seen, 4000, 262144).then(function (st) {
+                if (!on() || !st) { return; }
+                answered = true;
+                (st.log || []).forEach(function (l) { if (l.n > seen && (!first || l.t >= startAt - 60000)) { dtsLog('service: ' + l.text); } });   // (the service's own lines; at first only this opening's)
+                first = false;
+                seen = Math.max(seen, st.logAt || 0);
+                if (st.ready && (st.why || !st.on)) { dtsFail(ctx, U.t('DTS conversion didn’t work: {why}', { why: st.why || st.engineWhy || '?' })); return; }
+                if (st.slow) { dtsFail(ctx, U.t('DTS conversion is too slow on this TV ({x}× realtime)', { x: st.factor })); return; }
+                var now = Date.now();
+                if (st.on && !listed && S.playing) {   // (what the TV lists now: the new track first?)
+                    listed = true;
+                    var aud = [];
+                    try { (avplay.getTotalTrackInfo() || []).forEach(function (x) { if (('' + x.type).toUpperCase() === 'AUDIO') { var e = P.trackInfo ? P.trackInfo(x) : {}; aud.push((e.fourCC || e.codec || '?') + (e.channels ? ' ' + e.channels + 'ch' : '') + (e.sample_rate ? ' ' + e.sample_rate + ' Hz' : '')); } }); } catch (e1) {}
+                    dtsLog('The TV lists ' + aud.length + ' audio track(s): ' + (aud.join(' | ') || 'none') + (aud.length && /pcm|ac3|ac-3/i.test(aud[0]) ? ' (the converted one first)' : ''));
+                }
+                if (S.playing && !soundAt && now - startAt > DTS_SOUND_MS) {
+                    soundAt = now;
+                    var sum = streamTracksSummary();
+                    dtsLog('Playing with ' + (sum.hasAudio ? 'a sound track' : 'NO sound track') + ' active (' + (st.mode === 'ac3' ? 'AC-3 ' + st.kbps + ' kb/s' : 'PCM ' + st.outRate + ' Hz') + ', from DTS ' + st.srcChannels + ' ch ' + Math.round(st.srcBitRate / 1000) + ' kb/s' + (st.hd ? ', DTS-HD core' : '') + ')');
+                    if (!sum.hasAudio && sum.hasVideo) { dtsFail(ctx, U.t('DTS conversion: the TV plays no sound from it')); return; }
+                    if (ctx._dtsDone !== 'ok') { ctx._dtsDone = 'ok'; renderOSD(); }
+                }
+                if (!st.on && now - startAt > DTS_READY_MS) { dtsFail(ctx, U.t('DTS conversion didn’t start')); return; }
+                if (st.on && now - lastLog >= DTS_LOG_MS) {
+                    lastLog = now;
+                    dtsLog('Realtime factor ' + st.factor + '× (' + st.engine + ', Node ' + st.node + '), converted up to ' + U.fmtTime(st.upTo) + ', ' + Math.max(0, Math.round((st.upTo - S.cur) * 10) / 10) + ' s ahead of the picture, ' + st.blocks + ' blocks, ' + st.errors + ' errors');
+                }
+                setTimeout(poll, DTS_POLL_MS);
+            }, function (e) {
+                if (!on()) { return; }
+                dtsLog('The service didn\'t answer how the conversion goes: ' + ((e && e.message) || e));
+                if (!answered && Date.now() - startAt > DTS_READY_MS) { dtsFail(ctx, U.t('DTS conversion didn’t start')); return; }   // (never answered: not converted there)
+                setTimeout(poll, DTS_POLL_MS * 2);
+            });
+        }
+        poll();
+    }
     function whyLate(ctx) { return ctx && ctx.private ? 'private playback' : hostOf(ctx && ctx.url) || '?'; }
     // (an addon's file name may carry more after it: "…4kHdHub.Com.mkv|^|1080pMKVWEB-DL…", #30's)
     function maybeMkv(ctx) {
@@ -2396,7 +2547,7 @@ var PlayerParts = {};
         var url = ctx.url || '';
         if (!/^https?:\/\//i.test(url) || /^http:\/\/(localhost|127\.0\.0\.1)[:\/]/i.test(url)) { return false; }
         if (HLS_LINK.test(url) || (ctx.formatInfo && ctx.formatInfo.container === 'hls') || /\.mpd(?:[?#]|$)/i.test(url)) { return false; }
-        if (ctx.viaService || ctx._blank || ctx._delay || ctx._sub2 >= 0) { return true; }   // (its other subtitle tracks blanked: blankFits; its sound moved: Audio delay; a built-in second subtitle: P.sub2Open)
+        if (ctx.viaService || ctx._blank || ctx._delay || ctx._sub2 >= 0 || ctx._dts) { return true; }   // (…its DTS converted on the TV: dtsCheck)   // (its other subtitle tracks blanked: blankFits; its sound moved: Audio delay; a built-in second subtitle: P.sub2Open)
         var h = U.sanitizeHeaders(ctx._headers);
         return !!h && (!useAV || !!(h.origin || h.accept || h.lang));
     }
@@ -2407,7 +2558,7 @@ var PlayerParts = {};
             if (useAV) { startLive(ctx, settle); } else { startHTML5(ctx._relay && ctx._relayFor === ctx.url ? ctx._relay : ctx.url); }
         }
         ctx._audioServed = !!(ctx._audioOrder && ctx._audioOrder.length);   // (the service puts them in that order: P.fileTracks follows it)
-        YTPlay.fileOpen(ctx.url, U.sanitizeHeaders(ctx._headers), lan, ctx._blank || null, ctx._audioOrder || null, ctx._delay || 0, ctx._sub2 >= 0 ? ctx._sub2 : -1).then(function (r) {
+        YTPlay.fileOpen(ctx.url, U.sanitizeHeaders(ctx._headers), lan, ctx._blank || null, ctx._audioOrder || null, ctx._delay || 0, ctx._sub2 >= 0 ? ctx._sub2 : -1, ctx._dts || '', ctx._dts ? ctx._dtsTrack : -1).then(function (r) {
             if (S.ctx === ctx && S.active && relayed(ctx, r, null, false)) {
                 U.log('player', ctx._blank ? 'Through StremioK\'s service: ' + ctx._blankOf + ' subtitle tracks, ' + ctx._blank.length + ' kept, the others left out (jumps stay clean; ' + where(ctx.url) + ')' : 'Through StremioK\'s service, with the source\'s headers (' + where(ctx.url) + ')');
             }

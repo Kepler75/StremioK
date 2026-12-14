@@ -136,8 +136,11 @@
         // seconds a switch's reload waits after a start or a jump (see player-audio); Safe without
         // a wait saved: 10.
         var sw = d.switch === 'safe' ? 'safe' : 'quick';
+        // (Convert DTS on the TV: a DTS track the TV can't play — Samsung's from 2018 — converted by
+        // StremioK's service as the file passes, to PCM (the default) or AC-3; off: not)
         return { lang: d.lang || 'default', lang2: d.lang2 || 'none', switch: sw,
-            wait: sw === 'quick' ? 0 : ([3, 6, 10].indexOf(d.wait) !== -1 ? d.wait : 10) };
+            wait: sw === 'quick' ? 0 : ([3, 6, 10].indexOf(d.wait) !== -1 ? d.wait : 10),
+            dts: d.dts === 'off' || d.dts === 'ac3' ? d.dts : 'pcm' };
     }
     function setAudioCfg(cfg) { U.store.set(AUDIOCFG_KEY, cfg); }
 

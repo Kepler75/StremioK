@@ -148,10 +148,13 @@ var YTPlay = (function () {
     // are blanked (the service's mkvBlanker); none: the file as it is.
     // sub2: a subtitle track (its place among the file's) whose text the service keeps as it
     // passes, the second subtitle (its /live/<id>/cues).
-    function fileOpen(url, h, lan, keep, audio, delay, sub2) {
+    // dts: 'pcm' | 'ac3', an MKV's DTS track converted by the service as it passes (dtsTrack: which,
+    // by its place among the file's audio tracks; its /live/<id>/dts says how it goes).
+    function fileOpen(url, h, lan, keep, audio, delay, sub2, dts, dtsTrack) {
         if (MODE === 'browser') { return Promise.reject(new Error('no service')); }
         return ensureService().then(entryAuth).then(function (a) {
-            return U.getJSON(PROXY + '/live/file?u=' + encodeURIComponent(url) + headerQuery(h) + (lan ? '&lan=1' : '') + (keep ? '&blank=1&keep=' + keep.join(',') : '') + (audio && audio.length ? '&audio=' + audio.join(',') : '') + (delay ? '&delay=' + Math.round(delay) : '') + (sub2 >= 0 ? '&sub2=' + sub2 : '') + a.q, 5000, 65536, null, a.h);
+            return U.getJSON(PROXY + '/live/file?u=' + encodeURIComponent(url) + headerQuery(h) + (lan ? '&lan=1' : '') + (keep ? '&blank=1&keep=' + keep.join(',') : '') + (audio && audio.length ? '&audio=' + audio.join(',') : '') + (delay ? '&delay=' + Math.round(delay) : '') + (sub2 >= 0 ? '&sub2=' + sub2 : '') +
+                (dts === 'pcm' || dts === 'ac3' ? '&dts=' + dts + (dtsTrack >= 0 ? '&dtsTrack=' + dtsTrack : '') : '') + a.q, 5000, 65536, null, a.h);
         });
     }
     // What's in a source's file, from its header (the service's /live/mi: its container, codecs,
