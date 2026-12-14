@@ -1124,7 +1124,7 @@ yours in it: as it is.
 
 ### DTS conversion in the file relay
 
-`/live/file?…&dts=pcm|ac3[&dtsTrack=n]` (and `/net/<ticket>/f?p=…&dts=` for an SMB share's or a
+`/live/file?…&dts=pcm|ac3|ac351[&dtsTrack=n]` (and `/net/<ticket>/f?p=…&dts=` for an SMB share's or a
 media server's MKV): the MKV's DTS track (the one asked for by its place among the audio tracks,
 else the first DTS one) is converted as the file passes; `/live/<id>/dts?n=` (`/net/<ticket>/dts`)
 says how it goes (`dtsState`: the decoder, the rates, the realtime factor, how far it got, errors,
@@ -1140,7 +1140,7 @@ the `[dts]` log lines after `n`).
   says PCM). A range ending inside one of its blocks is read 256 KB further, so that block comes
   out converted as it does in the next range.
 - **The track list** (Tracks) is rewritten to the same length: the DTS track's entry gets
-  `A_PCM/INT/LIT` (16 bit, 2 channels, its rate) or `A_AC3` (2 channels, 48 kHz), without its
+  `A_PCM/INT/LIT` (16 bit, 2 channels, its rate) or `A_AC3` (2 or 6 channels, 48 kHz), without its
   CodecPrivate, ContentEncodings, DefaultDuration, CodecName, CodecDelay and SeekPreRoll; the
   entry goes first among the audio ones; a CRC-32 and the left-out subtitle tracks' entries make
   room. Too long still: grown into a Void right after the list (mkvmerge leaves about 1 KB), else
@@ -1151,9 +1151,16 @@ the `[dts]` log lines after `n`).
   interpolation after the DTS subbands above the new Nyquist are zeroed (no aliasing). **AC-3:**
   48 kHz (or the DTS's 44.1 / 32 kHz), 192 kb/s (less only where that doesn't fit), one 1536-sample
   frame in the block where its last sample is (fixed lacing for two), its time its first
-  sample's less the encoder's 256-sample delay; the blocks between: Void.
+  sample's less the encoder's 256-sample delay; the blocks between: Void. **AC-3 5.1**
+  (`ac351`): a DTS of 3 channels or more is decoded as 5.1 (L C R Ls Rs LFE, AC-3's order; the
+  LFE interpolated as FFmpeg does; a centre surround split into both surrounds) and encoded 3/2
+  with LFE (no coupling) at 640, 448 or 384 kb/s, the most that fits: 448 for a 1536 kb/s DTS
+  and a DTS-HD MA's 1509 kb/s core (1792 bytes in ~2012). A 768 kb/s DTS has no room for a 5.1
+  frame: stereo AC-3 then (`why51` in the state and the log). It costs about twice the CPU of
+  stereo AC-3 (Node 4's asm.js on x86: ~15× realtime against ~30×).
 - **The same bytes whichever request reads them:** a block's output depends on its own time only
-  (its start put on the DTS frames' 512-sample grid; the resampler's count of output samples and
+  (its start put on the DTS frames' 512-sample grid — the grid's phase the track's first block's,
+  so a track starting half a frame in doesn't land on the grid at random; the resampler's count of output samples and
   the AC-3 frames' places are worked out from there), so a range read after a jump fits the bytes
   the player already has. Only the first frame after a fresh start differs in its sample values
   (the decoder's history), never in size.

@@ -7,9 +7,9 @@ Audio › *Convert DTS on the TV*) runs:
 |------|------|
 | `dts.wasm` | The decoder, resampler and encoder as WebAssembly (MVP features only: Node 8's V8 takes it) |
 | `dts.asm.js` | The same code as ES5 asm.js (binaryen's `wasm2js`), for a Node without WebAssembly (Tizen 3's Node 4) |
-| `src/dts_core.c` | DTS Coherent Acoustics **core** decoder, mixed down to stereo in the subband domain; a linear-interpolation resampler |
+| `src/dts_core.c` | DTS Coherent Acoustics **core** decoder, mixed down to stereo in the subband domain, or kept as 5.1 with its LFE (L C R Ls Rs LFE); a linear-interpolation resampler |
 | `src/dts_tables.c`, `src/dts_huff.c` | FFmpeg's DCA tables (`dcadata.c`, `dcahuff.c`) |
-| `src/ac3_enc.c` | AC-3 encoder, stereo 2/0 (after FFmpeg's `ac3enc`) |
+| `src/ac3_enc.c` | AC-3 encoder, stereo 2/0 or 5.1 (3/2 + LFE), after FFmpeg's `ac3enc` |
 | `src/build.sh` | Builds both outputs: clang (wasm32 target), wasm-ld, binaryen (`wasm-opt`, `wasm2js`) |
 | `src/wrap-asmjs.js` | Turns `wasm2js`'s ES module into an ES5 CommonJS one |
 

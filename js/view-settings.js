@@ -165,9 +165,9 @@
     // once), or Safe (picked once it plays) whose reload waits 3, 6 or 10 s after a start or a
     // jump: the 2017 TV's player crashes on a jump made right after another (10 s it needed).
     var AUDIO_SWITCH = [['quick', U.t('Quick (no wait)')], ['safe3', U.t('Safe, waits 3 seconds')], ['safe6', U.t('Safe, waits 6 seconds')], ['safe10', U.t('Safe, waits 10 seconds (safest)')]];
-    // Convert DTS on the TV: off, PCM (stereo, the default) or AC-3 (stereo, 192 kb/s) — see the
-    // player's dtsCheck and the service's dtsConverter.
-    var AUDIO_DTS = [['pcm', U.t('PCM (stereo, default)')], ['ac3', U.t('AC-3 (stereo, 192 kb/s)')], ['off', U.t('Off')]];
+    // Convert DTS on the TV: off, PCM (stereo, the default), AC-3 (stereo, 192 kb/s) or AC-3 5.1
+    // (448 kb/s) — see the player's dtsCheck and the service's dtsConverter.
+    var AUDIO_DTS = [['pcm', U.t('PCM (stereo, default)')], ['ac3', U.t('AC-3 (stereo, 192 kb/s)')], ['ac351', U.t('AC-3 5.1 (448 kb/s, for a soundbar or receiver)')], ['off', U.t('Off')]];
     function settingsAudio(wrap) {
         var store = { get: Player.getAudioCfg, set: Player.setAudioCfg };
         var switching = {
@@ -189,6 +189,8 @@
             wrap.appendChild(subPickRow(U.t('Convert DTS on the TV'), AUDIO_DTS, 'dts', store));
             wrap.appendChild(U.el('div', 'hint',
                 U.t('Samsung TVs from 2018 on play no DTS. An MKV whose sound is DTS (no other track in your language) is opened again through StremioK’s service, which turns its DTS into stereo PCM or AC-3 as the file passes, on the TV itself, without a streaming server. Only the DTS core is used (DTS-HD’s extras left out). With a streaming server set up, that converts instead. Off: as before, no sound from DTS.')));
+            wrap.appendChild(U.el('div', 'hint',
+                U.t('AC-3 5.1 keeps the surround channels, for a soundbar or receiver on HDMI ARC (the TV’s own speakers mix it down). It needs more of the TV’s speed, and where the DTS leaves too little room (a 768 kb/s DTS) it’s stereo AC-3 instead.')));
         }
         if (typeof YTPlay !== 'undefined' && YTPlay.installMode && YTPlay.installMode() === 'tizenbrew') {
             wrap.appendChild(U.el('div', 'hint', U.t('⚠ Under TizenBrew none of this applies: StremioK has no TV player there, and only a file’s first audio track plays. The sideloaded app can switch.')));

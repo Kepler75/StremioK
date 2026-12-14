@@ -3778,7 +3778,7 @@ function liveFileSession(u, who, lan, keep, audio, delay, sub2, dts, dtsTrack) {
     var s = { id: crypto.randomBytes(16).toString('hex'), file: u, ua: who.ua, ref: who.ref, cookie: who.cookie || '', origin: who.origin || '', accept: who.accept || '', lang: who.lang || '',
         lan: !!lan, film: true, links: {}, last: Date.now(), keep: keep || null, audio: audio || [], delay: delay || 0,
         sub2: sub2 >= 0 ? sub2 : -1, cues: [],   // (sub2: a subtitle track's text kept as it passes, the app's second subtitle: cueTap)
-        dts: dts || '', dtsTrack: dtsTrack >= 0 ? dtsTrack : -1, dtsWhy: '' };   // (dts: its DTS track converted, 'pcm' or 'ac3': see dtsConverter)
+        dts: dts || '', dtsTrack: dtsTrack >= 0 ? dtsTrack : -1, dtsWhy: '' };   // (dts: its DTS track converted, 'pcm', 'ac3' or 'ac351' (5.1): see dtsConverter)
     _live[s.id] = s;
     return s;
 }
@@ -4029,7 +4029,7 @@ function blankPlan(s, cb) {
             plan.dts = dd;
             dtsLog('track ' + dd.no + ' (audio ' + (dd.aud + 1) + '): DTS ' + dd.srcChannels + ' ch, ' + dd.inRate + ' Hz, ' + Math.round(dd.srcBitRate / 1000) + ' kb/s' + (dd.hd ? ' (DTS-HD: its core)' : '') +
                 (dd.strip ? ', header removal ' + dd.strip.length + ' bytes' : '') + ', ' + dd.frames + ' frame(s) of ' + dd.spf + ' samples a block, room ' + dd.budget + ' bytes -> ' +
-                (dd.mode === 'pcm' ? 'PCM 16 bit stereo ' + dd.outRate + ' Hz' : 'AC-3 stereo ' + dd.outRate + ' Hz ' + dd.kbps + ' kb/s') + (t.dropped ? ' (entry trimmed, level ' + t.dropped + ')' : '') + (t.grew ? ' (track list grown into the Void after it)' : '') + '; time unit ' + plan.scale + ' ns');
+                (dd.mode === 'pcm' ? 'PCM 16 bit stereo ' + dd.outRate + ' Hz' : 'AC-3 ' + (dd.ch === 6 ? '5.1' : 'stereo') + ' ' + dd.outRate + ' Hz ' + dd.kbps + ' kb/s') + (dd.why51 ? ' (not 5.1: ' + dd.why51 + ')' : '') + (t.dropped ? ' (entry trimmed, level ' + t.dropped + ')' : '') + (t.grew ? ' (track list grown into the Void after it)' : '') + '; time unit ' + plan.scale + ' ns');
             done(null, plan);
         });
     }
@@ -4233,15 +4233,21 @@ function mkvBlanker(plan, start) {
 // 1536 kb/s, 44.1 kHz for 1509 kb/s (a Blu-ray's, a DTS-HD MA's core), 22.05 kHz for 768 kb/s.
 // AC-3: 48 kHz, 192 kb/s (less only where that doesn't fit), one frame per 1536 samples, in the
 // block where its last sample came (its time the first sample's, less the encoder's 256-sample
-// delay); the blocks between: Void.
+// delay); the blocks between: Void. AC-3 5.1 ('ac351'): a DTS of 3 channels or more kept as
+// 5.1 (L C R Ls Rs LFE, a centre surround in both surrounds), 640, 448 or 384 kb/s, the most that
+// fits (a 1536 kb/s DTS, a DTS-HD MA's core: 448); stereo where none does (a 768 kb/s DTS).
 // The decoder and encoder: service/vendor (C, from FFmpeg's, LGPL), as WebAssembly where the
 // TV's Node has it, else the same code as asm.js (dts.asm.js). Each request its own instance (a
 // jump starts the decoder afresh; two requests at once don't mix). Under TizenBrew (index.js
 // alone, without service/vendor): not available.
 // What it did, for the app (/live/<id>/dts) and Diagnostics' logs: the [dts] lines.
 var DTS_PCM_RATES = [48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025, 8000];
-var DTS_AC3_RATES = { 48000: 1, 44100: 1, 32000: 1 }, DTS_AC3_KBPS = [192, 160, 128, 112, 96];
-var DTS_AC3_BYTES = { 48000: [768, 640, 512, 448, 384], 44100: [834, 696, 556, 486, 418], 32000: [1152, 960, 768, 672, 576] };
+var DTS_MODES = { pcm: 1, ac3: 1, ac351: 1 };
+var DTS_AC3_RATES = { 48000: 1, 44100: 1, 32000: 1 }, DTS_AC3_KBPS = [192, 160, 128, 112, 96], DTS_AC3_KBPS_51 = [640, 448, 384];
+// An AC-3 frame's bytes at that rate (A/52's frame size table, 44.1 kHz without its padding word)
+var DTS_AC3_ALL = [32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 384, 448, 512, 576, 640];
+var DTS_AC3_W44 = [69, 87, 104, 121, 139, 174, 208, 243, 278, 348, 417, 487, 557, 696, 835, 975, 1114, 1253, 1393];
+function dtsAc3Bytes(rate, kbps) { var i = DTS_AC3_ALL.indexOf(kbps); return i < 0 ? 0 : rate === 48000 ? kbps * 4 : rate === 32000 ? kbps * 6 : DTS_AC3_W44[i] * 2; }
 var DTS_LOG_MAX = 400, DTS_REPORT_MS = 30000, DTS_SLOW = 1.2, DTS_SLOW_AFTER_S = 20, DTS_PROBE = 1048576, DTS_POOL = 3, DTS_IDLE_MS = 3000;
 var _dtsEngine = null, _dtsLines = [], _dtsSeq = 0, _dtsPool = [];
 function dtsLog(text) {
@@ -4326,7 +4332,7 @@ var DTS_DROP = [[0x63A2, 0x6D80, 0x23E383, 0x258688, 0x56AA, 0x56BB, 0x23314F, 0
 function dtsEntry(b, d, z, dd, drop) {
     var gone = {}, parts = [];
     for (var k = 0; k <= drop; k++) { DTS_DROP[k].forEach(function (x) { gone[x] = 1; }); }
-    var audio = [ebmlElem(0xB5, (function () { var f = allocBuffer(4); f.writeFloatBE(dd.outRate, 0); return f; })()), ebmlElem(0x9F, ebmlUintBytes(2))];
+    var audio = [ebmlElem(0xB5, (function () { var f = allocBuffer(4); f.writeFloatBE(dd.outRate, 0); return f; })()), ebmlElem(0x9F, ebmlUintBytes(dd.ch === 6 ? 6 : 2))];
     if (dd.mode === 'pcm') { audio.push(ebmlElem(0x6264, ebmlUintBytes(16))); }
     var prev = d;   // (each child starts where the one before it ended)
     ebmlEach(b, d, d + z, function (id, cd, cz) {
@@ -4452,7 +4458,7 @@ function dtsProbe(r, plan, dd, cb) {
                             if (dd.strip) { f0 = Buffer.concat([dd.strip, f0]); }
                             var h = dtsHeader(f0, 0);
                             if (!h) { var sw = f0.length >= 4 ? f0.readUInt32BE(0) : 0; why = DTS_SYNC_OTHER[sw] ? 'DTS ' + DTS_SYNC_OTHER[sw] + ': not handled' : 'no DTS core frame where one should be'; return; }
-                            found.push({ len: o + id.n + sz.n + z - o, frames: frames.length, h: h, flen: frames[0].len, tc: tc });
+                            found.push({ len: o + id.n + sz.n + z - o, frames: frames.length, h: h, flen: frames[0].len, tc: tc, rel: b.readInt16BE(bs + tv.n) });
                         }
                     }
                 }
@@ -4467,6 +4473,11 @@ function dtsProbe(r, plan, dd, cb) {
         var minLen = Infinity; found.forEach(function (x) { minLen = Math.min(minLen, x.len); });
         var budget = Math.min(minLen, f * (h.size - strip) + 7 + (f > 1 ? f : 0)) - (dd.no > 126 ? 1 : 0);
         dd.inRate = h.rate; dd.spf = h.npcm; dd.frames = f; dd.budget = budget; dd.srcChannels = h.channels; dd.srcBitRate = h.bitRate;
+        // (the frames' grid: where the first block is on it — a track can start anywhere, 5 ms in say,
+        // and its times are rounded to the file's unit: put on a grid from 0, a block near half a
+        // frame off came out a frame early or late at random, read as a jump)
+        var s0 = Math.round((found[0].tc + found[0].rel) * (plan.scale || 1000000) / 1e9 * h.rate);
+        dd.phase = ((s0 % h.npcm) + h.npcm) % h.npcm;
         dd.hd = found.some(function (x) { return x.flen > x.h.size; });
         var samples = f * h.npcm;
         if (dd.mode === 'pcm') {
@@ -4479,12 +4490,19 @@ function dtsProbe(r, plan, dd, cb) {
             if (!dd.outRate) { cb(new Error('no PCM fits in a block of ' + budget + ' bytes')); return; }
         } else {
             if (!DTS_AC3_RATES[h.rate]) { cb(new Error('AC-3 has no ' + h.rate + ' Hz')); return; }
-            dd.outRate = h.rate;
+            dd.outRate = h.rate; dd.ch = 2;
             var most = Math.floor((1535 + samples) / 1536);
-            for (var k = 0; k < DTS_AC3_KBPS.length && !dd.kbps; k++) {
-                var fb = DTS_AC3_BYTES[h.rate][k];
-                if (most * fb + 8 + (most > 1 ? 1 : 0) <= budget) { dd.kbps = DTS_AC3_KBPS[k]; dd.ac3Bytes = fb; }
+            function fits(list, ch) {
+                for (var k = 0; k < list.length && !dd.kbps; k++) {
+                    var fb = dtsAc3Bytes(h.rate, list[k]);
+                    if (most * fb + 8 + (most > 1 ? 1 : 0) <= budget) { dd.kbps = list[k]; dd.ac3Bytes = fb; dd.ch = ch; }
+                }
             }
+            if (dd.mode === 'ac351') {   // (5.1 from a DTS of 3 channels or more, where a frame fits)
+                if (h.amode < 5) { dd.why51 = 'the DTS is ' + h.channels + ' ch'; }
+                else { fits(DTS_AC3_KBPS_51, 6); if (!dd.kbps) { dd.why51 = 'no 5.1 frame (' + dtsAc3Bytes(h.rate, DTS_AC3_KBPS_51[DTS_AC3_KBPS_51.length - 1]) + ' bytes) fits in a block of ' + budget + ' bytes'; } }
+            }
+            fits(DTS_AC3_KBPS, 2);
             if (!dd.kbps) { cb(new Error('no AC-3 frame fits in a block of ' + budget + ' bytes')); return; }
         }
         cb(null);
@@ -4511,20 +4529,21 @@ function dtsConverter(plan) {
         if (!best) { return false; }
         best.owner = me; best.used = t; slot = best; m = best.m;
         try {
+            if (m.dts_layout) { m.dts_layout(dd.ch === 6 ? 6 : 2); }
             if (m.dts_init() !== 0) { throw new Error('dts_init failed'); }
             if (dd.mode === 'pcm') { m.dts_band_limit(Math.max(1, Math.floor(32 * dd.outRate / dd.inRate))); m.rs_reset(dd.inRate, dd.outRate); }
-            else { m.dts_band_limit(32); if (m.ac3_init(dd.outRate, dd.kbps) !== dd.ac3Bytes) { throw new Error('ac3_init failed'); } }
+            else { m.dts_band_limit(32); if (m.ac3_init_ch(dd.outRate, dd.kbps, dd.ch) !== dd.ac3Bytes) { throw new Error('ac3_init failed'); } }
         } catch (e2) { st.errors++; st.lastError = dtsErr(e2); dtsLog('converter failed: ' + st.lastError); slot.owner = null; slot = null; m = null; return false; }
         nextS = null;   // (taken afresh: the sound goes on from the next block as after a jump)
         return true;
     }
     function release() { if (slot && slot.owner === me) { slot.owner = null; } slot = null; m = null; }
-    var nextS = null, fifo = new Int16Array(2 * (1536 + 8192)), fill = 0, fifoS = 0;
+    var C = dd.ch === 6 ? 6 : 2, nextS = null, fifo = new Int16Array(C * (1536 + 8192)), fill = 0, fifoS = 0;   // (C: AC-3's channels)
     if (!take()) { return null; }
     var scale = plan.scale || 1000000;
     // (where a block's sound starts, in the source's samples: its time put on the frames' grid, so
     // the same block comes out the same — its size above all — whichever request reads it)
-    function startOf(ns) { return Math.round(ns / 1e9 * dd.inRate / dd.spf) * dd.spf; }
+    function startOf(ns) { var p = dd.phase || 0; return p + Math.round((ns / 1e9 * dd.inRate - p) / dd.spf) * dd.spf; }
     st.requests++;
     function now() { var t = process.hrtime(); return t[0] * 1000 + t[1] / 1e6; }
     function decode(b, at, len) {   // one frame: its samples at dts_out(), how many (0: failed, silence)
@@ -4592,17 +4611,17 @@ function dtsConverter(plan) {
                 } else {
                     // AC-3 frame k: the source's samples 1536k .. 1536k + 1535, in the block its last
                     // one is in; samples from before this request: silence (that frame alone)
-                    if (S !== nextS) { fifoS = Math.floor(S / 1536) * 1536; fill = S - fifoS; for (var z0 = 0; z0 < fill * 2; z0++) { fifo[z0] = 0; } if (nextS !== null) { m.ac3_reset(); } }
+                    if (S !== nextS) { fifoS = Math.floor(S / 1536) * 1536; fill = S - fifoS; for (var z0 = 0; z0 < fill * C; z0++) { fifo[z0] = 0; } if (nextS !== null) { m.ac3_reset(); } }
                     var made = [];
                     for (var j = 0; j < frames.length; j++) {
-                        var n = decode(b, frames[j].at, frames[j].len), out = new Int16Array(m.memory.buffer, m.dts_out(), dd.spf * 2);
-                        if (n !== dd.spf) { n = dd.spf; for (var z = 0; z < n * 2; z++) { fifo[fill * 2 + z] = 0; } }
-                        else { for (var c = 0; c < n * 2; c++) { fifo[fill * 2 + c] = out[c]; } }
+                        var n = decode(b, frames[j].at, frames[j].len), out = new Int16Array(m.memory.buffer, m.dts_out(), dd.spf * C);
+                        if (n !== dd.spf) { n = dd.spf; for (var z = 0; z < n * C; z++) { fifo[fill * C + z] = 0; } }
+                        else { for (var c = 0; c < n * C; c++) { fifo[fill * C + c] = out[c]; } }
                         fill += n; samplesIn += n;
                         while (fill >= 1536) {
-                            var ain = new Int16Array(m.memory.buffer, m.ac3_in(), 1536 * 2);
-                            for (var q = 0; q < 1536 * 2; q++) { ain[q] = fifo[q]; }
-                            for (q = 1536 * 2; q < fill * 2; q++) { fifo[q - 1536 * 2] = fifo[q]; }
+                            var ain = new Int16Array(m.memory.buffer, m.ac3_in(), 1536 * C);
+                            for (var q = 0; q < 1536 * C; q++) { ain[q] = fifo[q]; }
+                            for (q = 1536 * C; q < fill * C; q++) { fifo[q - 1536 * C] = fifo[q]; }
                             fill -= 1536;
                             var r = m.ac3_encode();
                             if (r === dd.ac3Bytes) { made.push({ ns: (fifoS - 256) / dd.outRate * 1e9, bytes: bufFrom(new Uint8Array(m.memory.buffer, m.ac3_out(), r)) }); }
@@ -4636,7 +4655,7 @@ function dtsState(s, since) {
     var dd = s.plan && s.plan.dts, st = dd ? dd.stat : null, eng = _dtsEngine || {};
     return {
         asked: s.dts || '', ready: s.plan !== undefined, on: !!dd, why: s.dtsWhy || '', engine: eng.kind || '', engineWhy: eng.why || '', node: process.version,
-        mode: dd ? dd.mode : '', track: dd ? dd.no : 0, inRate: dd ? dd.inRate : 0, outRate: dd ? dd.outRate : 0, kbps: dd ? dd.kbps || 0 : 0,
+        mode: dd ? dd.mode : '', ch: dd ? dd.ch || 2 : 0, why51: dd ? dd.why51 || '' : '', track: dd ? dd.no : 0, inRate: dd ? dd.inRate : 0, outRate: dd ? dd.outRate : 0, kbps: dd ? dd.kbps || 0 : 0,
         srcChannels: dd ? dd.srcChannels : 0, srcBitRate: dd ? dd.srcBitRate : 0, hd: dd ? !!dd.hd : false,
         audioSec: st ? Math.round(st.audioSec * 10) / 10 : 0, cpuMs: st ? Math.round(st.cpuMs) : 0, factor: st ? st.factor : 0, upTo: st ? Math.round(st.upTo * 10) / 10 : 0,
         blocks: st ? st.blocks : 0, errors: st ? st.errors : 0, short: st ? st.short : 0, lastError: st ? st.lastError : '', slow: !!(st && st.slow), requests: st ? st.requests : 0,
@@ -4906,7 +4925,7 @@ function liveControl(req, res, path, query, leaving) {
         var dly = /^-?\d{1,4}$/.test(q.delay || '') ? Math.max(-1000, Math.min(1000, +q.delay)) : 0;
         var sub2 = /^\d{1,3}$/.test(q.sub2 || '') ? +q.sub2 : -1;   // (a subtitle track's text kept: the second subtitle, by its place among the file's subtitle tracks)
         // (dts: the DTS track's sound converted, pcm or ac3; dtsTrack: which one, by its place among the audio tracks)
-        var dts = q.dts === 'pcm' || q.dts === 'ac3' ? q.dts : '', dtsTrack = /^\d{1,3}$/.test(q.dtsTrack || '') ? +q.dtsTrack : -1;
+        var dts = DTS_MODES[q.dts] ? q.dts : '', dtsTrack = /^\d{1,3}$/.test(q.dtsTrack || '') ? +q.dtsTrack : -1;
         var fsn = liveFileSession(fu, liveWho(q), q.lan === '1', keep, aorder, dly, sub2, dts, dtsTrack);
         send(res, 200, 'application/json', JSON.stringify({ url: liveBase(fsn) + 'f' }));
         return;
@@ -6898,7 +6917,7 @@ function netControl(req, res, path, query) {
     var sub2 = mkvNet && /^\d{1,3}$/.test(q.sub2 || '') ? +q.sub2 : -1;   // (a share's or a media server's MKV: its second subtitle's track read as it passes)
     var aud = mkvNet ? String(q.audio || '').split(',').filter(function (k) { return /^\d{1,3}$/.test(k); }).map(Number).slice(0, 16) : [];   // (its audio tracks in that order, yours first: the TV starts on it, #40)
     // (a share's or a media server's MKV: its DTS track converted, dts=pcm|ac3: see dtsConverter)
-    var dts = mkvNet && (q.dts === 'pcm' || q.dts === 'ac3') ? q.dts : '', dtsTrack = /^\d{1,3}$/.test(q.dtsTrack || '') ? +q.dtsTrack : -1;
+    var dts = mkvNet && DTS_MODES[q.dts] ? q.dts : '', dtsTrack = /^\d{1,3}$/.test(q.dtsTrack || '') ? +q.dtsTrack : -1;
     if (t.kind === 'dlna' && (sub2 >= 0 || aud.length || dts)) { dlnaCueRelay(m[1], t, rel, sub2, m[2] === 'f' ? false : m[2], q, req, res, aud, dts, dtsTrack); return; }
     if (m[2] === 'dts') {
         if (!dts || t.kind !== 'smb') { send(res, 404, 'text/plain', 'not found'); return; }

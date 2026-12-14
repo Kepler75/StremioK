@@ -1,10 +1,11 @@
 /*
- * StremioK: a small AC-3 (ATSC A/52) encoder, stereo only, for the TV's service.
+ * StremioK: a small AC-3 (ATSC A/52) encoder, stereo or 5.1, for the TV's service.
  *
  * Derived from FFmpeg's AC-3 encoder (libavcodec/ac3enc.c, ac3enc_float.c, ac3enc_template.c,
  * ac3.c, ac3dsp.c, ac3tab.c: Copyright (c) 2000 Fabrice Bellard, 2006-2010 Justin Ruggles,
- * 2006-2010 Prakash Punnoor), cut down to one fixed layout: 2/0 stereo, no LFE, no coupling,
- * no rematrixing, no block switching, constant bit rate, fixed bit allocation parameters.
+ * 2006-2010 Prakash Punnoor), cut down to two layouts: 2/0 stereo, or 3/2 with LFE (5.1); no
+ * coupling, no rematrixing, no block switching, constant bit rate, fixed bit allocation
+ * parameters.
  * Per frame (6 blocks of 256 samples): KBD-windowed MDCT, exponents (new or reused per block),
  * the A/52 parametric bit allocation searched for the best SNR offset that fits, quantized
  * mantissas, both CRCs.
@@ -18,7 +19,7 @@
 #define WIN_SIZE    512
 #define MAX_COEFS   256
 #define BANDS       50
-#define CH          2
+#define CH          6                        /* at most: L C R Ls Rs LFE */
 #define EXP_REUSE   0
 #define EXP_D15     1
 #define EXP_D25     2
@@ -95,6 +96,7 @@ static const uint16_t fast_gain_tab[8] = { 0x080, 0x100, 0x180, 0x200, 0x280, 0x
 #define FAST_GAIN_CODE  4
 #define BANDWIDTH_CODE  36                      /* end bin 181: about 17 kHz at 48 kHz */
 #define END_FREQ        (BANDWIDTH_CODE * 3 + 73)
+#define LFE_END         7                       /* the LFE's coefficients: always 7 */
 #define EXP_DIFF_THRESHOLD 500
 
 static inline int imax(int a, int b) { return a > b ? a : b; }
@@ -102,10 +104,12 @@ static inline int imin(int a, int b) { return a < b ? a : b; }
 
 /* ---------------------------------------------------------------- state */
 static int fscod, frmsizecod, frame_bytes, inited_ok;
+static int nfch = 2, lfe_on = 0, nch = 2, acmod = 2;   /* full-bandwidth channels, LFE: the channels in, the LFE last */
+static inline int end_of(int ch) { return lfe_on && ch == nfch ? LFE_END : END_FREQ; }
 static unsigned crc_inv;
 static float window[BLOCK_SIZE];                       /* KBD, alpha 5 (rising half) */
 static float history[CH][BLOCK_SIZE];                  /* the last block's samples */
-static int16_t g_ain[BLOCKS * BLOCK_SIZE * CH];        /* input: 1536 stereo samples, interleaved */
+static int16_t g_ain[BLOCKS * BLOCK_SIZE * CH];        /* input: 1536 samples a channel, interleaved (L R, or L C R Ls Rs LFE) */
 static uint8_t g_aout[4096];                           /* the frame */
 static int32_t fixed_coef[BLOCKS][CH][MAX_COEFS];
 static uint8_t exps[BLOCKS][CH][MAX_COEFS];
@@ -221,7 +225,7 @@ static void calc_psd(const uint8_t *exp, int start, int end, int16_t *p, int16_t
         bpsd[band++] = v;
     } while (end > band_start_tab[band]);
 }
-static void calc_mask(const int16_t *bpsd, int start, int end, int fast_gain, int16_t *m)
+static void calc_mask(const int16_t *bpsd, int start, int end, int fast_gain, int is_lfe, int16_t *m)
 {
     int16_t excite[BANDS];
     int band, band_start, band_end, begin, end1, lowcomp, fastleak = 0, slowleak = 0;
@@ -236,15 +240,15 @@ static void calc_mask(const int16_t *bpsd, int start, int end, int fast_gain, in
     excite[1] = bpsd[1] - fast_gain - lowcomp;
     begin = 7;
     for (band = 2; band < 7; band++) {
-        lowcomp = calc_lowcomp1(lowcomp, bpsd[band], bpsd[band + 1], 384);
+        if (!(is_lfe && band == 6)) lowcomp = calc_lowcomp1(lowcomp, bpsd[band], bpsd[band + 1], 384);
         fastleak = bpsd[band] - fast_gain;
         slowleak = bpsd[band] - slow_gain;
         excite[band] = fastleak - lowcomp;
-        if (bpsd[band] <= bpsd[band + 1]) { begin = band + 1; break; }
+        if (!(is_lfe && band == 6) && bpsd[band] <= bpsd[band + 1]) { begin = band + 1; break; }
     }
     end1 = imin(band_end, 22);
     for (band = begin; band < end1; band++) {
-        lowcomp = calc_lowcomp(lowcomp, bpsd[band], bpsd[band + 1], band);
+        if (!(is_lfe && band == 6)) lowcomp = calc_lowcomp(lowcomp, bpsd[band], bpsd[band + 1], band);
         fastleak = imax(fastleak - fast_decay, bpsd[band] - fast_gain);
         slowleak = imax(slowleak - slow_decay, bpsd[band] - slow_gain);
         excite[band] = imax(fastleak - lowcomp, slowleak);
@@ -278,11 +282,11 @@ static void calc_bap(const int16_t *m, const int16_t *p, int start, int end, int
 }
 
 /* ---------------------------------------------------------------- exponents (ac3enc.c) */
-static int nb_groups(int strategy) { int grpsize = 3 << (strategy - 1); return (END_FREQ + grpsize - 4) / grpsize; }
+static int nb_groups(int strategy, int end) { int grpsize = 3 << (strategy - 1); return (end + grpsize - 4) / grpsize; }
 
-static void encode_exponents_blk_ch(uint8_t *exp, int strategy)
+static void encode_exponents_blk_ch(uint8_t *exp, int strategy, int end)
 {
-    int ng = nb_groups(strategy) * 3, i, k;
+    int ng = nb_groups(strategy, end) * 3, i, k;
     if (strategy == EXP_D25) {
         for (i = 1, k = 1; i <= ng; i++) { uint8_t m = exp[k]; if (exp[k + 1] < m) m = exp[k + 1]; exp[i] = m; k += 2; }
     } else if (strategy == EXP_D45) {
@@ -310,7 +314,7 @@ static void process_exponents(void)
     int blk, ch, i, blk1;
     /* extract */
     for (blk = 0; blk < BLOCKS; blk++)
-        for (ch = 0; ch < CH; ch++)
+        for (ch = 0; ch < nch; ch++)
             for (i = 0; i < MAX_COEFS; i++) {
                 int v = fixed_coef[blk][ch][i], e = 24;
                 if (v < 0) v = -v;
@@ -318,7 +322,7 @@ static void process_exponents(void)
                 exps[blk][ch][i] = (uint8_t)e;
             }
     /* strategy: new in block 0, then reused while they stay close (ac3enc.c's compute_exp_strategy) */
-    for (ch = 0; ch < CH; ch++) {
+    for (ch = 0; ch < nfch; ch++) {
         exp_strategy[0][ch] = EXP_D15;
         for (blk = 1; blk < BLOCKS; blk++) {
             int diff = 0;
@@ -333,8 +337,12 @@ static void process_exponents(void)
             exp_strategy[blk][ch] = n >= 3 ? EXP_D15 : EXP_D25;
         }
     }
+    if (lfe_on) {   /* the LFE: D15 once a frame (ac3enc.c) */
+        exp_strategy[0][nfch] = EXP_D15;
+        for (blk = 1; blk < BLOCKS; blk++) exp_strategy[blk][nfch] = EXP_REUSE;
+    }
     /* encode: a reused set is the smallest over the blocks it serves (no mantissa overflows) */
-    for (ch = 0; ch < CH; ch++) {
+    for (ch = 0; ch < nch; ch++) {
         blk = 0;
         while (blk < BLOCKS) {
             blk1 = blk + 1;
@@ -342,19 +350,19 @@ static void process_exponents(void)
                 for (i = 0; i < MAX_COEFS; i++) if (exps[blk1][ch][i] < exps[blk][ch][i]) exps[blk][ch][i] = exps[blk1][ch][i];
                 blk1++;
             }
-            encode_exponents_blk_ch(exps[blk][ch], exp_strategy[blk][ch]);
+            encode_exponents_blk_ch(exps[blk][ch], exp_strategy[blk][ch], end_of(ch));
             for (i = blk + 1; i < blk1; i++) memcpy(exps[i][ch], exps[blk][ch], MAX_COEFS);
             blk = blk1;
         }
     }
     /* group */
     for (blk = 0; blk < BLOCKS; blk++)
-        for (ch = 0; ch < CH; ch++) {
+        for (ch = 0; ch < nch; ch++) {
             int st = exp_strategy[blk][ch], gs, ng, e1, e0, d0, d1, d2;
             const uint8_t *p;
             if (st == EXP_REUSE) continue;
             gs = st + (st == EXP_D45);
-            ng = nb_groups(st);
+            ng = nb_groups(st, end_of(ch));
             p = exps[blk][ch];
             e1 = *p++;
             grouped_exp[blk][ch][0] = (uint8_t)e1;
@@ -370,17 +378,23 @@ static void process_exponents(void)
 /* ---------------------------------------------------------------- bit counting and the search */
 static int side_bits(void)
 {
-    int bits = 16 + 16 + 2 + 6 + 5 + 3 + 3 + 2 + 1 + 5 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1;   /* syncinfo, bsi */
-    int blk, ch;
+    int bits = 16 + 16 + 2 + 6 + 5 + 3 + 3, blk, ch;   /* syncinfo; bsid, bsmod, acmod */
+    if ((acmod & 1) && acmod != 1) bits += 2;          /* cmixlev */
+    if (acmod & 4) bits += 2;                          /* surmixlev */
+    if (acmod == 2) bits += 2;                         /* dsurmod */
+    bits += 1 + 5 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1;   /* lfeon, dialnorm, compre, langcode, audprodie, copyrightb, origbs, timecod1e, timecod2e, addbsie */
     for (blk = 0; blk < BLOCKS; blk++) {
-        bits += CH + CH + 1;                       /* blksw, dithflag, dynrnge */
+        bits += nfch + nfch + 1;                   /* blksw, dithflag, dynrnge */
         bits += 1 + (blk == 0);                    /* cplstre (+ cplinu) */
-        bits += 1 + (blk == 0 ? 4 : 0);            /* rematstr (+ 4 flags) */
-        bits += 2 * CH;                            /* chexpstr */
-        for (ch = 0; ch < CH; ch++)
-            if (exp_strategy[blk][ch] != EXP_REUSE) bits += 6 + 4 + 7 * nb_groups(exp_strategy[blk][ch]) + 2;
+        if (acmod == 2) bits += 1 + (blk == 0 ? 4 : 0);   /* rematstr (+ 4 flags) */
+        bits += 2 * nfch + lfe_on;                 /* chexpstr, lfeexpstr */
+        for (ch = 0; ch < nch; ch++) {
+            int lfe = lfe_on && ch == nfch;
+            if (exp_strategy[blk][ch] == EXP_REUSE) continue;
+            bits += (lfe ? 0 : 6) + 4 + 7 * nb_groups(exp_strategy[blk][ch], end_of(ch)) + (lfe ? 0 : 2);   /* chbwcod, exps, gainrng */
+        }
         bits += 1 + (blk == 0 ? 11 : 0);           /* baie */
-        bits += 1 + (blk == 0 ? 6 + CH * 7 : 0);   /* snroffste */
+        bits += 1 + (blk == 0 ? 6 + nch * 7 : 0);  /* snroffste */
         bits += 1 + 1;                             /* deltbaie, skiple */
     }
     return bits + 1 + 16;                          /* crcrsv, crc2 */
@@ -389,10 +403,10 @@ static void masking(void)
 {
     int blk, ch;
     for (blk = 0; blk < BLOCKS; blk++)
-        for (ch = 0; ch < CH; ch++)
+        for (ch = 0; ch < nch; ch++)
             if (exp_strategy[blk][ch] != EXP_REUSE) {
-                calc_psd(exps[blk][ch], 0, END_FREQ, psd[blk][ch], band_psd[blk][ch]);
-                calc_mask(band_psd[blk][ch], 0, END_FREQ, fast_gain_tab[FAST_GAIN_CODE], mask[blk][ch]);
+                calc_psd(exps[blk][ch], 0, end_of(ch), psd[blk][ch], band_psd[blk][ch]);
+                calc_mask(band_psd[blk][ch], 0, end_of(ch), fast_gain_tab[FAST_GAIN_CODE], lfe_on && ch == nfch, mask[blk][ch]);
             }
 }
 static int run_bit_alloc(int snr_offset)
@@ -402,10 +416,11 @@ static int run_bit_alloc(int snr_offset)
         int cnt[16];
         for (i = 0; i < 16; i++) cnt[i] = 0;
         cnt[1] = cnt[2] = 2; cnt[4] = 1;   /* (padding to whole groups) */
-        for (ch = 0; ch < CH; ch++) {
-            if (exp_strategy[blk][ch] != EXP_REUSE) calc_bap(mask[blk][ch], psd[blk][ch], 0, END_FREQ, so, floor_tab[FLOOR_CODE], bap[blk][ch]);
+        for (ch = 0; ch < nch; ch++) {
+            int end = end_of(ch);
+            if (exp_strategy[blk][ch] != EXP_REUSE) calc_bap(mask[blk][ch], psd[blk][ch], 0, end, so, floor_tab[FLOOR_CODE], bap[blk][ch]);
             else memcpy(bap[blk][ch], bap[blk - 1][ch], MAX_COEFS);
-            for (i = 0; i < END_FREQ; i++) cnt[bap[blk][ch][i]]++;
+            for (i = 0; i < end; i++) cnt[bap[blk][ch][i]]++;
         }
         bits += (cnt[1] / 3) * 5 + ((cnt[2] / 3) + (cnt[4] >> 1)) * 7 + cnt[3] * 3;
         for (i = 5; i < 16; i++) bits += cnt[i] * bap_bits[i];
@@ -442,8 +457,9 @@ static void quantize(void)
     for (blk = 0; blk < BLOCKS; blk++) {
         int16_t *q1 = 0, *q2 = 0, *q4 = 0;
         int m1 = 0, m2 = 0, m4 = 0;
-        for (ch = 0; ch < CH; ch++) {
-            for (i = 0; i < END_FREQ; i++) {
+        for (ch = 0; ch < nch; ch++) {
+            int end = end_of(ch);
+            for (i = 0; i < end; i++) {
                 int c = fixed_coef[blk][ch][i], e = exps[blk][ch][i], v = bap[blk][ch][i];
                 int16_t *q = &qmant[blk][ch][i];
                 /* (e is at most 24: a 64-bit product keeps the shift exact) */
@@ -515,41 +531,46 @@ static void output_frame(void)
     memset(g_aout, 0, frame_bytes);
     pb_buf = g_aout; pb_bits = 0; pb_max = frame_bytes * 8;
     put_bits(16, 0x0b77); put_bits(16, 0); put_bits(2, fscod); put_bits(6, frmsizecod);
-    put_bits(5, 8); put_bits(3, 0); put_bits(3, 2);   /* bsid 8, main audio, 2/0 */
-    put_bits(2, 0);                                    /* dsurmod: not indicated */
-    put_bits(1, 0);                                    /* no LFE */
+    put_bits(5, 8); put_bits(3, 0); put_bits(3, acmod);   /* bsid 8, main audio, 2/0 or 3/2 */
+    if ((acmod & 1) && acmod != 1) put_bits(2, 0);     /* cmixlev: -3 dB */
+    if (acmod & 4) put_bits(2, 0);                     /* surmixlev: -3 dB */
+    if (acmod == 2) put_bits(2, 0);                    /* dsurmod: not indicated */
+    put_bits(1, lfe_on);                               /* lfeon */
     put_bits(5, 31);                                   /* dialnorm -31 dB: played as it is */
     put_bits(1, 0); put_bits(1, 0); put_bits(1, 0);   /* compre, langcode, audprodie */
     put_bits(1, 0); put_bits(1, 1);                    /* copyrightb, origbs */
     put_bits(1, 0); put_bits(1, 0); put_bits(1, 0);   /* timecod1e, timecod2e, addbsie */
     for (blk = 0; blk < BLOCKS; blk++) {
-        for (ch = 0; ch < CH; ch++) put_bits(1, 0);    /* blksw */
-        for (ch = 0; ch < CH; ch++) put_bits(1, 1);    /* dithflag */
+        for (ch = 0; ch < nfch; ch++) put_bits(1, 0);  /* blksw */
+        for (ch = 0; ch < nfch; ch++) put_bits(1, 1);  /* dithflag */
         put_bits(1, 0);                                /* dynrnge */
         put_bits(1, blk == 0);                         /* cplstre */
         if (blk == 0) put_bits(1, 0);                  /* cplinu */
-        put_bits(1, blk == 0);                         /* rematstr */
-        if (blk == 0) put_bits(4, 0);                  /* rematflg: none */
-        for (ch = 0; ch < CH; ch++) put_bits(2, exp_strategy[blk][ch]);
-        for (ch = 0; ch < CH; ch++) if (exp_strategy[blk][ch] != EXP_REUSE) put_bits(6, BANDWIDTH_CODE);
-        for (ch = 0; ch < CH; ch++) {
+        if (acmod == 2) {
+            put_bits(1, blk == 0);                     /* rematstr */
+            if (blk == 0) put_bits(4, 0);              /* rematflg: none */
+        }
+        for (ch = 0; ch < nfch; ch++) put_bits(2, exp_strategy[blk][ch]);
+        if (lfe_on) put_bits(1, exp_strategy[blk][nfch] != EXP_REUSE);   /* lfeexpstr */
+        for (ch = 0; ch < nfch; ch++) if (exp_strategy[blk][ch] != EXP_REUSE) put_bits(6, BANDWIDTH_CODE);
+        for (ch = 0; ch < nch; ch++) {
             int ng;
             if (exp_strategy[blk][ch] == EXP_REUSE) continue;
             put_bits(4, grouped_exp[blk][ch][0]);
-            ng = nb_groups(exp_strategy[blk][ch]);
+            ng = nb_groups(exp_strategy[blk][ch], end_of(ch));
             for (i = 1; i <= ng; i++) put_bits(7, grouped_exp[blk][ch][i]);
-            put_bits(2, 0);                            /* gainrng */
+            if (!(lfe_on && ch == nfch)) put_bits(2, 0);   /* gainrng */
         }
         put_bits(1, blk == 0);                         /* baie */
         if (blk == 0) { put_bits(2, SLOW_DECAY_CODE); put_bits(2, FAST_DECAY_CODE); put_bits(2, SLOW_GAIN_CODE); put_bits(2, DB_PER_BIT_CODE); put_bits(3, FLOOR_CODE); }
         put_bits(1, blk == 0);                         /* snroffste */
         if (blk == 0) {
             put_bits(6, snr_offset_used >> 4);
-            for (ch = 0; ch < CH; ch++) { put_bits(4, snr_offset_used & 15); put_bits(3, FAST_GAIN_CODE); }
+            for (ch = 0; ch < nch; ch++) { put_bits(4, snr_offset_used & 15); put_bits(3, FAST_GAIN_CODE); }
         }
         put_bits(1, 0); put_bits(1, 0);                /* deltbaie, skiple */
-        for (ch = 0; ch < CH; ch++)
-            for (i = 0; i < END_FREQ; i++) {
+        for (ch = 0; ch < nch; ch++)
+            for (i = 0; i < end_of(ch); i++) {
                 int q = qmant[blk][ch][i], b = bap[blk][ch][i];
                 switch (b) {
                 case 0: break;
@@ -578,10 +599,13 @@ EXPORT int16_t *ac3_in(void) { return g_ain; }
 EXPORT uint8_t *ac3_out(void) { return g_aout; }
 EXPORT void ac3_reset(void) { memset(history, 0, sizeof(history)); }
 
-/* rate: 48000, 44100 or 32000; kbps: one of AC-3's (192 for stereo). The frame's size in bytes, or < 0. */
-EXPORT int ac3_init(int rate, int kbps)
+/* rate: 48000, 44100 or 32000; kbps: one of AC-3's (192 for stereo, 448 for 5.1); channels: 2
+ * (L R) or 6 (L C R Ls Rs LFE). The frame's size in bytes, or < 0. */
+EXPORT int ac3_init_ch(int rate, int kbps, int channels)
 {
     int i, j, b, fs58;
+    if (channels != 2 && channels != 6) return -3;
+    nch = channels; lfe_on = channels == 6; nfch = nch - lfe_on; acmod = channels == 6 ? 7 : 2;
     double kaiser[BLOCK_SIZE + 1], sum = 0, acc = 0, PI = 3.14159265358979323846;
     fscod = rate == 48000 ? 0 : rate == 44100 ? 1 : rate == 32000 ? 2 : -1;
     if (fscod < 0) return -1;
@@ -607,18 +631,19 @@ EXPORT int ac3_init(int rate, int kbps)
     inited_ok = 1;
     return frame_bytes;
 }
+EXPORT int ac3_init(int rate, int kbps) { return ac3_init_ch(rate, kbps, 2); }
 
-/* 1536 stereo samples at ac3_in() -> one frame at ac3_out(); its size in bytes, or < 0. */
+/* 1536 samples a channel at ac3_in() (interleaved) -> one frame at ac3_out(); its size in bytes, or < 0. */
 EXPORT int ac3_encode(void)
 {
     float in[WIN_SIZE], X[MAX_COEFS];
     int blk, ch, i;
     if (!inited_ok) return -1;
-    for (ch = 0; ch < CH; ch++)
+    for (ch = 0; ch < nch; ch++)
         for (blk = 0; blk < BLOCKS; blk++) {
             for (i = 0; i < BLOCK_SIZE; i++) in[i] = history[ch][i] * window[i];
             for (i = 0; i < BLOCK_SIZE; i++) {
-                float v = g_ain[((blk * BLOCK_SIZE) + i) * CH + ch] * (1.0f / 32768.0f);
+                float v = g_ain[((blk * BLOCK_SIZE) + i) * nch + ch] * (1.0f / 32768.0f);
                 history[ch][i] = v;
                 in[BLOCK_SIZE + i] = v * window[BLOCK_SIZE - 1 - i];
             }
@@ -628,7 +653,7 @@ EXPORT int ac3_encode(void)
                 int v = (int)(c < 0 ? c - 0.5f : c + 0.5f);
                 if (v > 16777215) v = 16777215;
                 if (v < -16777215) v = -16777215;
-                fixed_coef[blk][ch][i] = i < END_FREQ ? v : 0;
+                fixed_coef[blk][ch][i] = i < end_of(ch) ? v : 0;
             }
         }
     process_exponents();

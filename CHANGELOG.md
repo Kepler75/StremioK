@@ -14,7 +14,9 @@ New:
   doesn't work or the TV is too slow for it, you're told and the next source plays. Internet
   MKV links, SMB shares and media servers; not USB drives, WebDAV folders or TizenBrew. With a
   streaming server that converts, that one is used instead. Diagnostics › Logs has `[dts]` lines
-  (the TV's Node version, how fast it converts).
+  (the TV's Node version, how fast it converts). *AC-3 5.1* (448 kb/s) keeps the surround
+  channels for a soundbar or receiver; a 768 kb/s DTS leaves no room for it and plays as stereo
+  AC-3.
 
 ## 2.4.25 — 2026-12-14
 New:

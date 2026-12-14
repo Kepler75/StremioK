@@ -49,6 +49,8 @@ extern const uint32_t ff_dca_lossless_quant[32];
 extern const int8_t   ff_dca_high_freq_vq[1024][32];
 extern const float    ff_dca_fir_32bands_perfect[512];
 extern const float    ff_dca_fir_32bands_nonperfect[512];
+extern const float    ff_dca_lfe_fir_64[256];
+extern const float    ff_dca_lfe_fir_128[256];
 extern const uint8_t  ff_dca_vlc_src_tables[][2];
 
 /* (freestanding: the compiler may still emit these for struct copies and loops) */

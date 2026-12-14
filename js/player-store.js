@@ -140,7 +140,7 @@
         // StremioK's service as the file passes, to PCM (the default) or AC-3; off: not)
         return { lang: d.lang || 'default', lang2: d.lang2 || 'none', switch: sw,
             wait: sw === 'quick' ? 0 : ([3, 6, 10].indexOf(d.wait) !== -1 ? d.wait : 10),
-            dts: d.dts === 'off' || d.dts === 'ac3' ? d.dts : 'pcm' };
+            dts: d.dts === 'off' || d.dts === 'ac3' || d.dts === 'ac351' ? d.dts : 'pcm' };
     }
     function setAudioCfg(cfg) { U.store.set(AUDIOCFG_KEY, cfg); }
 

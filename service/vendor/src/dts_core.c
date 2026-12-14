@@ -1,13 +1,15 @@
 /*
- * StremioK: a DTS Coherent Acoustics CORE decoder, mixed down to stereo, for the TV's service.
+ * StremioK: a DTS Coherent Acoustics CORE decoder, mixed down to stereo or kept as 5.1, for the
+ * TV's service.
  *
  * Derived from FFmpeg's DCA core decoder (libavcodec/dca_core.c, Copyright (C) 2016 foo86;
- * dcadsp.c, synth_filter.c, dcaadpcm.h, dcamath.h, dca.c), cut down to what a stereo mixdown
- * of the core needs: the frame header, the primary audio coding header, the subframes (Huffman,
- * block codes, ADPCM, high-frequency VQ, joint intensity), the 32-band QMF synthesis (float).
+ * dcadsp.c, synth_filter.c, dcaadpcm.h, dcamath.h, dca.c), cut down to what the core needs:
+ * the frame header, the primary audio coding header, the subframes (Huffman, block codes,
+ * ADPCM, high-frequency VQ, joint intensity), the LFE channel, the 32-band QMF synthesis (float).
+ * Out: a stereo mixdown, or 5.1 (dts_layout(6): L C R Ls Rs LFE, AC-3's order).
  * Left out: the XCH / XXCH / X96 / XBR core extensions, the DTS-HD substream (EXSS, XLL, LBR),
- * the LFE channel (not wanted in a stereo mixdown), embedded downmix coefficients (a fixed
- * mixdown is used), CRC checks. A DTS-HD MA / HRA frame's core is decoded, its extension ignored.
+ * embedded downmix coefficients (a fixed mixdown is used), CRC checks. A DTS-HD MA / HRA
+ * frame's core is decoded, its extension ignored.
  *
  * GNU Lesser General Public License 2.1 or later, as FFmpeg: see dts_common.h.
  */
@@ -171,8 +173,12 @@ static int32_t sb_buf[DCA_CHANNELS][DCA_SUBBANDS][SB_STRIDE];
 
 /* ---------------------------------------------------------------- the stereo mixdown's QMF synthesis */
 static float imdct_cos[32][32];   /* half IMDCT, N = 64 */
-static struct { float hist1[1024]; float hist2[32]; int offset; } synth[2];
-static int16_t g_out[NPCMBLOCKS_MAX * DCA_PCMBLOCK_SAMPLES * 2];   /* stereo, interleaved */
+static struct { float hist1[1024]; float hist2[32]; int offset; } synth[5];
+static int16_t g_out[NPCMBLOCKS_MAX * DCA_PCMBLOCK_SAMPLES * 6];   /* stereo or 5.1, interleaved */
+static int out_layout = 2;        /* 2: the stereo mixdown; 6: 5.1 (L C R Ls Rs LFE) */
+#define LFE_HISTORY 8
+static int32_t lfe_buf[LFE_HISTORY + NPCMBLOCKS_MAX];   /* the LFE's decimated samples, its history first */
+static int lfe_pos;
 static int out_samples;
 static int band_limit = 32;   /* subbands kept (an output rate below the source's: the rest zeroed, no aliasing) */
 
@@ -442,11 +448,16 @@ static int parse_subframe_audio(int sf, int *sub_pos)
         }
     }
 
-    /* LFE: read past (a stereo mixdown leaves it out) */
+    /* LFE (dca_core.c's parse_subframe_audio): its decimated samples, scaled */
     if (s.lfe_present) {
-        int nlfesamples = 2 * s.lfe_present * s.nsubsubframes[sf];
-        skip_bits(&gb, nlfesamples * 8);
-        if (get_bits(&gb, 8) >= 128) return ERR_INVALID;
+        int nlfesamples = 2 * s.lfe_present * s.nsubsubframes[sf], index;
+        int32_t lfe[32];
+        if (nlfesamples > 32 || lfe_pos + nlfesamples > LFE_HISTORY + NPCMBLOCKS_MAX) return ERR_INVALID;
+        for (n = 0; n < nlfesamples; n++) lfe[n] = get_sbits(&gb, 8);
+        index = get_bits(&gb, 8);
+        if (index >= 128) return ERR_INVALID;
+        scale = mul23(4697620 /* 0.035 * (1 << 27) */, (int32_t)ff_dca_scale_factor_quant7[index]);
+        for (n = 0; n < nlfesamples; n++) lfe_buf[lfe_pos++] = clip23((lfe[n] * scale) >> 4);
     }
 
     for (ssf = 0, ofs = *sub_pos; ssf < s.nsubsubframes[sf]; ssf++) {
@@ -499,6 +510,7 @@ static void erase_adpcm_history(void)
 static int parse_frame_data(void)
 {
     int sf, ch, ret, band, sub_pos = 0;
+    lfe_pos = LFE_HISTORY;
     if ((ret = parse_coding_header()) < 0) return ret;
     for (sf = 0; sf < s.nsubframes; sf++) {
         if ((ret = parse_subframe_header(sf)) < 0) return ret;
@@ -557,8 +569,68 @@ static void filter_stereo(void)
     (void)coef;
 }
 
+/* 5.1, L C R Ls Rs LFE: each speaker's subbands synthesized (a centre surround split into
+ * both surrounds), the LFE interpolated (dcadsp.c's lfe_fir_float_c). */
+static float lfe_pcm[NPCMBLOCKS_MAX * DCA_PCMBLOCK_SAMPLES];
+static void filter_51(void)
+{
+    const float *window = s.filter_perfect ? ff_dca_fir_32bands_perfect : ff_dca_fir_32bands_nonperfect;
+    static const int8_t order[5] = { SP_L, SP_C, SP_R, SP_LS, SP_RS };
+    float in[5][32], pcm[5][32], sp[7];
+    int ch, i, j, k, c, n;
+    const float scale = 1.0f / (1 << 17);
+    int sdf = (s.sumdiff_front && s.audio_mode > AMODE_MONO) || s.audio_mode == AMODE_STEREO_SUMDIFF;
+    int sds = s.sumdiff_surround && s.audio_mode >= AMODE_2F2R;
+    int nsamples = s.npcmblocks * DCA_PCMBLOCK_SAMPLES;
+
+    if (s.lfe_present) {
+        int dec = s.lfe_present == 1, factor = 64 << dec, ncoeffs = 8 >> dec, nlfe = s.npcmblocks >> (dec + 1);
+        const float *coeff = dec ? ff_dca_lfe_fir_128 : ff_dca_lfe_fir_64;
+        float *out = lfe_pcm;
+        for (i = 0; i < nlfe; i++) {
+            const int32_t *x = lfe_buf + LFE_HISTORY + i;
+            for (j = 0; j < factor / 2; j++) {
+                float a = 0, b = 0;
+                for (k = 0; k < ncoeffs; k++) { a += coeff[j * ncoeffs + k] * (float)x[-k]; b += coeff[255 - j * ncoeffs - k] * (float)x[-k]; }
+                out[j] = a; out[factor / 2 + j] = b;
+            }
+            out += factor;
+        }
+        for (n = LFE_HISTORY - 1; n >= 0; n--) lfe_buf[n] = lfe_buf[nlfe + n];
+    } else {
+        for (i = 0; i < nsamples; i++) lfe_pcm[i] = 0;
+    }
+    for (ch = 0; ch < 7; ch++) sp[ch] = 0;
+    for (j = 0; j < s.npcmblocks; j++) {
+        for (i = 0; i < 32; i++) {
+            float sign = ((i - 1) & 2) ? -1.0f : 1.0f;
+            if (i >= band_limit) { for (c = 0; c < 5; c++) in[c][i] = 0; continue; }
+            for (ch = 0; ch < s.nchannels; ch++) sp[prm_ch_to_spkr[s.audio_mode][ch]] = (float)SB(ch, i)[j];
+            if (sdf) { float a = sp[SP_L], b = sp[SP_R]; sp[SP_L] = a + b; sp[SP_R] = a - b; }
+            if (sds) { float a = sp[SP_LS], b = sp[SP_RS]; sp[SP_LS] = a + b; sp[SP_RS] = a - b; }
+            for (c = 0; c < 5; c++) {
+                float v = sp[order[c]];
+                if (c >= 3) v += M3DB * sp[SP_CS];
+                in[c][i] = sign * v;
+            }
+        }
+        for (c = 0; c < 5; c++) synth_filter(c, window, pcm[c], in[c], scale);
+        for (k = 0; k < 32; k++) {
+            int16_t *o = g_out + (j * 32 + k) * 6;
+            for (c = 0; c < 6; c++) {
+                float v = (c < 5 ? pcm[c][k] : lfe_pcm[j * 32 + k]) * 32768.0f;
+                int x = (int)(v < 0 ? v - 0.5f : v + 0.5f);
+                o[c] = (int16_t)(x > 32767 ? 32767 : x < -32768 ? -32768 : x);
+            }
+        }
+    }
+}
+
 /* ---------------------------------------------------------------- the module's interface */
 static int inited;
+
+/* 2: dts_out() is the stereo mixdown; 6: 5.1, L C R Ls Rs LFE (a clean start: dts_reset). */
+EXPORT void dts_layout(int n) { out_layout = n == 6 ? 6 : 2; }
 
 EXPORT uint8_t *dts_in(void) { return g_in; }
 EXPORT int16_t *dts_out(void) { return g_out; }
@@ -569,6 +641,7 @@ EXPORT void dts_reset(void)
 {
     memset(sb_buf, 0, sizeof(sb_buf));
     memset(synth, 0, sizeof(synth));
+    memset(lfe_buf, 0, sizeof(lfe_buf));
 }
 
 EXPORT int dts_init(void)
@@ -586,7 +659,8 @@ EXPORT int dts_init(void)
 }
 
 /* One frame (a DTS core frame, maybe followed by a DTS-HD substream) of len bytes at dts_in():
- * its stereo mixdown at dts_out() (16-bit, interleaved); the samples per channel, or < 0. */
+ * its stereo mixdown (or 5.1: dts_layout) at dts_out() (16-bit, interleaved); the samples per
+ * channel, or < 0. */
 EXPORT int dts_decode(int len)
 {
     int ret;
@@ -599,7 +673,7 @@ EXPORT int dts_decode(int len)
     gb.size_bits = s.frame_size * 8;
     if (!s.predictor_history) erase_adpcm_history();
     if ((ret = parse_frame_data()) < 0) return ret;
-    filter_stereo();
+    if (out_layout == 6) filter_51(); else filter_stereo();
     out_samples = s.npcmblocks * DCA_PCMBLOCK_SAMPLES;
     return out_samples;
 }

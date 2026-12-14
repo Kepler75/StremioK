@@ -186,7 +186,7 @@ for your phone or a USB drive (`StremioK/stremiok-backup.txt`). It holds passwor
 | *Preferred language* | **Default (first track)**, a language | The audio track picked when there's one in it. |
 | *Second choice* | **none**, a language | Picked when there's none in the preferred language. |
 | *Switching to it* | **Quick (no wait)**, Safe: waits 3, 6 or 10 seconds | Quick: before the video starts; Safe: once playing, reloading 6 seconds back. Live streams: always Safe. |
-| *Convert DTS on the TV* | **PCM (stereo)**, AC-3 (stereo, 192 kb/s), Off | TVs from 2018 on (not shown on the 2017 TV, which plays DTS): an MKV whose track to play is DTS is opened again through StremioK's service, which converts that track to stereo as the file passes. With a streaming server that converts, that one is used instead. Not under TizenBrew. |
+| *Convert DTS on the TV* | **PCM (stereo)**, AC-3 (stereo, 192 kb/s), AC-3 5.1 (448 kb/s), Off | TVs from 2018 on (not shown on the 2017 TV, which plays DTS): an MKV whose track to play is DTS is opened again through StremioK's service, which converts that track as the file passes: to stereo, or with AC-3 5.1 to 5.1 for a soundbar or receiver (stereo AC-3 where a 768 kb/s DTS leaves no room). With a streaming server that converts, that one is used instead. Not under TizenBrew. |
 
 ### Subtitles
 

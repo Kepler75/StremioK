@@ -628,7 +628,8 @@ moves up above it.
   AC-3) on the TV itself, no streaming server needed; the player's tags say *DTS → PCM
   (converted on the TV)*. Only the DTS core is used (a DTS-HD track plays as its DTS core), and
   PCM has the DTS's room only: 44.1 kHz for a Blu-ray's 1.5 Mb/s DTS, 22 kHz for a 768 kb/s
-  one (AC-3 then sounds better). If it doesn't work or the TV is too slow, you're told and the
+  one (AC-3 then sounds better). *AC-3 5.1* keeps the surround channels for a soundbar or
+  receiver on HDMI ARC (stereo AC-3 for a 768 kb/s DTS, which leaves no room). If it doesn't work or the TV is too slow, you're told and the
   next source plays. Internet sources (MKV links), SMB shares and media servers; not USB drives
   or WebDAV folders, and not under TizenBrew.
 - **An audio file next to an MKV** (`Film.eng.ac3`, `.eac3` or `.aac` beside `Film.mkv`, on a USB
