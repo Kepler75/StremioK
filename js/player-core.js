@@ -1997,6 +1997,28 @@ var PlayerParts = {};
         if (mode === 'off' || !P.audioToPlay) { return; }
         var pick = P.audioToPlay(), http = canDelay(ctx), net = netDts(ctx);
         if (pick.kind === 'truehd') { return; }
+        if (pick.kind !== 'dts' && pick.tracks.length) {
+            // (the TV lists sound, but not in the language you want — your choice for this title, else
+            // your language — while the file has it as DTS, which this TV leaves out of its list: that
+            // one converted; no language set: the file's default track, when DTS and the TV lists
+            // nothing in its language)
+            var missing = P.audioMissingLangs ? P.audioMissingLangs() : null;
+            if (!missing || missing.listed || (!http && !net) || !maybeMkv(ctx)) { return; }
+            if (!missing.length && !S.mi && !ctx.localFile && !fileInfoAsk(ctx, false)) { return; }   // (no language set: the header read only where it's read anyway)
+            ctx._dtsTried = true;
+            dtsFileInfo(ctx, token, function (mi) {
+                var hid = dtsHidden(mi), fi = -1, k, j;
+                if (!hid.length) { return; }
+                for (k = 0; k < missing.length && fi < 0; k++) { for (j = 0; j < hid.length; j++) { if (P.langMatches(missing[k], mi.audio[hid[j]].lang || '')) { fi = hid[j]; break; } } }
+                if (fi < 0 && !missing.length) {
+                    for (j = 0; j < hid.length; j++) { if (mi.audio[hid[j]].default && !(P.audioListsLang && P.audioListsLang(mi.audio[hid[j]].lang))) { fi = hid[j]; break; } }
+                }
+                dtsLog('The TV leaves out ' + hid.length + ' DTS track(s) of the file (' + hid.map(function (i) { var x = mi.audio[i]; return (i + 1) + ' ' + (x.lang || '?') + (x.default ? ' (default)' : ''); }).join(' | ') + ')' +
+                    (fi >= 0 ? ': converting track ' + (fi + 1) + (missing.length ? ', in ' + missing.join(' / ') + ' as wanted' : ', the file\'s default') : missing.length ? ': none in ' + missing.join(' / ') + ', left as it is' : ': chosen from Audio track'));
+                if (fi >= 0) { dtsStart(ctx, token, dtsMode(), fi, net); }
+            });
+            return;
+        }
         if (pick.kind !== 'dts' || pick.pos < 0) {
             // (the TV lists no sound at all: it may leave out a track it can't play — the MKV's own
             // track list says which plays, its default; DTS: converted as below)
@@ -2045,7 +2067,7 @@ var PlayerParts = {};
         }
         if (!job) { go(S.mi || null); return; }
         var mi0 = _miSeen.get(job.key);
-        if (mi0) { go(mi0); return; }
+        if (mi0) { if (!S.mi && S.ctx === ctx) { fileInfoIn(ctx, mi0); } go(mi0); return; }
         job.ask(look).then(function (m) { if (m && typeof m === 'object' && m.container) { _miSeen.set(job.key, m); if (!S.mi && S.ctx === ctx) { fileInfoIn(ctx, m); } go(m); } else { go(null); } }, function () { go(null); });
         setTimeout(function () { look.cancel(); go(S.mi || null); }, BLANK_ASK_MS);
     }
@@ -2064,6 +2086,38 @@ var PlayerParts = {};
     }
     // A share's (SMB) or a media server's (DLNA) MKV: converted by the service; a WebDAV folder's isn't.
     function netDts(ctx) { return netSub2(ctx) && /^(smb|dlna):/i.test(ctx.localFile.abs || '') && /\.mkv$/i.test(netPath(opened(ctx.url))); }
+    // The file's DTS tracks the TV leaves out of its list (Samsung's from 2018 list none they can't
+    // play) and this TV could convert: their places in mi.audio. The TV's tracks matched to the
+    // file's by language (P.fileTracks); unmatched, they're taken to be the file's non-DTS ones
+    // when the counts say so.
+    function dtsHidden(mi) {
+        var ctx = S.ctx;
+        if (!ctx || !mi || mi.container !== 'mkv' || !mi.audio || !useAV || S.isLive || !(tizenMajor() >= 4) || dtsMode() === 'off' || !(canDelay(ctx) || netDts(ctx))) { return []; }
+        var tracks = P.getAudioTracks ? P.getAudioTracks() : [], own = tracks.length && P.fileTracks ? P.fileTracks('audio', tracks) : [], out = [], i;
+        if (own) {
+            for (i = 0; i < mi.audio.length; i++) { if (mi.audio[i].codec === 'dts' && own.indexOf(mi.audio[i]) === -1) { out.push(i); } }
+            return out;
+        }
+        for (i = 0; i < mi.audio.length; i++) { if (mi.audio[i].codec === 'dts') { out.push(i); } }
+        var tvDts = tracks.some(function (t) { return /\bdts/i.test('' + (P.trackInfo(t).fourCC || '')); });
+        return !tvDts && tracks.length + out.length === mi.audio.length ? out : [];
+    }
+    // For Audio track's menu: [{ fi, f (the file's track), label }]; choosing one: P.dtsChoose(fi).
+    P.dtsHidden = function () {
+        var mode = dtsMode();
+        return dtsHidden(S.mi).map(function (fi) {
+            var f = S.mi.audio[fi];
+            return { fi: fi, f: f, label: dtsLabel(mode) };
+        });
+    };
+    P.dtsChoose = function (fi) {
+        var ctx = S.ctx, mi = S.mi;
+        if (!ctx || !mi || !mi.audio || !mi.audio[fi] || dtsHidden(mi).indexOf(fi) === -1) { return false; }
+        ctx._dtsDone = ''; ctx._dtsWatch = null; ctx._dtsTried = true;
+        dtsLog('The file\'s audio track ' + (fi + 1) + ' chosen (DTS, not in the TV\'s list)');
+        dtsStart(ctx, _playToken, dtsMode(), fi, netDts(ctx));
+        return true;
+    };
     function netPath(u) { var m = /[?&]p=([^&#]*)/.exec('' + u); try { return m ? decodeURIComponent(m[1]) : ''; } catch (e) { return ''; } }
     // A track chosen from the menu (P.audioReopen): its DTS converted when it's DTS (convertible
     // here), else none; true when that changed.

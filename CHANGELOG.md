@@ -16,7 +16,9 @@ New:
   streaming server that converts, that one is used instead. Diagnostics › Logs has `[dts]` lines
   (the TV's Node version, how fast it converts). *AC-3 5.1* (448 kb/s) keeps the surround
   channels for a soundbar or receiver; a 768 kb/s DTS leaves no room for it and plays as stereo
-  AC-3.
+  AC-3. The TV leaves DTS tracks out of its own list, even when the film has other languages:
+  *Audio track* now lists them from the file (*DTS → PCM (converted on the TV)*), and your
+  language's DTS track is chosen and converted by itself when the TV lists only other languages.
 
 ## 2.4.25 — 2026-12-14
 New:

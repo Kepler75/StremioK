@@ -184,6 +184,31 @@
     function noDts() { return !!(P.tizenMajor && P.tizenMajor() >= 4); }
     // The audio track that plays once the pick is made (preferredPos, else the one playing), for the
     // player's DTS check (player-core's dtsCheck): { tracks, pos, kind: 'dts' | 'truehd' | '' }.
+    // The languages you want for this file — your choice for this title (or its series), then your
+    // first and second language — ahead of the first one the TV lists: [] when it lists the first
+    // (.listed) or none is set (Default); null when it can't tell (no tracks listed).
+    P.audioMissingLangs = function () {
+        var tracks = getAudioTracks();
+        if (!tracks.length) { return null; }
+        var cfg = getAudioCfg(), mem = recallAudio(S.ctx && S.ctx.id) || (seriesOf(S.ctx) && recallAudio(seriesOf(S.ctx))), want = [], out = [];
+        if (mem && mem.lang && mem.lang !== 'und') { want.push(mem.lang); }
+        if (cfg.lang && cfg.lang !== 'default') { want.push(cfg.lang); if (cfg.lang2 && cfg.lang2 !== 'none') { want.push(cfg.lang2); } }
+        for (var i = 0; i < want.length; i++) {
+            if (P.audioListsLang(want[i])) { out.listed = true; return out; }
+            if (out.indexOf(want[i]) === -1) { out.push(want[i]); }
+        }
+        return out;
+    };
+    // Whether the TV lists a track in that language (the file's own name for it where known).
+    P.audioListsLang = function (lang) {
+        if (!lang) { return false; }
+        var tracks = getAudioTracks(), own = P.fileTracks ? P.fileTracks('audio', tracks) : null;
+        for (var i = 0; i < tracks.length; i++) {
+            var f = own && own[i], l = (f && f.lang && f.lang !== 'und') ? f.lang : infoLang(trackInfo(tracks[i]));
+            if (l && langMatches(lang, l)) { return true; }
+        }
+        return false;
+    };
     P.audioToPlay = function () {
         var tracks = getAudioTracks(), pos = preferredPos(tracks);
         if (pos < 0) { var now = playingAudioIndex(tracks); for (var k = 0; k < tracks.length; k++) { if (tracks[k].index === now) { pos = k; break; } } }
@@ -227,6 +252,9 @@
         var label = parts.join('  ·  ');
         label = (lang && lang !== 'und' && langName(lang).toLowerCase() !== ('' + lang).toLowerCase()) ? label + '  (' + lang + ')' : label;
         var note = own && P.fileTrackNote ? P.fileTrackNote(own) : '';   // (its own name, from the file's header: "Commentary with the director")
+        // (the file's DTS track, the TV handed it converted: said so — the TV's codec is the new one)
+        var conv = own && own.codec === 'dts' && !/dts/i.test('' + codec) && P.dtsLabel ? P.dtsLabel() : '';
+        if (conv) { label += '  ·  ' + conv; }
         return note ? label + '  ·  ' + note : label;
     }
 
@@ -357,6 +385,8 @@
         var cfg = getAudioCfg(), prefs = [cfg.lang, cfg.lang2].filter(function (x) { return x && x !== 'default' && x !== 'none'; });
         var all = getAudioTracks(), own = P.fileTracks ? P.fileTracks('audio', all) : null;
         var tracks = all.map(function (tr, i) { return { tr: tr, n: i, k: langKey(trackLang(tr)) }; });
+        // (the file's DTS tracks this TV leaves out of its list: there too, converted once chosen)
+        (P.dtsHidden ? P.dtsHidden() : []).forEach(function (h) { tracks.push({ hid: h, n: all.length + h.fi, k: langKey(h.f.lang || '') }); });
         tracks.sort(function (a, b) {
             var ra = langRank(a.k, prefs), rb = langRank(b.k, prefs);
             if (ra !== rb) { return ra - rb; }
@@ -365,6 +395,7 @@
         });
         var idx = 0, stuck = cantSwitch() && tracks.length > 1;
         var items = tracks.map(function (x, i) {
+            if (x.hid) { return hiddenItem(x.hid); }
             var tr = x.tr;
             if (tr.index === _audioIdx) { idx = i; }
             return { label: audioMenuLabel(tr, x.n, own && own[x.n]), sel: (tr.index === _audioIdx),
@@ -411,6 +442,23 @@
         }
         if (stuck) { return { title: U.t('Audio track'), items: items, idx: idx, wide: true, node: U.el('div', 'sm-detail', cantSwitchText()) }; }
         return { title: U.t('Audio track'), items: items, idx: idx };
+    }
+    // A DTS track of the file the TV doesn't list: "English  ·  6ch  ·  DTS → PCM (converted on the TV)".
+    function hiddenItem(h) {
+        var f = h.f, lang = f.lang && f.lang !== 'und' ? f.lang : '';
+        var parts = [lang ? langName(lang) : U.t('Audio {n}', { n: h.fi + 1 })];
+        if (f.channels) { parts.push(f.channels + 'ch'); }
+        parts.push(h.label);
+        var note = P.fileTrackNote ? P.fileTrackNote(f) : '';
+        return { label: parts.join('  ·  ') + (note ? '  ·  ' + note : ''), sel: false,
+            run: function () {
+                closeMenu();
+                if (cantSwitch()) { U.toast(cantSwitchText(), 6000); return; }
+                var sel = { url: S.ctx.url, index: -1, lang: lang, ch: '' };   // (remembered by its language: the TV's index comes once it's converted)
+                rememberAudio(S.ctx.id, sel);
+                if (seriesOf(S.ctx)) { rememberAudio(seriesOf(S.ctx), sel); }
+                if (P.dtsChoose && P.dtsChoose(h.fi)) { _audioIdx = null; U.toast(U.t('Audio: {track}', { track: parts.join('  ·  ') })); }
+            } };
     }
     var _delayPend = null, _delayTimer = null, DELAY_SETTLE_MS = 1200;   // (◀ ▶ on Audio delay: the value being picked, applied once they stop)
     function delayName(ms) { return ms ? U.t('{ms} ms', { ms: (ms > 0 ? '+' : '−') + Math.abs(ms) }) + '  ' + (ms > 0 ? U.t('(sound later)') : U.t('(sound earlier)')) : U.t('Off'); }

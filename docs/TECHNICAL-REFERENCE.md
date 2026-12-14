@@ -360,6 +360,14 @@ service convert it as the file passes (see [the service's](#dts-conversion-in-th
   A TV that lists no audio track at all (it may leave out one it can't play) has the MKV's own
   track list read instead: its default audio track (else its first), when DTS, is converted the
   same way; `[dts]` logs what the TV listed and the file's tracks.
+  A TV that lists other tracks leaves the DTS ones out all the same (the S92H): `dtsHidden` is
+  the file's DTS tracks no TV track matched (`P.fileTracks`; unmatched, by count). Those in a
+  wanted language ahead of the first one the TV lists (`P.audioMissingLangs`: your choice for
+  the title or series, then the first and second language) are converted by themselves; with no
+  language set, the file's default when it's one of them and no TV track has its language.
+  *Audio track* lists them too (`P.dtsHidden`, labelled by `dtsLabel`), and choosing one is
+  `P.dtsChoose`: opened again where it is, that track converted; the choice remembered by
+  language (`index: -1`). A converted track's label adds *DTS → … (converted on the TV)*.
 - **How:** with a streaming server that converts (`Stremio.convertUrl`, Convert on): that server,
   as for a source the TV refused. Otherwise an MKV link (`canDelay`) or a share's / media
   server's MKV (`/net/…`) is opened again at the same place through the service with
