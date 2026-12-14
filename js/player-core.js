@@ -1994,10 +1994,26 @@ var PlayerParts = {};
         if (!useAV || S.isLive || ctx._dtsTried || ctx.yt || ctx.trailer || ctx.preview || (ctx.stream && ctx.stream._drm) || !(tizenMajor() >= 4)) { return; }
         var mode = dtsMode();
         if (mode === 'off' || !P.audioToPlay) { return; }
-        var pick = P.audioToPlay();
-        if (pick.kind !== 'dts' || pick.pos < 0) { return; }
+        var pick = P.audioToPlay(), http = canDelay(ctx), net = netDts(ctx);
+        if (pick.kind === 'truehd') { return; }
+        if (pick.kind !== 'dts' || pick.pos < 0) {
+            // (the TV lists no sound at all: it may leave out a track it can't play — the MKV's own
+            // track list says which plays, its default; DTS: converted as below)
+            if (pick.tracks.length || !maybeMkv(ctx)) { return; }
+            ctx._dtsTried = true;
+            dtsLog('The TV lists no audio track (Tizen ' + tizenMajor() + '); ' + (http || net ? 'reading the file\'s own track list' : 'not convertible here (' + (ctx.localFile ? 'a file not through the service' : 'not an MKV link') + ')'));
+            if (!http && !net) { return; }
+            dtsFileInfo(ctx, token, function (mi) {
+                var au = (mi && mi.audio) || [], fi = -1, k;
+                for (k = 0; k < au.length; k++) { if (au[k].default) { fi = k; break; } }
+                if (fi < 0 && au.length) { fi = 0; }
+                dtsLog('The file\'s audio tracks: ' + (au.map(function (x, i) { return (i + 1) + ' ' + x.codec + (x.channels ? ' ' + x.channels + ' ch' : '') + (x.lang ? ' ' + x.lang : '') + (x.default ? ' (default)' : ''); }).join(' | ') || (mi ? 'none' : 'not read')));
+                if (!mi || mi.container !== 'mkv' || fi < 0 || au[fi].codec !== 'dts') { return; }
+                dtsStart(ctx, token, mode, fi, net);
+            });
+            return;
+        }
         ctx._dtsTried = true;
-        var http = canDelay(ctx), net = netDts(ctx);
         var server = !ctx.localFile && !ctx._headers && typeof Stremio !== 'undefined' && Stremio.convertUrl ? Stremio.convertUrl(ctx.url) : null;
         dtsLog('The track to play is DTS (' + (pick.tracks.length) + ' audio tracks, this TV: Tizen ' + tizenMajor() + '); ' + (server ? 'converting it on the streaming server' : http || net ? 'converting it on the TV to ' + mode.toUpperCase() : 'not convertible here (' + (ctx.localFile ? 'a file not through the service' : 'not an MKV link') + ')'));
         if (server) {   // (a streaming server that converts: as convertOnFail, while it plays)
@@ -2008,32 +2024,42 @@ var PlayerParts = {};
         }
         if (!http && !net) { dtsFail(ctx, U.t('DTS sound, which this TV can’t play')); return; }
         // (which of the file's tracks: the file's header — read now if it wasn't — else the TV's order)
-        var job = S.mi ? null : fileInfoAsk(ctx, true), look = U.cancelToken(), done = false;
-        function go(mi) {
-            if (done) { return; }
-            done = true;
-            if (!S.active || S.ctx !== ctx || token !== _playToken) { return; }
+        dtsFileInfo(ctx, token, function (mi) {
             var own = mi && P.fileTracks ? P.fileTracks('audio', pick.tracks) : null, f = own ? own[pick.pos] : null;
             var fi = f && mi.audio ? mi.audio.indexOf(f) : -1;
             if (fi < 0) { fi = pick.pos; }
             if (mi && mi.container && mi.container !== 'mkv') { dtsFail(ctx, U.t('DTS sound in a {format} file: only an MKV’s is converted', { format: ('' + mi.container).toUpperCase() })); return; }
             if (mi && mi.audio && mi.audio[fi] && mi.audio[fi].codec !== 'dts') { dtsLog('The file\'s track ' + (fi + 1) + ' is ' + mi.audio[fi].codec + ', not DTS: left as it is'); return; }
-            ctx._dts = mode; ctx._dtsTrack = fi;
-            ctx._audioOrder = [fi].concat((ctx._audioOrder || []).filter(function (x) { return x !== fi; }));
-            dtsLog('Opening it again at ' + U.fmtTime(placeNow()) + ' with the file\'s audio track ' + (fi + 1) + ' converted to ' + (mode === 'ac3' ? 'AC-3' : 'PCM') + ' (' + (net ? 'a share\'s file' : where(ctx.url)) + ')');
-            var msg = U.t('DTS: converting the sound on the TV…');
-            toast(dtsLabel(mode), 4000);
-            if (net) { reopen(msg); return; }
-            ctx._relay = null; ctx._relayFor = null;
-            ctx.resumeSec = Math.floor(placeNow()); _stall.t = -1; _stall.since = 0; _stall.bufSince = 0;
-            clearStartNote(); spinner(true, msg);
-            startFileRelay(ctx, false);
+            dtsStart(ctx, token, mode, fi, net);
+        });
+    }
+    // The file's header (its tracks), read now if it wasn't: cb(mi or null), once, while it plays.
+    function dtsFileInfo(ctx, token, cb) {
+        var job = S.mi ? null : fileInfoAsk(ctx, true), look = U.cancelToken(), done = false;
+        function go(mi) {
+            if (done) { return; }
+            done = true;
+            if (!S.active || S.ctx !== ctx || token !== _playToken) { return; }
+            cb(mi);
         }
-        if (!job) { go(S.mi); return; }
+        if (!job) { go(S.mi || null); return; }
         var mi0 = _miSeen.get(job.key);
         if (mi0) { go(mi0); return; }
         job.ask(look).then(function (m) { if (m && typeof m === 'object' && m.container) { _miSeen.set(job.key, m); if (!S.mi && S.ctx === ctx) { fileInfoIn(ctx, m); } go(m); } else { go(null); } }, function () { go(null); });
         setTimeout(function () { look.cancel(); go(S.mi || null); }, BLANK_ASK_MS);
+    }
+    // The file opened again where it is, its audio track fi (the file's, from 0) converted.
+    function dtsStart(ctx, token, mode, fi, net) {
+        ctx._dts = mode; ctx._dtsTrack = fi;
+        ctx._audioOrder = [fi].concat((ctx._audioOrder || []).filter(function (x) { return x !== fi; }));
+        dtsLog('Opening it again at ' + U.fmtTime(placeNow()) + ' with the file\'s audio track ' + (fi + 1) + ' converted to ' + (mode === 'ac3' ? 'AC-3' : 'PCM') + ' (' + (net ? 'a share\'s file' : where(ctx.url)) + ')');
+        var msg = U.t('DTS: converting the sound on the TV…');
+        toast(dtsLabel(mode), 4000);
+        if (net) { reopen(msg); return; }
+        ctx._relay = null; ctx._relayFor = null;
+        ctx.resumeSec = Math.floor(placeNow()); _stall.t = -1; _stall.since = 0; _stall.bufSince = 0;
+        clearStartNote(); spinner(true, msg);
+        startFileRelay(ctx, false);
     }
     // A share's (SMB) or a media server's (DLNA) MKV: converted by the service; a WebDAV folder's isn't.
     function netDts(ctx) { return netSub2(ctx) && /^(smb|dlna):/i.test(ctx.localFile.abs || '') && /\.mkv$/i.test(netPath(opened(ctx.url))); }

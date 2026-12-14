@@ -357,6 +357,9 @@ service convert it as the file passes (see [the service's](#dts-conversion-in-th
   the track that will play (player-audio's pick, `P.audioToPlay`: your language's, DTS only where
   the language has nothing else) is DTS by the file's header or the TV's fourCC, on Tizen 4+, a
   file (not live, YouTube or DRM). TrueHD isn't converted.
+  A TV that lists no audio track at all (it may leave out one it can't play) has the MKV's own
+  track list read instead: its default audio track (else its first), when DTS, is converted the
+  same way; `[dts]` logs what the TV listed and the file's tracks.
 - **How:** with a streaming server that converts (`Stremio.convertUrl`, Convert on): that server,
   as for a source the TV refused. Otherwise an MKV link (`canDelay`) or a share's / media
   server's MKV (`/net/…`) is opened again at the same place through the service with
