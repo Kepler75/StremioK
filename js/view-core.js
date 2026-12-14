@@ -474,6 +474,30 @@ var ViewParts = {};
         });
     }
 
+    // (#50) Every playlist that's on downloaded again, with its TV guide, as each playlist's ↻
+    // and Auto-refresh do (an Xtream account's or a Stalker portal's films and series too): from a
+    // playlist channel's menu (hold OK on the IPTV tab, the channel browser, the Guide) and the
+    // channel browser's ↻ Reload playlists. One at a time: asked again meanwhile, said so.
+    var _reloadingAll = false;
+    function reloadAllPlaylists() {
+        var on = typeof IPTV === 'undefined' ? [] : IPTV.getPlaylists().filter(function (p) { return !p.off; });
+        if (!on.length) { U.toast(U.t('No playlist is on (Settings › Content › IPTV)'), 4000); return Promise.resolve(); }
+        if (_reloadingAll) { U.toast(U.t('Already reloading the playlists…'), 3000); return Promise.resolve(); }
+        _reloadingAll = true;
+        U.toast(U.tn(on.length, 'Reloading the playlist…', 'Reloading {n} playlists…'), 4000);
+        on.forEach(function (p) {
+            if (typeof XtVod !== 'undefined' && XtVod.reload) { XtVod.reload(p.id); }
+            if (typeof StVod !== 'undefined' && StVod.reload) { StVod.reload(p.id); }
+        });
+        return Stremio.iptvReload().then(null, function () { return null; }).then(function () {
+            _reloadingAll = false;
+            refreshAddonRows('local:iptv');
+            var n = 0, bad = [];
+            on.forEach(function (p) { var st = Stremio.iptvStatus(p.id); n += st.count || 0; if (st.error) { bad.push(Stremio.iptvLabel(p.id) + ': ' + st.error); } });
+            U.toast(bad.length ? U.t('Reload failed: {why}', { why: bad.join('   ·   ') }) + (n ? '   ·   ' + U.t('Loaded {n} channels', { n: n }) : '') : U.t('Loaded {n} channels', { n: n }), bad.length ? 7000 : 4000);
+        });
+    }
+
     function playlistActions(playlist, label) {
         var existing = document.querySelector('.modal-overlay');
         if (existing) { existing.parentNode.removeChild(existing); }
@@ -1169,6 +1193,7 @@ var ViewParts = {};
             if (fav && canMoveFavorite(meta.id)) { items.push(['move', U.t('▲▼  Move in favorites')]); }
             var onNow = list.filter(function (p) { return p.start <= t && t < p.stop && p.title; })[0];
             if (onNow && V.findInAddons) { items.push(['find', U.t('🔍  Find in your addons')]); }
+            if (IPTV.owns(meta.id)) { items.push(['reload', U.t('↻  Reload playlists')]); }   // (#50: a playlist's channel)
             list.forEach(function (p, i) {
                 var on = p.start <= t && t < p.stop, cu = !on && p.stop <= t && catchupOk(meta.id, p);
                 if (on) { at = 'p' + i; if (catchupOk(meta.id, p)) { items.push(['s' + i, '⏮  ' + U.t('From the start: “{title}”', { title: p.title })]); } }
@@ -1177,6 +1202,7 @@ var ViewParts = {};
             pickList((meta.name || '') + (list.length ? '  ·  ' + U.t('TV guide') : ''), items, at, function (v) {
                 if (v === 'play') { card.__onselect(); return; }
                 if (v === 'move') { moveFavoriteMenu(meta); return; }
+                if (v === 'reload') { reloadAllPlaylists(); return; }
                 if (v === 'find') { var home = scr('home'); V.findInAddons(onNow, function () { return !/\bhidden\b/.test(home.className); }); return; }
                 if (v === 'fav') {
                     IPTV.setFavorite(meta.id, !fav, meta);   // (an addon's channel: kept with its name and logo)
@@ -1409,7 +1435,7 @@ var ViewParts = {};
     // ----- published for the other parts (and js/views.js) -----
     V._current = _current;
     V.addonActions = addonActions;
-    V.playCatchup = playCatchup; V.liveSchedule = liveSchedule;
+    V.playCatchup = playCatchup; V.liveSchedule = liveSchedule; V.reloadAllPlaylists = reloadAllPlaylists;
     V.catchupOk = catchupOk;
     V.addonRefresh = addonRefresh;
     V.playlistReload = playlistReload;

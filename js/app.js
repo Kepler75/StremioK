@@ -63,11 +63,11 @@ var App = (function () {
         Views.renderLive(type, id, preview, channels, opts);
     }
 
-    // A person's page (from a title's cast row).
-    function openPerson(personId, name) {
+    // A person's page (from a title's cast row): TMDB's, or ('name:<name>') Wikipedia's.
+    function openPerson(personId, name, opts) {
         pushFrame();
         showScreen('detail');
-        Views.renderPerson(personId, name);
+        Views.renderPerson(personId, name, opts);
     }
 
     // Close a live player directly back to the screen/card that launched it. The

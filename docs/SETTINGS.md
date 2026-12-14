@@ -20,7 +20,7 @@ Ordering a list: see [Lists you put in order](USER-GUIDE.md#lists-you-put-in-ord
 - [Appearance](#appearance)
 - [Home](#home)
 - [Diagnostics](#diagnostics): [Logs](#logs), [Storage](#storage), [Speed test](#speed-test),
-  [Installed apps](#installed-apps), [TV guide matches](#tv-guide-matches)
+  [Multiview test](#multiview-test), [Installed apps](#installed-apps), [TV guide matches](#tv-guide-matches)
 - [Profiles](#profiles)
 - [About](#about)
 
@@ -342,7 +342,7 @@ them.
 
 | Setting | Choices | What it does |
 |---------|---------|--------------|
-| *Dim the screen after* | **Off**, 5, 10, 20, 30 minutes | No key, no video playing; any key wakes it. |
+| *Dim the screen after* | **Off**, 5, 10, 20, 30 minutes | No key, no video playing; any key, or turning the TV on, wakes it. |
 | *Dim to* | 50%, **70%**, 90% darker, Black | |
 | *Move still parts of the screen* | **Off**, On (OLED TVs) | Everything moves 2 px a minute. |
 
@@ -387,6 +387,12 @@ with its last steps. *Startup* shows how long this launch and the one before too
 ### Speed test
 
 Ten seconds of Cloudflare downloads: the speed, and how big a film or episode plays well.
+
+### Multiview test
+
+How many videos this TV plays at once: public test videos (Mux, Apple) in one box, then 2, 3
+and 4, about 15 seconds each, going on while every box plays: box 1 on the TV's own player, else
+extra players only. Any key stops it. On the TV only.
 
 ### Installed apps
 

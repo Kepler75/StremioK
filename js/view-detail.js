@@ -551,8 +551,15 @@
         cap.appendChild(U.el('div', 'cap-name', name));
         if (role) { cap.appendChild(U.el('div', 'cap-sub', role)); }
         c.appendChild(cap);
-        c.__onselect = function () { App.openSearch(); searchFor(name); };
+        // OK: their page from Wikidata and Wikipedia (this title's IMDb id finds the right person)
+        var imdb = titleImdb();
+        c.__onselect = function () { App.openPerson('name:' + name, name, { imdb: imdb }); };
         return c;
+    }
+    function titleImdb() {
+        var m = _d && _d.meta, id = (m && (m.imdb_id || m.imdbId)) || (_d && _d.id) || '';
+        id = ('' + id).split(':')[0];
+        return /^tt\d{5,10}$/.test(id) ? id : '';
     }
     // Rows that arrive after the page is drawn: focus their first card (or, coming back to
     // this page, the card you left from).
@@ -621,21 +628,41 @@
     }
 
     // ----- a person's page (from the cast row) -----
-    function renderPerson(personId, name) {
+    // personId: TMDB's; 'name:<name>' for one known only by name (a title's cast from its addon):
+    // their page from Wikidata and Wikipedia (opts.imdb: that title's IMDb id).
+    function renderPerson(personId, name, opts) {
         newPage();
-        _d = { mode: 'person', type: 'person', id: 'person:' + personId, personId: personId, meta: { name: name || '' }, person: null };
+        var wiki = /^name:/.test('' + personId);
+        _d = { mode: 'person', type: 'person', id: 'person:' + personId, personId: personId, meta: { name: name || '' }, person: null,
+            wiki: wiki, titleImdb: (opts && opts.imdb) || '' };
         drawPerson();
         var page = _d;
         U.spinner(true);
-        Stremio.tmdbPerson(personId, pageCancel()).then(function (p) {
+        (wiki ? Stremio.wikiPerson(name, _d.titleImdb, pageCancel()) : Stremio.tmdbPerson(personId, pageCancel())).then(function (p) {
             U.spinner(false);
             if (_d !== page) { return; }
             _d.person = p;
+            _d.notFound = wiki && !p;
             drawPerson();
-        }, function () {
+        }, function (err) {
             U.spinner(false);
-            if (_d === page) { U.toast(U.t('Couldn\'t load this person from TMDB.')); }
+            if (_d !== page || (err && err.cancelled)) { return; }
+            if (wiki) { _d.notFound = true; drawPerson(); U.toast(U.t('Couldn\'t reach Wikipedia.')); }
+            else { U.toast(U.t('Couldn\'t load this person from TMDB.')); }
         });
+    }
+    // A title from Wikidata (a person's films and series): by its IMDb id, Cinemeta's poster.
+    function wikiCard(item) {
+        var c = posterCard({ id: item.id, type: item.type, name: item.name ? item.name + (item.year ? '  (' + item.year + ')' : '') : '',
+            poster: item.poster, background: item.poster.replace('/poster/', '/background/'), releaseInfo: item.year, description: item.role }, item.type);
+        return c;
+    }
+    // Search for their name (what OK on a name did before they had a page), at the end of it.
+    function searchNameCard(name) {
+        var c = U.el('div', 'seeall-card focusable');
+        c.appendChild(U.el('div', 'seeall-text', '🔍  ' + U.t('Search for “{name}”', { name: name })));
+        c.__onselect = function () { App.openSearch(); searchFor(name); };
+        return c;
     }
     function drawPerson() {
         var s = scr('detail');
@@ -653,16 +680,21 @@
         body.appendChild(U.el('div', 'detail-title', (p && p.name) || _d.meta.name));
         body.appendChild(U.el('div', 'detail-meta', (p && p.meta) || ''));
         body.appendChild(U.el('div', 'detail-desc', (p && p.bio) || ''));
+        if (p && p.bio && _d.wiki) { body.appendChild(U.el('div', 'detail-meta person-source', U.t('From Wikipedia (CC BY-SA)'))); }   // (its licence asks for the credit)
         s.appendChild(body);
         var panel = U.el('div', 'list-panel more-panel');
         var rows = U.el('div', 'more-rows');
         panel.appendChild(rows);
         s.appendChild(panel);
+        var card = _d.wiki ? wikiCard : tmdbCard;
         if (p) {
-            if (p.movies.length) { rows.appendChild(buildRow(U.t('Movies'), p.movies.map(tmdbCard))); }
-            if (p.series.length) { rows.appendChild(buildRow(U.t('Series'), p.series.map(tmdbCard))); }
-            if (!p.movies.length && !p.series.length) { rows.appendChild(U.el('div', 'row-empty', U.t('No titles listed on TMDB.'))); }
+            if (p.movies.length) { rows.appendChild(buildRow(U.t('Movies'), p.movies.map(card))); }
+            if (p.series.length) { rows.appendChild(buildRow(U.t('Series'), p.series.map(card))); }
+            if (!p.movies.length && !p.series.length) { rows.appendChild(U.el('div', 'row-empty', _d.wiki ? U.t('No titles listed on Wikidata.') : U.t('No titles listed on TMDB.'))); }
+        } else if (_d.notFound) {
+            rows.appendChild(U.el('div', 'row-empty', U.t('Not found on Wikipedia.')));
         }
+        if (_d.wiki && (p || _d.notFound)) { rows.appendChild(buildRow(U.t('Search'), [searchNameCard(_d.meta.name)])); }
         Focus.setScope(s, rows.querySelector('.focusable') || undefined);
         restoreFocusKey(s);
     }
@@ -763,14 +795,14 @@
     function lightSnapshot(snap) {
         var d = snap && snap.d;
         if (!d || d.live) { return snap; }
-        if (d.mode === 'person') { return { light: true, person: d.personId, name: (d.meta && d.meta.name) || '', key: snap.key }; }
+        if (d.mode === 'person') { return { light: true, person: d.personId, name: (d.meta && d.meta.name) || '', imdb: d.titleImdb || '', key: snap.key }; }
         var m = d.meta || {};
         return { light: true, type: d.addonType || d.type, id: d.id, target: d.target || null, key: snap.key,
             preview: d.preview || { id: d.id, type: d.addonType || d.type, name: m.name || '', poster: m.poster } };
     }
     function restoreDetail(snap) {
         if (snap.light) {
-            if (snap.person) { renderPerson(snap.person, snap.name); } else { renderDetail(snap.type, snap.id, snap.preview, snap.target); }
+            if (snap.person) { renderPerson(snap.person, snap.name, { imdb: snap.imdb }); } else { renderDetail(snap.type, snap.id, snap.preview, snap.target); }
             if (_d) { _d._restoreKey = snap.key; }
             return;
         }

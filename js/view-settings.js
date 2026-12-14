@@ -472,6 +472,7 @@
             [U.t('Logs'), U.t('Recent problems (failed downloads, playback and script errors), secrets masked; how long launches took'), 'logs'],
             [U.t('Storage'), U.t('What StremioK keeps on the TV; the TV’s database: on or off, tidying it up; clearing saved copies'), 'storage'],
             [U.t('Speed test'), U.t('How fast this TV downloads, and how big a source plays smoothly'), 'speedtest'],
+            [U.t('Multiview test'), U.t('How many videos this TV plays at once (picture in picture, multiview)'), 'multiview'],
             [U.t('Installed apps'), U.t('The TV’s apps with their IDs; OK on one opens it'), 'tvapps'],
             [U.t('TV guide matches'), U.t('Which TV guide channel each IPTV channel got, and which got none'), 'guidematches']] }
     };
@@ -514,6 +515,7 @@
         else if (_settingsSection === 'playerscreen') { settingsPlayerScreen(wrap); }
         else if (_settingsSection === 'livetv') { settingsLiveTv(wrap); }
         else if (_settingsSection === 'speedtest') { settingsSpeedTest(wrap); }
+        else if (_settingsSection === 'multiview') { settingsMultiview(wrap); }
         else if (_settingsSection === 'iptvlist') { settingsIptvList(wrap); }
         else if (_settingsSection === 'iptvguide') { settingsIptvGuide(wrap); }
         else if (_settingsSection === 'menuorder') { settingsFeeds(wrap, 'menu'); }
@@ -3161,6 +3163,160 @@
             row(U.t('A 2-hour film'), U.t('Up to about {n} GB', { n: f.film < 10 ? f.film.toFixed(1) : Math.round(f.film) }));
             row(U.t('A 1-hour episode'), U.t('Up to about {n} GB', { n: f.episode < 10 ? f.episode.toFixed(1) : Math.round(f.episode) }));
         }
+        focusSettings();
+    }
+    // ----- Diagnostics › Multiview test (#49): how many videos this TV plays at once. Samsung's
+    // multi-player option (webapis.avplaystore: a player per box, each on an <object> of its
+    // own) plays two public test videos: first one (the videos play at all), then 2 side by
+    // side, then 3 and 4 in a 2 × 2 grid, each step only if every box of the last one played.
+    // A box played when its time moved on between two looks (6 s and 13 s in) with no error
+    // (AVPlay's times are right; a <video>'s aren't when there are two: not used). Any key
+    // stops it. The result is kept until StremioK closes, and written to the logs. -----
+    var MV_URLS = ['https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8',
+        'https://devstreaming-cdn.apple.com/videos/streaming/examples/bipbop_4x3/bipbop_4x3_variant.m3u8'];
+    var MV_FIRST = 6000, MV_LAST = 13000, MV_GAP = 2500;
+    var _mv = null, _mvRun = null;
+    function mvRects(n) {
+        if (n === 1) { return [[0, 0, 1920, 1080]]; }
+        if (n === 2) { return [[14, 275, 940, 529], [966, 275, 940, 529]]; }
+        var q = [[0, 0, 956, 538], [964, 0, 956, 538], [0, 542, 956, 538], [964, 542, 956, 538]];
+        return q.slice(0, n);
+    }
+    function mvStart(done) {
+        var store = window.webapis && webapis.avplaystore;
+        var res = { steps: [], at: Date.now(), model: '' };
+        try { res.model = (webapis.productinfo && webapis.productinfo.getRealModel) ? webapis.productinfo.getRealModel() : ''; } catch (e0) {}
+        if (!store || !store.getPlayer) { res.noStore = true; done(res); return; }
+        if (typeof Player !== 'undefined' && Player.inUse && Player.inUse()) { try { Player.exit(); } catch (e1) {} }
+        var body = document.body, html = document.documentElement, app = document.getElementById('app');
+        var keep = { app: app ? app.style.display : '', body: body.style.background, html: html.style.background };
+        var made = [], players = [], timers = [], over = false;
+        var bar = U.el('div', 'mv-test-bar');
+        bar.setAttribute('style', 'position:absolute;left:30px;top:20px;z-index:100000;font-size:30px;color:#fff;background:rgba(0,0,0,0.7);padding:12px 22px;border-radius:10px');
+        body.appendChild(bar);
+        if (app) { app.style.display = 'none'; }
+        body.style.background = '#000'; html.style.background = '#000';
+        var z = (U.zoom && U.zoom()) || 1;
+        function place(el, r, zi) {
+            el.style.position = 'absolute'; el.style.left = Math.round(r[0] / z) + 'px'; el.style.top = Math.round(r[1] / z) + 'px';
+            el.style.width = Math.round(r[2] / z) + 'px'; el.style.height = Math.round(r[3] / z) + 'px'; el.style.zIndex = zi;
+        }
+        function why(e) { return e ? ((e.name || '') + ' ' + (e.message || (typeof e === 'string' ? e : ''))).replace(/^\s+|\s+$/g, '') || String(e) : '?'; }
+        function clearStep() {
+            players.forEach(function (b) { try { b.p.stop(); } catch (e1) {} try { b.p.close(); } catch (e2) {} delete b.p; });
+            players = [];
+            made.forEach(function (el) { if (el.parentNode) { el.parentNode.removeChild(el); } });
+            made = [];
+        }
+        function finish(stopped) {
+            if (over) { return; }
+            over = true;
+            timers.forEach(clearTimeout);
+            clearStep(); if (typeof avOff === 'function') { avOff(); }
+            document.removeEventListener('keydown', onKey, true);
+            document.removeEventListener('visibilitychange', onHide, false);
+            if (bar.parentNode) { bar.parentNode.removeChild(bar); }
+            if (app) { app.style.display = keep.app; }
+            body.style.background = keep.body; html.style.background = keep.html;
+            if (stopped) { res.stopped = true; }
+            done(res);
+        }
+        function onKey(ev) { ev.preventDefault(); ev.stopPropagation(); finish(true); }
+        function onHide() { if (document.hidden) { finish(true); } }
+        document.addEventListener('keydown', onKey, true);   // (capture: before keys.js's own)
+        document.addEventListener('visibilitychange', onHide, false);
+        function later(ms, f) { timers.push(setTimeout(function () { if (!over) { try { f(); } catch (e) { U.log('multiview', 'Multiview test: ' + why(e)); finish(false); } } }, ms)); }
+        // way 'tv': box 1 on the TV's own player (the page's #av-player), the others on extra
+        // players, each on a full-screen <object> (APL TV's way); way 'store': every box on an extra
+        // player, each on an <object> of its box's size.
+        var avEl = document.getElementById('av-player'), av = window.webapis && webapis.avplay;
+        var avKeep = avEl ? { style: avEl.getAttribute('style'), cls: avEl.className } : null;
+        function avOff() { if (avEl && avKeep) { if (avKeep.style === null) { avEl.removeAttribute('style'); } else { avEl.setAttribute('style', avKeep.style); } avEl.className = avKeep.cls; } }
+        function step(n, way) {
+            bar.textContent = U.t('Multiview test: {n} at once   ·   any key stops it', { n: n });
+            var rects = mvRects(n), rec = { n: n, way: way, boxes: [] };
+            res.steps.push(rec);
+            rects.forEach(function (r, k) {
+                var box = { k: k + 1, err: '', t1: -1, t2: -1 };
+                rec.boxes.push(box);
+                var main = way === 'tv' && k === 0 && av && avEl;
+                if (main) {
+                    avEl.className = (avKeep.cls + ' active').replace(/^\s+/, '');
+                    place(avEl, r, 99975);
+                } else {
+                    var o = document.createElement('object');
+                    o.setAttribute('type', 'application/avplayer');
+                    place(o, way === 'tv' ? [0, 0, 1920, 1080] : r, 99980); body.appendChild(o); made.push(o);
+                }
+                var tag = U.el('div', null, String(k + 1));
+                tag.setAttribute('style', 'font-size:34px;color:#fff;background:rgba(0,0,0,0.6);padding:4px 14px;border-radius:8px;text-align:center');
+                place(tag, [r[0] + 20, r[1] + r[3] - 80, 60, 56], 99990); body.appendChild(tag); made.push(tag);
+                try {
+                    var p = main ? av : store.getPlayer();
+                    box.p = p; players.push(box);
+                    p.open(MV_URLS[k % 2]);
+                    p.setListener({ onerror: function (e) { box.err = box.err || ('error ' + e); }, onbufferingstart: function () {}, onbufferingcomplete: function () {},
+                        oncurrentplaytime: function () {}, onstreamcompleted: function () {}, onevent: function () {} });
+                    try { p.setDisplayRect(r[0], r[1], r[2], r[3]); } catch (e3) {}
+                    p.prepareAsync(function () {
+                        try { p.setDisplayRect(r[0], r[1], r[2], r[3]); } catch (e4) {}
+                        try { p.play(); } catch (e5) { box.err = box.err || ('play: ' + why(e5)); }
+                    }, function (e) { box.err = box.err || ('prepare: ' + why(e)); });
+                } catch (e6) { box.err = box.err || why(e6); }
+            });
+            function look(key) { rec.boxes.forEach(function (b) { try { b[key] = b.p ? b.p.getCurrentTime() : -1; } catch (e) { b[key] = -1; } }); }
+            later(MV_FIRST, function () { look('t1'); });
+            later(MV_LAST, function () {
+                look('t2');
+                rec.boxes.forEach(function (b) { b.ok = !b.err && b.t1 >= 0 && b.t2 > b.t1; });
+                rec.ok = rec.boxes.every(function (b) { return b.ok; });
+                U.log('multiview', 'Multiview test, ' + n + ' at once (' + (way === 'tv' ? 'TV player + extra players' : 'extra players only') + '): ' + rec.boxes.map(function (b) {
+                    return b.k + (b.ok ? ' played' : ' did not (' + (b.err || (b.t1 + ' → ' + b.t2 + ' ms')) + ')'); }).join('; '));
+                clearStep(); avOff();
+                // 2 at once failed APL TV's way: tried again with extra players only; on from there
+                // the way that worked
+                if (rec.ok && n < 4) { later(MV_GAP, function () { step(n === 1 ? 2 : n + 1, way); }); }
+                else if (!rec.ok && n === 2 && way === 'tv') { later(MV_GAP, function () { step(2, 'store'); }); }
+                else { finish(false); }
+            });
+        }
+        later(300, function () { step(1, av && avEl ? 'tv' : 'store'); });
+        _mvRun = { stop: function () { finish(true); } };
+    }
+    // How many played at once: 0 (not even one: the test videos), 1, 2, 3 or 4.
+    function mvMost(r) {
+        var most = 0;
+        (r.steps || []).forEach(function (st) { if (st.ok) { most = st.n; } });
+        return most;
+    }
+    function settingsMultiview(wrap) {
+        wrap.appendChild(U.el('h2', null, U.t('Diagnostics  ›  Multiview test')));
+        wrap.appendChild(U.el('div', 'hint hint-gap', U.t('Plays public test videos from Mux and Apple: one, then 2 side by side, then 3 and 4 at once, about 15 seconds each, going on only while every box plays. Watch the boxes; any key stops it.')));
+        var go = U.el('div', 'addon-item focusable');
+        go.appendChild(U.el('div', 'a-name', _mv ? U.t('▶  Test again') : U.t('▶  Start the test')));
+        go.__onselect = function () {
+            if (_mvRun) { return; }
+            if (!(window.webapis && webapis.avplay)) { U.toast(U.t('The multiview test needs a Samsung TV'), 5000); return; }
+            mvStart(function (r) {
+                _mvRun = null; _mv = r;
+                var most = mvMost(r);
+                U.log('multiview', 'Multiview test' + (r.model ? ' (' + r.model + ')' : '') + ': ' + (r.noStore ? 'no avplaystore' : most + ' at once') + (r.stopped ? ', stopped' : ''));
+                if (_settingsSection === 'multiview') { renderSettings(); }
+            });
+        };
+        wrap.appendChild(go);
+        if (!_mv) { focusSettings(); return; }
+        var row = function (name, val) { var r = U.el('div', 'addon-item focusable diag-row'); r.appendChild(U.el('div', 'a-name', name)); r.appendChild(U.el('div', 'a-url', val)); wrap.appendChild(r); };
+        var most = mvMost(_mv);
+        row(U.t('This TV'), _mv.noStore ? U.t('One video at a time: Samsung’s multi-player option isn’t on this TV')
+            : most >= 2 ? (_mv.stopped && most < 4 ? U.t('Played {n} at once; stopped before trying more', { n: most }) : U.t('Played {n} at once', { n: most }))
+            : most === 1 && !_mv.stopped ? U.t('One video at a time')
+            : _mv.stopped ? U.t('Stopped before the end') : U.t('The test videos didn’t play (Diagnostics › Logs says why)'));
+        (_mv.steps || []).forEach(function (st) {
+            var bad = st.boxes.filter(function (b) { return !b.ok; }).map(function (b) { return b.k; });
+            row(st.n === 1 ? U.t('{n} at once', { n: st.n }) : st.way === 'tv' ? U.t('{n} at once (the TV’s player + extra players)', { n: st.n }) : U.t('{n} at once (extra players only)', { n: st.n }), st.ok ? U.t('All played') : st.ok === undefined ? U.t('Stopped') : U.t('Didn’t play: box {boxes}', { boxes: bad.join(', ') }));
+        });
+        if (most >= 1) { wrap.appendChild(U.el('div', 'hint', U.t('Your eyes count too: a box that looked frozen or garbled didn’t really play.'))); }
         focusSettings();
     }
     // ----- Diagnostics › Storage: the database on or off, what's using the storage, tidying the

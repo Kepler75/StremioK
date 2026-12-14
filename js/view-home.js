@@ -1394,18 +1394,21 @@
     };
     function libraryRow(rows) {
         if (!Stremio.getPrefs().homeLibrary) { return; }
-        var mark = U.el('div', 'library-slot');
+        var mark = U.el('div', 'library-slot'), cats = [];
         rows.insertBefore(mark, rows.children[1] || null);   // (its place: after Continue Watching's grid)
         Stremio.listCatalogs().then(function (all) {
-            var cats = all.filter(function (c) { return c.addon && c.addon.manifest && LIBRARY_ADDONS.test(c.addon.manifest.id || ''); });
+            cats = all.filter(function (c) { return c.addon && c.addon.manifest && LIBRARY_ADDONS.test(c.addon.manifest.id || ''); });
             if (!cats.length) { return []; }
-            return Promise.all(cats.map(function (c) { return Stremio.getCatalog(c).then(function (l) { return (l || []).map(function (m) { return { m: m, type: c.type }; }); }, function () { return []; }); }));
+            return Promise.all(cats.map(function (c) { return Stremio.getCatalog(c).then(function (l) { return (l || []).map(function (m) { return { m: m, type: c.type, cat: c }; }); }, function () { return []; }); }));
         }).then(function (lists) {
             if (!mark.parentNode || !lists || !lists.length) { return; }
             var seen = {}, items = [];
             [].concat.apply([], lists).forEach(function (x) { if (x.m && x.m.id && !seen[x.m.id]) { seen[x.m.id] = 1; items.push(x); } });
             if (!items.length) { if (mark.parentNode) { mark.parentNode.removeChild(mark); } return; }
             var row = buildRow(LIBRARY_TITLE, items.slice(0, rowCards()).map(function (x) { return posterCard(x.m, x.type); }));
+            // See all: Discover on the Library's catalog of the first title (every one of it, page
+            // by page; Movies / Series and the other Library in its Type and Catalog pickers)
+            seeAllCard(row, { src: items[0].cat });
             var par = mark.parentNode; par.insertBefore(row, mark); par.removeChild(mark);
         }, function () {});
     }

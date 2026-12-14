@@ -150,6 +150,10 @@ data](PRIVACY.md); for working on the code, the [developer guide](DEVELOPER-GUID
   or when TMDB has no people for the title, the addon's cast, directors and writers are shown,
   and the title's genres and IMDb rating are the addon's when the details have none of their
   own.
+- **People without TMDB:** found on Wikidata among the title's own cast, directors and writers
+  (the title by its IMDb id), else by Wikidata's name search (film or TV people only).
+  Biography and portrait: Wikipedia's summary, in the interface language, else English. Titles:
+  Wikidata's with an IMDb id, most linked across Wikipedias first, Cinemeta's posters.
 
 ## Sources
 

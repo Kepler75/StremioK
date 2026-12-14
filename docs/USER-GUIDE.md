@@ -251,7 +251,8 @@ down however many it holds), and below it a row, **Upcoming**: the shows
 whose next episode hasn't aired yet (watched up to S6E5 with S6E6 out on 20 Oct) or that
 aren't out at all, the soonest first, each tagged with when ("Airs Mon 20 Oct", or "Not out
 yet"). A show moves up to Continue Watching by itself once its episode is out. A row with
-nothing in it isn't shown, its title neither.
+nothing in it isn't shown, its title neither. A **Library** row (your Stremio or Nuvio Library)
+ends with **See all ›**: all of it in Discover, by type and Library.
 
 - **Resuming** plays the exact source you were watching, at the saved position. The title's
   other sources load alongside and join the player's *Select source* once they're in.
@@ -384,8 +385,9 @@ pick by hand on a trailer isn't remembered.
 **ⓘ Cast & more** (with a TMDB key) shows the people (cast and crew, directors or creators
 first), the collection a film belongs to (in release order) and "More like this". On an
 episode's page: its director and writers, its cast and guest stars, then the show's creators.
-Without a TMDB key, the people the title's addon names are shown by name (no photos), and OK
-on one searches for them.
+Without a TMDB key, the people the title's addon names are shown by name (no photos). OK on
+one opens their page from Wikipedia: portrait, biography and their films and series (from
+Wikidata), with a card at the end to search for the name.
 
 Selecting a person opens their page: their films and series, best known first, up to 60 each,
 without appearances as themselves (talk shows, documentaries, archive footage). **Hold OK on a
@@ -642,7 +644,8 @@ per genre. Its own TV guide isn't read: set one with *Guide link*. Each shows it
 counts, last download and any error (a failed refresh keeps the saved copy).
 
 - **▲ / ▼** set the order: a channel in two playlists comes from the first, and rows follow
-  the order. **↻** downloads one again.
+  the order. **↻** downloads one again; all: hold OK on an IPTV channel › *↻ Reload
+  playlists* (or the channel browser's last entry).
 - OK on one: *Rename*, *Turn off* / *Turn on* (off: its channels hidden, its copy kept), *Edit
   link*, *Guide link*, *Channel groups*, *Remove*.
 - **A big playlist:** *Channel groups* keeps the groups you tick (or *▣ From phone*: tick them

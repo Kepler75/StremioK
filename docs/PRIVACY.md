@@ -44,6 +44,7 @@ is shown or appears in an error message, and in the logs.
 | Your addons | The title (its IMDb or other id), season and episode you open; your search words; for subtitle addons, the playing file's name, size and fingerprint (as Stremio sends them), so subtitles for that exact release come first | As you browse, search and play |
 | Your search addons | Titles worked out from your USB drive's file names (not the files) | Only once you've said yes to matching |
 | TMDB, OMDb, MDBList | Title ids, with your own API key | With a key set, as you browse |
+| Wikidata, Wikipedia | A person's name and the title's IMDb id, to find their page | When you open a person without TMDB |
 | Trakt | What you play (where you stopped, watched), marks you make by hand, ratings | Only when connected |
 | Your Jellyfin, Emby or Plex server; your network folders | Requests for its libraries and files, with its sign-in; what you play from it (where you stopped, finished), as its own apps report | Once you've added it |
 | Plex (`plex.tv`) | A request for the code you enter, then StremioK's sign-in, to list your servers and their addresses | When you add a Plex server |
@@ -56,6 +57,7 @@ is shown or appears in an error message, and in the logs.
 | SponsorBlock (`sponsor.ajay.app`) | The first 4 characters of a hash of the video's id: the answer covers every video sharing them, so it isn't told which one. For DeArrow titles in a list, the listed videos' ids (what a channel lists, not what you watch) | YouTube videos and lists |
 | Media servers (debrid services, the hosts in a source's link) | Requests for the video itself, with whatever the link carries (debrid tokens) and the headers an addon asks for | As something plays or downloads |
 | IPTV providers, extra TV guides you add | Requests for your playlists, guides and channels, with the username and password in their links and a channel's own headers; a Stalker portal gets your MAC address, through StremioK's service. Xtream and Stalker ones are also asked for films and series (a portal, by title) | As you load playlists and watch |
+| Mux, Apple (test videos) | Requests for two public test videos | Only during the multiview test |
 | Subtitle-file hosts | Requests for the subtitle files your addons list | As something plays |
 | Image hosts | Posters, pictures, addon logos, profile picture links; episodes' IMDb ids for missing stills (`episodes.metahub.space`) | As you browse |
 

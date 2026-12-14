@@ -1585,11 +1585,19 @@ var U = (function () {
     // Idle dim (Settings › Appearance › Dim the screen after): no key pressed for that long, and
     // no video playing (a paused one may dim), and the screen darkens: a black layer over all of it,
     // the video too. Any key brings it back and does nothing else (Keys asks idleKey first).
-    var _idle = { after: 0, level: 70, last: Date.now(), dim: false, el: null, timer: null };
+    // Waking the TV (on after off or sleep, StremioK where it was) counts as use too: the screen
+    // back to full and the wait started again. Told by the page shown again, or, where the TV
+    // doesn't say, by this check's own 10-second ticks stopping for over a minute (asleep).
+    var _idle = { after: 0, level: 70, last: Date.now(), dim: false, el: null, timer: null, tickAt: 0, hooked: false };
+    var IDLE_ASLEEP_MS = 60000;
+    function idleWake() { _idle.last = Date.now(); _idle.tickAt = 0; if (_idle.dim) { undim(); } }
     function videoPlaying() {
         try { return typeof PlayerParts !== 'undefined' && PlayerParts.inUse && PlayerParts.inUse() && PlayerParts.isPaused && !PlayerParts.isPaused(); } catch (e) { return false; }
     }
     function idleTick() {
+        var now = Date.now(), slept = _idle.tickAt && now - _idle.tickAt > IDLE_ASLEEP_MS;
+        _idle.tickAt = now;
+        if (slept) { idleWake(); return; }
         if (!_idle.after || _idle.dim) { return; }
         if (videoPlaying()) { _idle.last = Date.now(); return; }   // (counted from when it stops or pauses)
         if (Date.now() - _idle.last < _idle.after * 60000) { return; }
@@ -1612,7 +1620,11 @@ var U = (function () {
         _idle.level = [50, 70, 90, 100].indexOf(+level) !== -1 ? +level : 70;
         _idle.last = Date.now();
         if (_idle.dim) { undim(); }
-        if (_idle.after && !_idle.timer) { _idle.timer = setInterval(idleTick, 10000); }
+        if (_idle.after && !_idle.timer) { _idle.tickAt = 0; _idle.timer = setInterval(idleTick, 10000); }
+        if (_idle.after && !_idle.hooked) {
+            _idle.hooked = true;
+            try { document.addEventListener('visibilitychange', function () { if (!document.hidden) { idleWake(); } }, false); } catch (e) {}
+        }
         if (!_idle.after && _idle.timer) { clearInterval(_idle.timer); _idle.timer = null; }
     }
     // A key: counted as use; true when it only woke the screen (Keys then drops it).

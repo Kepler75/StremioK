@@ -345,6 +345,8 @@ body.fx-full .iptvb-groups { -webkit-transition: width 0.2s ease, margin 0.2s ea
 .iptvb-group { display: flex; align-items: center; height: 58px; box-sizing: border-box; padding: 0 16px; margin-bottom: 6px; border-radius: 10px; background: rgba(255,255,255,0.05); border: 3px solid transparent; font-size: 21px; color: #cfd5e2; }
 .iptvb-group.on { background: rgba(129,140,248,0.22); color: #fff; }
 .iptvb-group.focused { background: #818cf8; color: #0e1117; border-color: #fff; }
+.iptvb-reload { margin-top: 4px; background: transparent; border: 3px dashed rgba(255,255,255,0.18); color: #aab3c5; }   /* (#50) ↻ Reload playlists */
+.iptvb-reload.focused { border-style: solid; }
 .iptvb-gname { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: bold; }
 .iptvb-gcount { flex: none; margin-left: 10px; font-size: 17px; opacity: 0.75; }
 .iptvb-head { height: 40px; font-size: 20px; color: #9aa3b2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

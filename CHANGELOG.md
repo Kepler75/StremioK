@@ -3,6 +3,23 @@
 What changed in each version of StremioK, newest first. How everything works is in the
 [user guide](docs/USER-GUIDE.md).
 
+## 2.4.25 — 2026-12-14
+New:
+- **Reload playlists from the IPTV tab** (#50): hold OK on a playlist's channel › *↻ Reload
+  playlists*, or the channel browser's *↻ Reload playlists* under its groups. Every playlist
+  that's on is downloaded again with its TV guide, and you're told how many channels came.
+- **People pages without a TMDB key:** OK on a name in *Cast & more* opens their page, with
+  portrait and biography from Wikipedia and their films and series from Wikidata, best known
+  first. A card at the end still searches for the name.
+- **See all for your Library:** Watching's Library row ends with *See all ›*: every title in
+  Discover, by Movies or Series and by Stremio or Nuvio Library.
+- **Multiview test** (#49), in Settings › Diagnostics: how many videos this TV plays at once
+  (1 to 4), with public test videos; any key stops it.
+
+Fixed:
+- **Dimmed after waking the TV:** with *Dim the screen after* on, StremioK stayed dimmed when the
+  TV was turned on again. It's back to full brightness now, as after a key.
+
 ## 2.4.24 — 2026-12-12
 Fixed:
 - **TV guide for all of an addon's live channels** (#48): channels past *Titles in a Home row*

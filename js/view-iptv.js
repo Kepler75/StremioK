@@ -57,7 +57,7 @@
         var groups = groupsNow(_kind), old = _b && _b.kind === _kind ? _b : null;
         // (focus in the browser drawn before — a favorite added from a channel's menu redraws the
         // IPTV rows: back on the same channel, or group, not the top menu)
-        var was = Focus.current(), back = old && was && old.wrap.contains(was) ? (old.gEl.contains(was) ? 'g' : 'c') : null;
+        var was = Focus.current(), back = old && was && old.wrap.contains(was) ? (was.__reload ? 'r' : old.gEl.contains(was) ? 'g' : 'c') : null;
         var backId = back === 'c' && old.groups[old.g] && old.groups[old.g].list[old.c] ? old.groups[old.g].list[old.c].id : null;
         rows.className = 'rows iptvb-rows';
         if (!groups.length) { rows.appendChild(U.el('div', 'row-empty', U.t('Nothing here yet.'))); _b = null; return; }
@@ -71,7 +71,8 @@
         // (drawn again — a guide arriving, coming back: the same group and channel)
         var g = 0;
         if (old) { groups.forEach(function (x, i) { if (x.name === old.groups[old.g].name) { g = i; } }); }
-        var b = _b = { kind: _kind, wrap: wrap, groups: groups, g: g, gTop: 0, c: 0, cTop: 0, gEl: gEl, cEl: cEl, iEl: iEl, pEl: pEl, at: old ? old.at : {}, gRows: G_ROWS, cRows: C_ROWS };
+        var b = _b = { kind: _kind, wrap: wrap, groups: groups, g: g, gTop: 0, c: 0, cTop: 0, gEl: gEl, cEl: cEl, iEl: iEl, pEl: pEl, at: old ? old.at : {}, gRows: G_ROWS, cRows: C_ROWS,
+            reload: canReload() };   // (#50: ↻ Reload playlists under the groups, with a playlist on)
         // (the rows Home's area has room for: past them, the whole browser would scroll, the
         // focused channel's pane with it; it never scrolls itself: its lists move their windows)
         rows.__noScroll = true;
@@ -81,7 +82,7 @@
         b.gTop = Math.max(0, Math.min(g - 2, groups.length - b.gRows));
         b.cTop = Math.max(0, Math.min(b.c - 2, groups[g].list.length - b.cRows));
         drawGroups(); drawChans(); drawInfo(); drawPip();
-        if (back) { var to = back === 'g' ? groupNode(g) : chanNode(b.c); if (to) { Focus.setFocus(to); } }
+        if (back) { var to = back === 'r' ? reloadNode() || groupNode(g) : back === 'g' ? groupNode(g) : chanNode(b.c); if (to) { Focus.setFocus(to); } }
         if (!_hooked && epg() && epg().onChange) {
             _hooked = true;
             epg().onChange(function () { if (alive()) { drawChans(true); drawInfo(); } });
@@ -93,7 +94,7 @@
     function fit(b) {
         var h = b.wrap.clientHeight;
         if (!(h > 0)) { return; }
-        b.gRows = Math.max(3, Math.min(G_ROWS, Math.floor((h - MORE_H) / G_H)));
+        b.gRows = Math.max(3, Math.min(G_ROWS, Math.floor((h - MORE_H - (b.reload ? G_H : 0)) / G_H)));
         b.cRows = Math.max(3, Math.min(C_ROWS, Math.floor((h - HEAD_H - MORE_H) / C_H)));
     }
 
@@ -112,7 +113,7 @@
                 return groupNode(i - 1);
             };
             el.__goDOWN = function () {
-                if (i >= n - 1) { return false; }
+                if (i >= n - 1) { return reloadNode() || false; }
                 if (i === b.gTop + b.gRows - 1) { b.gTop++; drawGroups(); }
                 return groupNode(i + 1);
             };
@@ -123,7 +124,21 @@
         });
         var more = U.el('div', 'iptvb-more', b.gTop + b.gRows < n ? '▼' : '');
         b.gEl.appendChild(more);
+        if (!b.reload) { return; }
+        // (#50) ↻ Reload playlists: every playlist that's on, downloaded again (view-core's
+        // reloadAllPlaylists); DOWN from the last group, UP back to it.
+        var r = U.el('div', 'iptvb-group iptvb-reload focusable');
+        r.appendChild(U.el('span', 'iptvb-gname', U.t('↻  Reload playlists')));
+        r.__reload = true;
+        r.__goUP = function () { if (n - 1 >= b.gTop + b.gRows) { b.gTop = Math.max(0, n - b.gRows); drawGroups(); } return groupNode(n - 1) || false; };
+        r.__goDOWN = function () { return false; };
+        r.__goLEFT = function () { return false; };
+        r.__goRIGHT = function () { return chanNode(b.c) || false; };
+        r.__onselect = function () { if (V.reloadAllPlaylists) { V.reloadAllPlaylists(); } };
+        b.gEl.appendChild(r);
     }
+    function reloadNode() { var l = _b && _b.gEl.children; for (var k = 0; l && k < l.length; k++) { if (l[k].__reload) { return l[k]; } } return null; }
+    function canReload() { return typeof IPTV !== 'undefined' && IPTV.getPlaylists().some(function (p) { return !p.off; }); }
     function groupNode(i) { var l = _b.gEl.children; for (var k = 0; k < l.length; k++) { if (l[k].__gi === i) { return l[k]; } } return null; }
     // A group focused: its channels shown once you stop on it (passing groups doesn't draw each).
     function pickSoon(i) {
@@ -139,7 +154,7 @@
         var list = b.groups[i].list;
         b.c = Math.min(b.at[b.groups[i].name] || 0, list.length - 1);
         b.cTop = Math.max(0, Math.min(b.c - 2, list.length - b.cRows));
-        Array.prototype.forEach.call(b.gEl.querySelectorAll('.iptvb-group'), function (el) { el.className = 'iptvb-group focusable' + (el.__gi === i ? ' on' : '') + (Focus.current() === el ? ' focused' : ''); });
+        Array.prototype.forEach.call(b.gEl.querySelectorAll('.iptvb-group'), function (el) { if (el.__reload) { return; } el.className = 'iptvb-group focusable' + (el.__gi === i ? ' on' : '') + (Focus.current() === el ? ' focused' : ''); });
         drawChans(); drawInfo();
     }
 

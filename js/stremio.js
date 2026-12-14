@@ -1779,6 +1779,139 @@ var Stremio = (function () {
         });
     }
 
+    // ----- A person without TMDB (a title's cast as its addon names them): Wikidata, Wikipedia -----
+    // Who: one of the title's own cast, directors or writers on Wikidata (the title found there by
+    // its IMDb id, so the right one of several with that name), else Wikidata's search by name
+    // (the first described as working in film or TV; none such: not found). Their portrait and
+    // biography: Wikipedia's article in the interface language (else the English one); born, died,
+    // where: Wikidata's. Their films and series: Wikidata's with an IMDb id (what the addons know
+    // them by), the most linked across Wikipedias first (its popularity), posters from Cinemeta's
+    // images. -> { name, photo, bio, bioLang, meta, link, movies, series } (null: not found); kept
+    // for the session.
+    var WD_SPARQL = 'https://query.wikidata.org/sparql?format=json&query=';
+    var WD_SEARCH = 'https://www.wikidata.org/w/api.php?action=wbsearchentities&type=item&limit=7&format=json&origin=*';
+    var WD_SERIES = { Q5398426: 1, Q1259759: 1, Q15416: 1, Q581714: 1, Q63952888: 1, Q117467246: 1, Q526877: 1 };
+    var WD_SKIP = { Q21191270: 1, Q7889: 1 };   // (a TV episode, a video game: not titles to list)
+    var WD_FILMISH = /act(or|ress|riz|eur|ri[zc])|direct|cineast|film|screenwriter|writer|comedian|televis|presenter|producer|voice|singer|model|actor/i;
+    var _wikiPeople = {};
+    function wikiLang() {
+        var l = (typeof I18N !== 'undefined' && I18N.lang) ? ('' + I18N.lang()).toLowerCase().split('-')[0] : 'en';
+        return /^[a-z]{2,3}$/.test(l) ? l : 'en';
+    }
+    function sparql(q, cancel) {
+        return U.getJSON(WD_SPARQL + encodeURIComponent(q), 25000, 4 * 1024 * 1024, cancel).then(function (r) { return (r && r.results && r.results.bindings) || []; });
+    }
+    function bv(b, k) { return b && b[k] && typeof b[k].value === 'string' ? b[k].value : ''; }
+    function qidOf(uri) { var m = /\/(Q\d+)$/.exec(uri || ''); return m ? m[1] : ''; }
+    function foldName(s) {
+        s = ('' + (s || '')).toLowerCase();
+        try { if (s.normalize) { s = s.normalize('NFD').replace(/[̀-ͯ]/g, ''); } } catch (e) {}
+        return s.replace(/[^a-z0-9À-￿]+/g, ' ').replace(/^\s+|\s+$/g, '');
+    }
+    // the same person by name: equal, or every word of the shorter in the longer ("Robert Downey
+    // Jr." and "Robert Downey")
+    function sameName(a, b) {
+        a = foldName(a); b = foldName(b);
+        if (!a || !b) { return false; }
+        if (a === b) { return true; }
+        var x = a.split(' '), y = b.split(' '), sh = x.length <= y.length ? x : y, lo = sh === x ? y : x;
+        return sh.length >= 2 && sh.every(function (w) { return lo.indexOf(w) !== -1; });
+    }
+    function wikiFind(name, imdb, lang, cancel) {
+        var viaTitle = /^tt\d{5,10}$/.test(imdb || '')
+            ? sparql('SELECT ?p ?l WHERE { ?w wdt:P345 "' + imdb + '" . VALUES ?r { wdt:P161 wdt:P57 wdt:P58 } ?w ?r ?p . ?p rdfs:label ?l . ' +
+                'FILTER(LANG(?l) IN ("en", "mul", "' + lang + '")) }', cancel).then(function (rows) {
+                for (var i = 0; i < rows.length; i++) { if (sameName(bv(rows[i], 'l'), name)) { return qidOf(bv(rows[i], 'p')); } }
+                return '';
+            }, function (e) { if (e && e.cancelled) { throw e; } return ''; })
+            : Promise.resolve('');
+        return viaTitle.then(function (q) {
+            if (q) { return q; }
+            return U.getJSON(WD_SEARCH + '&language=' + lang + '&uselang=' + lang + '&search=' + encodeURIComponent(name), 15000, 0, cancel).then(function (r) {
+                var hits = (r && r.search) || [];
+                for (var i = 0; i < hits.length; i++) {
+                    var h = hits[i] || {};
+                    if (/^Q\d+$/.test(h.id || '') && sameName(h.label || (h.match && h.match.text), name) && WD_FILMISH.test(h.description || '')) { return h.id; }
+                }
+                return '';
+            });
+        });
+    }
+    function wikiDetails(q, lang, cancel) {
+        return sparql('SELECT ?desc ?img ?birth ?death ?placeLabel ?a1 ?a2 WHERE { BIND(wd:' + q + ' AS ?p) ' +
+            'OPTIONAL { ?p wdt:P18 ?img } OPTIONAL { ?p wdt:P569 ?birth } OPTIONAL { ?p wdt:P570 ?death } OPTIONAL { ?p wdt:P19 ?place } ' +
+            'OPTIONAL { ?a1 schema:about ?p ; schema:isPartOf <https://' + lang + '.wikipedia.org/> } ' +
+            'OPTIONAL { ?a2 schema:about ?p ; schema:isPartOf <https://en.wikipedia.org/> } ' +
+            'SERVICE wikibase:label { bd:serviceParam wikibase:language "' + lang + ',mul,en". ?place rdfs:label ?placeLabel . ?p schema:description ?desc . } } LIMIT 1', cancel).then(function (rows) {
+            return rows[0] || {};
+        });
+    }
+    // An article's summary (Wikipedia's REST API): its text and picture. url: the article's address.
+    function wikiSummary(url, cancel) {
+        var m = /^https:\/\/([a-z-]{2,12})\.wikipedia\.org\/wiki\/([^?#]+)$/.exec(url || '');
+        if (!m) { return Promise.resolve(null); }
+        return U.getJSON('https://' + m[1] + '.wikipedia.org/api/rest_v1/page/summary/' + m[2], 15000, 0, cancel).then(function (s) {
+            return s && typeof s === 'object' ? { title: s.title || '', text: s.extract || '', photo: (s.thumbnail && s.thumbnail.source) || '', lang: m[1], url: url } : null;
+        }, function (e) { if (e && e.cancelled) { throw e; } return null; });
+    }
+    function wikiCredits(q, lang, cancel) {
+        return sparql('SELECT ?imdb ?wLabel ?d ?n ?r ?i WHERE { VALUES ?r { wdt:P161 wdt:P57 wdt:P58 } ?w ?r wd:' + q + ' . ?w wdt:P345 ?imdb . ' +
+            '?w wikibase:sitelinks ?n . OPTIONAL { ?w wdt:P577 ?d } OPTIONAL { ?w wdt:P31 ?i } ' +
+            'SERVICE wikibase:label { bd:serviceParam wikibase:language "' + lang + ',mul,en". } }', cancel).then(function (rows) {
+            var by = {}, list = [];
+            rows.forEach(function (b) {
+                var id = bv(b, 'imdb');
+                if (!/^tt\d{5,10}$/.test(id)) { return; }
+                var it = by[id];
+                if (!it) { it = by[id] = { id: id, name: '', year: '', links: 0, roles: {}, kinds: {} }; list.push(it); }
+                var nm = bv(b, 'wLabel');
+                if (nm && !/^Q\d+$/.test(nm) && !it.name) { it.name = nm.slice(0, 120); }
+                var y = bv(b, 'd').slice(0, 4);
+                if (/^\d{4}$/.test(y) && (!it.year || y < it.year)) { it.year = y; }
+                it.links = Math.max(it.links, +bv(b, 'n') || 0);
+                it.roles[bv(b, 'r').replace(/^.*\//, '')] = 1;
+                var k = qidOf(bv(b, 'i'));
+                if (k) { it.kinds[k] = 1; }
+            });
+            var out = { movies: [], series: [] };
+            list.filter(function (it) { return !Object.keys(it.kinds).some(function (k) { return WD_SKIP[k]; }); })
+                .sort(function (a, b) { return (b.links - a.links) || ((b.year || '') > (a.year || '') ? 1 : (b.year || '') < (a.year || '') ? -1 : 0); })
+                .forEach(function (it) {
+                    var series = Object.keys(it.kinds).some(function (k) { return WD_SERIES[k]; });
+                    var role = [it.roles.P57 ? U.t('Director') : '', it.roles.P58 ? U.t('Writer') : ''].filter(Boolean).join(', ');
+                    (series ? out.series : out.movies).push({ id: it.id, type: series ? 'series' : 'movie', name: it.name, year: it.year, role: role,
+                        poster: 'https://images.metahub.space/poster/medium/' + it.id + '/img' });
+                });
+            out.movies = out.movies.slice(0, PERSON_MAX); out.series = out.series.slice(0, PERSON_MAX);
+            return out;
+        });
+    }
+    function wikiPerson(name, imdb, cancel) {
+        name = ('' + (name || '')).replace(/\s+/g, ' ').trim().slice(0, 120);
+        var lang = wikiLang(), key = lang + '|' + name + '|' + (imdb || '');
+        if (!name) { return Promise.resolve(null); }
+        if (_wikiPeople[key]) { return _wikiPeople[key]; }
+        var p = wikiFind(name, imdb, lang, cancel).then(function (q) {
+            if (!q) { return null; }
+            return Promise.all([wikiDetails(q, lang, cancel), wikiCredits(q, lang, cancel)]).then(function (r) {
+                var d = r[0], links = [bv(d, 'a1'), bv(d, 'a2')].filter(Boolean);
+                function summary(i) { return i < links.length ? wikiSummary(links[i], cancel).then(function (s) { return s && s.text ? s : summary(i + 1); }) : Promise.resolve(null); }
+                return summary(0).then(function (s) {
+                    var bits = [], birth = bv(d, 'birth').slice(0, 4), death = bv(d, 'death').slice(0, 4), img = bv(d, 'img');
+                    if (bv(d, 'desc')) { bits.push(bv(d, 'desc').charAt(0).toUpperCase() + bv(d, 'desc').slice(1)); }
+                    if (/^\d{4}$/.test(birth) && !/\b(born|nac|n\.)/i.test(bits[0] || '')) { bits.push(U.t('Born {years}', { years: birth + (/^\d{4}$/.test(death) ? ' – ' + death : '') })); }
+                    if (bv(d, 'placeLabel') && !/^Q\d+$/.test(bv(d, 'placeLabel'))) { bits.push(bv(d, 'placeLabel')); }
+                    if (!s && !img && !r[1].movies.length && !r[1].series.length) { return null; }
+                    return { name: name, photo: (s && s.photo) || (/^https?:\/\/commons\.wikimedia\.org\/wiki\/Special:FilePath\//.test(img) ? img.replace(/^http:/, 'https:') + '?width=342' : ''),
+                        bio: (s && s.text) || '', bioLang: (s && s.lang) || '', link: (s && s.url) || '', meta: bits.join('   ·   '), movies: r[1].movies, series: r[1].series };
+                });
+            });
+        });
+        _wikiPeople[key] = p;
+        p.then(null, function () { if (_wikiPeople[key] === p) { delete _wikiPeople[key]; } });   // (failed or cancelled: asked again next time)
+        return p;
+    }
+
     // People by name (TMDB's person search), or TMDB's popular people without one; a page
     // (20) at a time. TMDB ranks a search by popularity, which suits people (for their
     // titles it doesn't: see tmdbPerson). -> { people: [{ id, name, photo, dept, knownFor:
@@ -2694,7 +2827,7 @@ var Stremio = (function () {
         getIntroSegments: getIntroSegments, tmdbFind: tmdbFind,
         tmdbValidate: tmdbValidate, mdblistValidate: mdblistValidate, omdbValidate: omdbValidate,
         tmdbFindTvId: tmdbFindTvId, tmdbSeasonEpisodes: tmdbSeasonEpisodes, tmdbImg: tmdbImg,
-        tmdbTitleExtras: tmdbTitleExtras, tmdbExtrasById: tmdbExtrasById, tmdbEpisodeCast: tmdbEpisodeCast, tmdbEpisodeTrailer: tmdbEpisodeTrailer, setHideWords: setHideWords, hideWordHit: hideWordHit, normalizeAddonUrl: normalizeManifestUrl, debridOf: debridOf, addonOrigin: addonOrigin, setAddonOrigin: setAddonOrigin, parseSetupList: parseSetupList, applySetupEntries: applySetupEntries, exportGroups: exportGroups, exportSetup: exportSetup, sizeLimitHit: sizeLimitHit, setSizeLimit: setSizeLimit, gbText: gbText, runtimeMinutes: runtimeMinutes, tmdbPeople: tmdbPeople, tmdbPerson: tmdbPerson, tmdbBrowse: tmdbBrowse, tmdbTitleTrailers: tmdbTitleTrailers, tmdbProviders: tmdbProviders, tmdbProvidersKept: tmdbProvidersKept, tmdbGenres: tmdbGenres, tmdbWhereToWatch: tmdbWhereToWatch, watchRegion: watchRegion, autoWatchRegion: autoWatchRegion, tmdbImdbId: tmdbImdbId, findFilm: findFilm, hasTmdb: function () { return !!tmdbKey(); },
+        tmdbTitleExtras: tmdbTitleExtras, tmdbExtrasById: tmdbExtrasById, tmdbEpisodeCast: tmdbEpisodeCast, tmdbEpisodeTrailer: tmdbEpisodeTrailer, setHideWords: setHideWords, hideWordHit: hideWordHit, normalizeAddonUrl: normalizeManifestUrl, debridOf: debridOf, addonOrigin: addonOrigin, setAddonOrigin: setAddonOrigin, parseSetupList: parseSetupList, applySetupEntries: applySetupEntries, exportGroups: exportGroups, exportSetup: exportSetup, sizeLimitHit: sizeLimitHit, setSizeLimit: setSizeLimit, gbText: gbText, runtimeMinutes: runtimeMinutes, tmdbPeople: tmdbPeople, tmdbPerson: tmdbPerson, wikiPerson: wikiPerson, tmdbBrowse: tmdbBrowse, tmdbTitleTrailers: tmdbTitleTrailers, tmdbProviders: tmdbProviders, tmdbProvidersKept: tmdbProvidersKept, tmdbGenres: tmdbGenres, tmdbWhereToWatch: tmdbWhereToWatch, watchRegion: watchRegion, autoWatchRegion: autoWatchRegion, tmdbImdbId: tmdbImdbId, findFilm: findFilm, hasTmdb: function () { return !!tmdbKey(); },
         mdblistRatings: mdblistRatings,
         omdbSeasonRatings: omdbSeasonRatings,
         loadAddons: loadAddons, listCatalogs: listCatalogs, getCatalog: getCatalog,
