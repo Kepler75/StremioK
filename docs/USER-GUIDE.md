@@ -622,6 +622,21 @@ moves up above it.
 - Your choice is remembered per title; a series' next episode takes the one made last in that
   series.
 - **Audio delay** (end of that list, MKVs; ◀ ▶): ±500 ms, per title, via StremioK's service.
+- **DTS on TVs from 2018 on** (Settings › Playback › Audio › *Convert DTS on the TV*): Samsung's
+  newer TVs play no DTS. An MKV whose sound is DTS (and has no other track in your language) is
+  opened again where it is through StremioK's service, which turns the DTS into stereo PCM (or
+  AC-3) on the TV itself, no streaming server needed; the player's tags say *DTS → PCM
+  (converted on the TV)*. Only the DTS core is used (a DTS-HD track plays as its DTS core), and
+  PCM has the DTS's room only: 44.1 kHz for a Blu-ray's 1.5 Mb/s DTS, 22 kHz for a 768 kb/s
+  one (AC-3 then sounds better). *AC-3 5.1* keeps the surround channels for a soundbar or
+  receiver on HDMI ARC (stereo AC-3 for a 768 kb/s DTS, which leaves no room). If it doesn't work or the TV is too slow, you're told and the
+  next source plays. Internet sources (MKV links), SMB shares and media servers; not USB drives
+  or WebDAV folders, and not under TizenBrew.
+  The TV leaves DTS tracks out of its own list, so they're added to *Audio track* from the file
+  itself, marked *DTS → PCM (converted on the TV)*: choose one and the film is opened again where
+  it is with that track converted. When the TV lists other languages but not yours, and your
+  language's track is DTS (or, with no language set, the file's default track is), it's chosen
+  and converted by itself.
 - **An audio file next to an MKV** (`Film.eng.ac3`, `.eac3` or `.aac` beside `Film.mkv`, on a USB
   drive or a network folder) is one more track, *Next to the file*.
 - **Under TizenBrew** only a file's first audio track plays: see [Installing](INSTALL.md#tizenbrew-has-no-tv-player).
