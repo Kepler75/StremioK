@@ -1024,6 +1024,7 @@ var ViewParts = {};
         var kind = meta.type || fallbackType;
         c.__kind = kind;
         if ((kind === 'movie' || kind === 'series') && meta.id && Player.isWatched(kind, meta.id)) { markCard(c, true); }
+        if ((kind === 'movie' || kind === 'series') && meta.id) { markLibrary(c, kind, meta.id); }
         var rating = parseFloat(meta.imdbRating);   // (Ratings on posters: the catalog's own, nothing downloaded)
         if (rating > 0 && rating <= 10 && Stremio.getPrefs().posterRatings) { c.appendChild(U.el('div', 'card-rating', '★ ' + rating.toFixed(1))); }   // (a series: marked watched whole, see setTitleWatched / the title page)
         if (kind === 'movie' || kind === 'series') { c.__onlongpress = function () { posterActions(meta, kind, c); }; }
@@ -1137,8 +1138,13 @@ var ViewParts = {};
         var st = typeof IPTV !== 'undefined' && IPTV.catchupStream ? IPTV.catchupStream(id, p.start, p.stop) : null;
         if (!st) { return false; }
         var back = Focus.current(), scope = _current();
+        // (Settings › IPTV › When a catch-up recording ends › Watch the channel live: AquaPlay's idea)
+        var ch = IPTV.channel ? IPTV.channel(id) : null, live = IPTV.cuEnd && IPTV.cuEnd() === 'live' ? function () {
+            var meta = { id: id, type: (ch && ch.type) || 'tv', name: name, poster: logo || '', logo: logo || '', posterShape: 'landscape' };
+            App.openLive(meta.type, id, meta, { list: [{ meta: meta, card: null }], idx: 0 });
+        } : null;
         function go(s) {
-            Player.play({ url: s.url, type: 'tv', id: id, name: p.title + '   ·   ' + name, poster: logo || '', streams: [], stream: s, _headers: s._headers || undefined, fromStart: true },
+            Player.play({ url: s.url, type: 'tv', id: id, name: p.title + '   ·   ' + name, poster: logo || '', streams: [], stream: s, _headers: s._headers || undefined, fromStart: true, afterEnd: live },
                 function () { if (back && document.documentElement.contains(back)) { Focus.setScope(scope, back); } });
         }
         if (!st._later) { go(st); return true; }
@@ -1411,9 +1417,26 @@ var ViewParts = {};
         var on = !L.has(type, m.id);
         L.set(type, { id: m.id, name: m.name || m.title || '', poster: m.poster || '', background: m.background || '' }, on);
         U.toast(on ? L.added : L.removed);
+        markLibraryCards(m.id);
         if (V.libraryChanged) { V.libraryChanged(); }   // (Watching's Library row, drawn again at once)
     }
     function libraryOn() { return libraries().length > 0; }
+    // A poster's ribbon (Nuvio's idea): the title is in one of your Libraries (Stremio's, Nuvio's).
+    // Drawn in CSS (.card-library), no symbol a TV's font might lack.
+    function markLibrary(card, type, id) {
+        var on = libraries().some(function (L) { try { return L.has(type, id); } catch (e) { return false; } });
+        var r = card.querySelector('.card-library');
+        if (on && !r) { card.appendChild(U.el('div', 'card-library')); }
+        if (!on && r) { card.removeChild(r); }
+        card.classList[on ? 'add' : 'remove']('in-library');
+    }
+    function markLibraryCards(id) {
+        var cards = document.querySelectorAll('.card');
+        for (var i = 0; i < cards.length; i++) {
+            var c = cards[i];
+            if (c.getAttribute('data-id') === id && (c.__kind === 'movie' || c.__kind === 'series')) { markLibrary(c, c.__kind, id); }
+        }
+    }
 
     // "Hold OK for more": shown while the focused item has a menu of its own behind a held OK
     // (a card, a season, an episode, a source, a file on the USB drive…), so those menus can

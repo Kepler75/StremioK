@@ -86,6 +86,8 @@
         if (!_hooked && epg() && epg().onChange) {
             _hooked = true;
             epg().onChange(function () { if (alive()) { drawChans(true); drawInfo(); } });
+            // (Channels with no TV guide › Hide: the groups made again once it's known which)
+            if (epg().onUnguided) { epg().onUnguided(function () { var r = alive() && _b.wrap.parentNode; if (r && IPTV.tidyCfg && IPTV.tidyCfg().noGuide === 'hide') { U.clear(r); iptvBrowser(r, _kind); } }); }
         }
     }
 
@@ -197,7 +199,13 @@
                 return chanNode(i + 1);
             };
             el.__goLEFT = function () { return groupNode(b.g) || (function () { b.gTop = Math.max(0, Math.min(b.g, b.groups.length - b.gRows)); drawGroups(); return groupNode(b.g); })(); };
-            el.__goRIGHT = function () { return false; };
+            el.__goRIGHT = function () {   // the next group's channels (AquaPlay's idea; LEFT stays the groups' column)
+                if (b.groups.length < 2) { return false; }
+                var to = (b.g + 1) % b.groups.length;
+                if (to < b.gTop || to >= b.gTop + b.gRows) { b.gTop = Math.max(0, Math.min(to, b.groups.length - b.gRows)); drawGroups(); }
+                pickNow(to);
+                return chanNode(b.c) || false;
+            };
             el.__onselect = function () { _pv.tok++; if (_pv.timer) { clearTimeout(_pv.timer); _pv.timer = null; } play(i); };   // (the preview, if any: replaced by the channel full screen)
             el.__onplay = el.__onselect;
             el.__onlongpress = function () { if (V.liveSchedule) { V.liveSchedule(m, el); } };   // (an addon's channel too: Watch now, favorites, its schedule from your Extra TV guides, #43)

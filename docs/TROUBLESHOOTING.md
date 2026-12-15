@@ -152,6 +152,7 @@ sources. Try again later.
 
 | What you see | Why, and what to do |
 |--------------|---------------------|
+| "Your phone can't reach the TV just now", and YouTube doesn't play (sideloaded app) | StremioK's service didn't start. Restart the TV fully (hold the power button until it restarts). Another app using port 28099 also stops it: close that app. |
 | "… through StremioK's YouTube service, which TizenBrew hasn't started" | TizenBrew didn't start it. Close StremioK and open it again from TizenBrew; if that doesn't help, update TizenBrew. |
 | A trailer is skipped for another, with a note | YouTube refuses some studio uploads to the kind of player StremioK uses (they play on YouTube's site). The next trailer plays instead. |
 | A YouTube video won't play | Some videos aren't offered in a form the TV's player takes. YouTube's own changes can also need a StremioK update. |

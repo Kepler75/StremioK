@@ -131,6 +131,11 @@ affiliated with Nuvio, and it may stop working if Nuvio changes it.
 The service's SMB, DLNA and WebDAV Digest clients are adapted from
 [Tessel](https://github.com/PatrickSt1991/tessel-tizen-tv) (© 2026 Patrick, MIT License).
 
+The service's DTS decoder and AC-3 encoder (`service/vendor/`, by TheHangMan97) are derived
+from [FFmpeg](https://ffmpeg.org) and stay under the GNU LGPL 2.1 or later
+([service/vendor/COPYING.LGPL](service/vendor/COPYING.LGPL)); their C sources are in
+`service/vendor/src/`.
+
 Skip timestamps come partly from [SkipDB](https://skipdb.tv), whose data is published under
 the [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/) (see its
 [DATA-LICENSE](https://github.com/SkipDB-TV/skipdb/blob/main/DATA-LICENSE)). StremioK only

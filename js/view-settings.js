@@ -188,7 +188,7 @@
         if (!(Player.tizenMajor && Player.tizenMajor() < 4)) {   // (the 2017 TV plays DTS itself)
             wrap.appendChild(subPickRow(U.t('Convert DTS on the TV'), AUDIO_DTS, 'dts', store));
             wrap.appendChild(U.el('div', 'hint',
-                U.t('Samsung TVs from 2018 on play no DTS. An MKV whose sound is DTS (no other track in your language) is opened again through StremioK’s service, which turns its DTS into stereo PCM or AC-3 as the file passes, on the TV itself, without a streaming server. Only the DTS core is used (DTS-HD’s extras left out). With a streaming server set up, that converts instead. Off: as before, no sound from DTS.')));
+                U.t('Samsung TVs from 2018 on play no DTS. An MKV whose sound is DTS is opened again through StremioK’s service, which converts it on the TV as the file passes (only the DTS core). A streaming server that converts is used instead. Off: no sound from DTS.')));
             wrap.appendChild(U.el('div', 'hint',
                 U.t('AC-3 5.1 keeps the surround channels, for a soundbar or receiver on HDMI ARC (the TV’s own speakers mix it down). It needs more of the TV’s speed, and where the DTS leaves too little room (a 768 kb/s DTS) it’s stereo AC-3 instead.')));
         }
@@ -2083,6 +2083,10 @@
             wrap.appendChild(subPickRow(U.t('Auto-refresh'), IPTV_EVERY, 'every',
                 { get: function () { return { every: String(Stremio.iptvRefreshEvery()) }; }, set: function (c) { Stremio.iptvSetRefreshEvery(+c.every); } }));
         }
+        if (playlists.length && IPTV.cuEnd) {   // (a channel's catch-up: AquaPlay's idea)
+            wrap.appendChild(subPickRow(U.t('When a catch-up recording ends'), [['back', U.t('Back to where it was picked (default)')], ['live', U.t('Watch the channel live')]], 'cuEnd',
+                { get: function () { return { cuEnd: IPTV.cuEnd() }; }, set: function (c) { IPTV.setCuEnd(c.cuEnd); } }));
+        }
         // Largest playlist: what one may be (MB) and keep (channels); raised, the playlists it
         // cut short or refused are read again.
         var IPTV_SIZES = IPTV.SIZES.map(function (n) {
@@ -2182,6 +2186,12 @@
             get: function () { return { sort: IPTV.tidyCfg().sort }; },
             set: function (c) { Stremio.iptvSetTidy({ sort: c.sort }); refreshAddonRows('local:iptv'); }
         }));
+        if (typeof EPG !== 'undefined' && EPG.unguided) {   // (only how they're shown: favorites and the numbers stay)
+            wrap.appendChild(subPickRow(U.t('Channels with no TV guide'), [['show', U.t('Show (default)')], ['hide', U.t('Hide (once the guide is read)')]], 'noGuide', {
+                get: function () { return { noGuide: IPTV.tidyCfg().noGuide }; },
+                set: function (c) { Stremio.iptvSetTidy({ noGuide: c.noGuide }); refreshAddonRows('local:iptv'); }
+            }));
+        }
         var cn = U.el('div', 'addon-item focusable cfg-row');
         cn.appendChild(U.el('div', 'a-name', U.t('Countries first') + ':  ' + (cfg.countries.length ? cfg.countries.join(', ') : U.t('None'))));
         cn.appendChild(U.el('div', 'a-url', U.t('Groups named for these countries come first, in this order (UK, US, DE… or their names)')));
@@ -2950,6 +2960,7 @@
         wrap.appendChild(subPickRow(U.t('Second choice'), SUB_LANGS2, 'lang2'));
         wrap.appendChild(subPickRow(U.t('Second subtitle (at the top)'), SUB_LANGS, 'second'));
         wrap.appendChild(subPickRow(U.t('Only my languages'), SUB_ONLY, 'only'));
+        wrap.appendChild(subPickRow(U.t('After a jump back'), [['off', U.t('As they are')], ['on', U.t('Show them for that bit')]], 'rewind'));   // (watching without: player-subs' rewindSubs)
         // lines to leave out: those with one of your words (a subtitle site's ads, a file's name…)
         var skip = Player.getSubCfg().skip || [];
         var sk = U.el('div', 'addon-item focusable cfg-row');
@@ -2987,6 +2998,7 @@
         wrap.appendChild(subPickRow(U.t('Edge'), plain(Player.SUB_EDGES), 'edge'));
         wrap.appendChild(subPickRow(U.t('Position'), plain(Player.SUB_POSITIONS), 'pos'));
         wrap.appendChild(subPickRow(U.t('Font'), Player.SUB_FONTS, 'font'));
+        wrap.appendChild(subPickRow(U.t('Bold'), SUB_ONLY, 'bold'));
         wrap.appendChild(subPickRow(U.t('The file\'s colors'), SUB_ONLY, 'fileColors'));   // (a file's own colors instead of Color: player-subs' drawCues)
         focusSettings();
     }

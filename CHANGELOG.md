@@ -3,22 +3,28 @@
 What changed in each version of StremioK, newest first. How everything works is in the
 [user guide](docs/USER-GUIDE.md).
 
-## 2.4.26 — 2026-12-14
+## 2.4.26 — 2026-12-15
+Fixed:
+- **QR pages and YouTube with Vetro installed:** Vetro and StremioK's service both used port
+  8099, so the phone pages, YouTube and network folders failed when Vetro ran. StremioK's
+  service now uses port 28099 (28098 under TizenBrew) (#52).
+
 New:
-- **DTS sound on TVs from 2018 on, converted on the TV** (Settings › Playback › Audio › *Convert
-  DTS on the TV*: **PCM**, AC-3, Off). Samsung's newer TVs play no DTS, so an MKV whose sound is
-  DTS (and has no other track in your language) used to play silent. Now it's opened again
-  where it is through StremioK's own service, which turns the DTS into stereo PCM (or AC-3,
-  192 kb/s) as the file passes — on the TV, no streaming server needed. Jumps work as before; the
-  player's tags say *DTS → PCM (converted on the TV)*. A DTS-HD track plays its DTS core. If it
-  doesn't work or the TV is too slow for it, you're told and the next source plays. Internet
-  MKV links, SMB shares and media servers; not USB drives, WebDAV folders or TizenBrew. With a
-  streaming server that converts, that one is used instead. Diagnostics › Logs has `[dts]` lines
-  (the TV's Node version, how fast it converts). *AC-3 5.1* (448 kb/s) keeps the surround
-  channels for a soundbar or receiver; a 768 kb/s DTS leaves no room for it and plays as stereo
-  AC-3. The TV leaves DTS tracks out of its own list, even when the film has other languages:
-  *Audio track* now lists them from the file (*DTS → PCM (converted on the TV)*), and your
-  language's DTS track is chosen and converted by itself when the TV lists only other languages.
+- **DTS sound on TVs from 2018 on** (Settings › Playback › Audio › *Convert DTS on the TV*):
+  MKVs whose sound is DTS no longer play silent. StremioK's service converts it on the TV, to
+  stereo PCM (the default), AC-3 or AC-3 5.1, and *Audio track* lists the DTS tracks the TV
+  leaves out (by TheHangMan97 in #51, thanks!).
+- **Zipped subtitles:** a subtitle addon's ZIP (or gzip) file is unpacked and read; from a whole
+  season's ZIP, the playing episode's file.
+- **Subtitles after a jump back** (Settings › Playback › Subtitles › *After a jump back*):
+  watching without subtitles, jumping back shows them until you're back where you were.
+- **Bold subtitles:** Settings › Playback › Subtitles › Appearance › *Bold*.
+- **A ribbon on posters** of titles in your Stremio or Nuvio Library.
+- **Next season from the last episode:** DOWN past a season's last episode on a title page, or
+  RIGHT past it in the player's Episodes.
+- **IPTV:** RIGHT on a channel shows the next group; *Channels with no TV guide* › Hide; and
+  *When a catch-up recording ends* › Watch the channel live (Settings › Content › IPTV).
+
 
 ## 2.4.25 — 2026-12-14
 New:

@@ -353,6 +353,7 @@ and person pages you came by.
   start*: its saved source from 0:00, or, with no source saved (a place Trakt brought from
   another device), the episode's page, where *▶ Play best from the start* and every source
   then play from the beginning.
+- **DOWN past a season's last episode** opens the next season.
 - **Hold OK on a season** to mark that season, seasons 1 to N, or the whole series watched or
   unwatched, or (with Trakt connected) to *Rate Season N on Trakt*.
 - **Hold OK on an episode** for its *Details*, to mark it, to mark everything up to it, or
@@ -475,8 +476,8 @@ where it applies. It goes round and closes after 5 seconds without a key.
   video keeps playing.
 - **◐ Private: Off / On** (not for trailers or live channels): private viewing for what's
   playing, from that moment (see [Private viewing](PRIVACY.md#private-viewing)).
-- **≡ Episodes** (a series): the season playing: pictures, ✓ or how far in. ◀ ▶ episode,
-  ▲ ▼ season; OK resumes it, hold OK: *Play from the start*, *Mark watched*.
+- **≡ Episodes** (a series): the season playing: pictures, ✓ or how far in. ◀ ▶ episode (past
+  the last, the next season), ▲ ▼ season; OK resumes it, hold OK: *Play from the start*, *Mark watched*.
 - **Cast & more** (with a TMDB key): who's in it, with photos and roles, on a see-through strip
   over the video, which keeps playing. LEFT / RIGHT look through it; OK on a person shows
   their movies and series (with the character they played, or their job), OK on one of those its Cast & more, and so on. BACK goes up a level
@@ -565,7 +566,8 @@ HDR10 · Atmos · 5.1 · MKV`).
 ### Where subtitles come from
 
 - **Your subtitle addons** (SRT / VTT), told which file is playing, so OpenSubtitles can put
-  the ones timed for that exact release first.
+  the ones timed for that exact release first. A zipped file is unpacked by StremioK's service;
+  from a season's ZIP, the playing episode's file.
 - **The source's own:** some stream addons send subtitle files with each source; they're listed
   first, "with this source".
 - **Tracks built into the file** (MKV and the like), and a live channel's
@@ -590,6 +592,9 @@ HDR10 · Atmos · 5.1 · MKV`).
 - **A second subtitle** (Settings › Playback › Subtitles; *Off* by default): a second language at
   the top of the screen, same style and timing (Green › *Second subtitle* while playing). None from an addon: the MKV's own, through StremioK's service.
   A language with several copies (in the file, next to it, an addon's): pick one there.
+- **After a jump back** (Settings › Playback › Subtitles; *As they are* by default): watching
+  without subtitles, *Show them for that bit* turns your language's on after a jump back, until
+  you're back where you were.
 - **Skip lines with** (Settings › Playback › Subtitles): lines with one of your words aren't
   shown, from any track: `OPENSUBTITLES` (the site's ads), `.SRT` (a line that's just a file
   name).
@@ -605,7 +610,7 @@ HDR10 · Atmos · 5.1 · MKV`).
 
 ### Look
 
-Size, color, background, edge, position and font are in Settings › Playback › Subtitles › *Appearance* (keys
+Size, color, background, edge, position, font and bold are in Settings › Playback › Subtitles › *Appearance* (keys
 4–9 change position and size while playing). While the progress bar is on screen, the line
 moves up above it.
 
@@ -623,20 +628,16 @@ moves up above it.
   series.
 - **Audio delay** (end of that list, MKVs; ◀ ▶): ±500 ms, per title, via StremioK's service.
 - **DTS on TVs from 2018 on** (Settings › Playback › Audio › *Convert DTS on the TV*): Samsung's
-  newer TVs play no DTS. An MKV whose sound is DTS (and has no other track in your language) is
-  opened again where it is through StremioK's service, which turns the DTS into stereo PCM (or
-  AC-3) on the TV itself, no streaming server needed; the player's tags say *DTS → PCM
-  (converted on the TV)*. Only the DTS core is used (a DTS-HD track plays as its DTS core), and
-  PCM has the DTS's room only: 44.1 kHz for a Blu-ray's 1.5 Mb/s DTS, 22 kHz for a 768 kb/s
-  one (AC-3 then sounds better). *AC-3 5.1* keeps the surround channels for a soundbar or
-  receiver on HDMI ARC (stereo AC-3 for a 768 kb/s DTS, which leaves no room). If it doesn't work or the TV is too slow, you're told and the
-  next source plays. Internet sources (MKV links), SMB shares and media servers; not USB drives
-  or WebDAV folders, and not under TizenBrew.
-  The TV leaves DTS tracks out of its own list, so they're added to *Audio track* from the file
-  itself, marked *DTS → PCM (converted on the TV)*: choose one and the film is opened again where
-  it is with that track converted. When the TV lists other languages but not yours, and your
-  language's track is DTS (or, with no language set, the file's default track is), it's chosen
-  and converted by itself.
+  newer TVs play no DTS. An MKV whose sound is DTS (no other track in your language) is opened
+  again through StremioK's service, which converts the DTS on the TV itself: stereo PCM (the
+  default), AC-3, or *AC-3 5.1* for a soundbar or receiver on HDMI ARC. The player's tags say
+  *DTS → PCM (converted on the TV)*. Only the DTS core is used (DTS-HD's extras left out); a
+  768 kb/s DTS leaves PCM at 22 kHz (AC-3 sounds better) and turns AC-3 5.1 into stereo AC-3. If
+  it fails or the TV is too slow, you're told and the next source plays. Internet MKV links, SMB
+  shares and media servers; not USB drives, WebDAV folders or TizenBrew.
+- **DTS tracks the TV leaves out** of its list are added to *Audio track* from the file, marked
+  *DTS → PCM (converted on the TV)*. When your language's track is one of them, it's chosen and
+  converted by itself.
 - **An audio file next to an MKV** (`Film.eng.ac3`, `.eac3` or `.aac` beside `Film.mkv`, on a USB
   drive or a network folder) is one more track, *Next to the file*.
 - **Under TizenBrew** only a file's first audio track plays: see [Installing](INSTALL.md#tizenbrew-has-no-tv-player).
@@ -667,7 +668,7 @@ counts, last download and any error (a failed refresh keeps the saved copy).
   there); StremioK's service reads one
   up to 250 MB. Xtream: *Live TV only* drops its films and series.
 - **Tidier lists** (each off until set): *Merge duplicate channels* (one tile: each copy a
-  source, the best quality first, or the best played at once and the next if it doesn't start), *Countries first* and *Hide channels with these words*.
+  source, the best quality first, or the best played at once and the next if it doesn't start), *Countries first*, *Hide channels with these words* and *Channels with no TV guide* › *Hide* (once the guide is read; favorites stay).
   Copies rank by what the TV measured once played (resolution, frame rate) ahead of their names,
   and stay apart across countries, +1 channels and other-language feeds; backups go last.
   A playlist's divider lines ("-----", "#### UK ####") never show.
@@ -718,7 +719,7 @@ An Xtream account's films and series come with its channels, as do a Stalker por
   watches it, and CH+ / CH− then go through that group.
 - **The channel browser** (Settings › Home › *IPTV tab*): the IPTV tab as groups (addons' TV
   feeds last), a group's channels with what's on now, and the focused one's now and next. In the
-  channels, the groups fold to a strip for room. OK watches it, hold OK for its menu. *With preview*: rest on a channel and it plays in the box below, with sound;
+  channels, the groups fold to a strip for room; RIGHT on a channel shows the next group. OK watches it, hold OK for its menu. *With preview*: rest on a channel and it plays in the box below, with sound;
   not while one plays behind the menus.
 - **Behind the menus** (Settings › Playback › Live TV, off by default): BACK keeps a channel playing
   behind Home. ▶ brings it back full screen, ■ stops it, CH+ / CH− change it; opening anything
@@ -753,7 +754,8 @@ An Xtream account's films and series come with its channels, as do a Stalker por
 - **Which channel got which:** Settings › Diagnostics › TV guide matches.
 - **Catch-up** (a channel whose playlist offers it: an Xtream account's, a Stalker portal's): programs shown
   already, within its days, are marked ↺ on the Guide tab and in a channel's schedule; OK plays one
-  as a recording. Hold OK on what's on now: *⏮ From the start*. An Xtream account's *Catch-up
+  as a recording. Hold OK on what's on now: *⏮ From the start*. *When a catch-up recording ends*
+  (Settings › Content › IPTV): back where it was picked, or the channel live. An Xtream account's *Catch-up
   time* (OK on it) sets its server's time zone, when its own is wrong.
 - **Channel cards** show what's on now and how far along it is; Home's details strip adds its
   description and what's next.
@@ -1021,7 +1023,7 @@ up where the other left off.
 
 - **From the account:** what you left part-way is in Continue Watching (a show at its episode);
   what you watched is marked watched; your Library is a **Stremio Library** row on Movies and
-  Series.
+  Series. A title in it (or your Nuvio Library) has a yellow ribbon on its poster.
 - **To the account:** where you stopped, watched and not watched, the next episode queued,
   *Remove* from Continue Watching, and *+ Stremio Library* on a title page (or hold OK on a
   poster).

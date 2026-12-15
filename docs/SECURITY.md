@@ -39,7 +39,7 @@ A useful report says:
 ## What's in scope
 
 - **The app** (`index.html`, `js/`, `css/`) and **its bundled service** (`service/`).
-- **The service's local endpoints** (`127.0.0.1:8099`, or `8098` under TizenBrew) and the checks
+- **The service's local endpoints** (`127.0.0.1:28099`, or `28098` under TizenBrew) and the checks
   on who may use them: a web page or another app on the TV reaching what it shouldn't, such as
   files on a USB drive, downloads or the live relay.
 - **The phone page**, on the TV's home-network address while it's open.

@@ -365,7 +365,7 @@ service convert it as the file passes (see [the service's](#dts-conversion-in-th
   wanted language ahead of the first one the TV lists (`P.audioMissingLangs`: your choice for
   the title or series, then the first and second language) are converted by themselves; with no
   language set, the file's default when it's one of them and no TV track has its language.
-  *Audio track* lists them too (`P.dtsHidden`, labelled by `dtsLabel`), and choosing one is
+  *Audio track* lists them too (`P.dtsHidden`, labeled by `dtsLabel`), and choosing one is
   `P.dtsChoose`: opened again where it is, that track converted; the choice remembered by
   language (`index: -1`). A converted track's label adds *DTS → … (converted on the TV)*.
 - **How:** with a streaming server that converts (`Stremio.convertUrl`, Convert on): that server,
@@ -915,13 +915,13 @@ repacking a live channel's choppy sound.
 ### Runtime and ports
 
 - One file, Node core modules only, ES5 (the 2017 TV's Node is 4.x).
-- **Sideloaded app:** a bundled `<tizen:service>` on `127.0.0.1:8099`, which the app
+- **Sideloaded app:** a bundled `<tizen:service>` on `127.0.0.1:28099`, which the app
   (`js/ytplay.js`) starts when it needs it.
-- **TizenBrew:** TizenBrew runs the same file inside its own Node service, on `127.0.0.1:8098`,
+- **TizenBrew:** TizenBrew runs the same file inside its own Node service, on `127.0.0.1:28098`,
   and starts it when it launches StremioK. Since it then shares TizenBrew's process, every
   request is fenced off: a failure ends that one request, never the service. Separate ports let
   both installs live on one TV.
-- **The phone page** listens on a second port, the service's plus 10 (8109, or 8108 under
+- **The phone page** listens on a second port, the service's plus 10 (28109, or 28108 under
   TizenBrew), on the TV's home-network address only, and only while a page is open.
 - The home bar preview is a separate small service, `service/preview.js` (the sideloaded app
   only; see [Home bar preview](#home-bar-preview)).
@@ -958,6 +958,7 @@ Each endpoint's parameters are described at the top of `service/index.js`.
 | YouTube | `/yt`, `/ytinfo`, `/ytsubs`, `/ytsb`, `/ytlist` | A video's HLS master; its audio languages, end screen, cards and chapters; its captions as WebVTT; SponsorBlock sections and DeArrow; searches, channels and playlists | local address, no `Origin` |
 | USB drives | `/fslist`, `/fswalk`, `/fssub`, `/fshash`, `/fsfile` | A folder's listing; every video and subtitle file under a folder (the index); a subtitle file as UTF-8; a video's OpenSubtitles hash; a file served with ranges | + token or header |
 | Network folders | `/dav/…`, `/smb/…`, `/dlna/…`: `list`, `walk`, `sub`, `mi`, `open`; `/smb/shares`, `/dlna/discover` | A folder's listing, index, subtitle file and details; a player's ticket; a server's shares; the media servers found | + token or header |
+| Zipped subtitles | `/fsunzip` | An addon's zipped subtitle file (ZIP or gzip) downloaded and unpacked: 8 MB at most, 4 MB unpacked, never from the TV itself; from a ZIP, the episode's file by its name | + token or header |
 | Network files | `/net/<ticket>/f`, `cues`, `dts` | A Digest, SMB or DLNA folder's file, for the player; an MKV's second subtitle's text; how its DTS conversion goes | its ticket |
 | USB backup | `/bak/write` (a POST), `/bak/read` | The backup or logs saved to a drive; the backup read back | + token, header or the guide ticket |
 | Downloads | `/fsdl/add`, `list`, `cancel`, `clear`, `space` | Downloads to a USB drive, and a drive's free space | + token or header |
@@ -1161,7 +1162,7 @@ the `[dts]` log lines after `n`).
   frame in the block where its last sample is (fixed lacing for two), its time its first
   sample's less the encoder's 256-sample delay; the blocks between: Void. **AC-3 5.1**
   (`ac351`): a DTS of 3 channels or more is decoded as 5.1 (L C R Ls Rs LFE, AC-3's order; the
-  LFE interpolated as FFmpeg does; a centre surround split into both surrounds) and encoded 3/2
+  LFE interpolated as FFmpeg does; a center surround split into both surrounds) and encoded 3/2
   with LFE (no coupling) at 640, 448 or 384 kb/s, the most that fits: 448 for a 1536 kb/s DTS
   and a DTS-HD MA's 1509 kb/s core (1792 bytes in ~2012). A 768 kb/s DTS has no room for a 5.1
   frame: stereo AC-3 then (`why51` in the state and the log). It costs about twice the CPU of

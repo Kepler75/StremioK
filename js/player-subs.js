@@ -54,7 +54,7 @@
         _subGen++; stopSubLoad(); _ticked = false;
         _subTracks = []; _cues = null; _subOn = false; _subLabel = ''; _subTrackUrl = '';
         _subDelay = 0; _subTrackId = null; _embSub = null; _embLang = ''; _embWant = null;
-        _embDelay = 0; _embQueue = []; _embNudge = null;
+        _embDelay = 0; _embQueue = []; _embNudge = null; _rw = null; _rwShown = false;
         if (_embTimer) { clearTimeout(_embTimer); _embTimer = null; }
         S.subsEl.className = 'hidden'; U.clear(S.subsEl);
         secondOff();
@@ -522,8 +522,12 @@
     function renderSubs() {
         if (_embQueue.length) { flushEmbQueue(); }
         renderSecond();
-        if (!_subOn || !_cues) { return; }
-        var t = S.cur - _subDelay;   // timing adjustment: + shows later, − earlier
+        var list = _cues, t = S.cur - _subDelay;   // timing adjustment: + shows later, − earlier
+        if (!_subOn || !_cues) {
+            if (!rewindOn()) { if (_rwShown) { _rwShown = false; if (_embSub == null) { S.subsEl.className = 'hidden'; } } return; }
+            list = _rw.cues; t = S.cur; _rwShown = true;   // (after a jump back: see subsOnJump)
+        }
+        if (list !== _cueList) { _cueList = list; _cueIdx = 0; _cueT = 0; }
         var show = [], key = '';
         // Skip the prefix of cues that already ended (they can't show again unless we go
         // back in time, which resets the index), then scan as before. Same cues as a full
@@ -531,17 +535,17 @@
         // (A long cue keeps the index at it: those after it that ended are passed over below.)
         if (t < _cueT) { _cueIdx = 0; }
         _cueT = t;
-        while (_cueIdx < _cues.length && _cues[_cueIdx].end < t) { _cueIdx++; }
-        for (var i = _cueIdx; i < _cues.length && show.length < SHOW_MAX; i++) {
-            if (_cues[i].start > t) { break; }
-            if (t <= _cues[i].end) { show.push(_cues[i]); key += i + ','; }
+        while (_cueIdx < list.length && list[_cueIdx].end < t) { _cueIdx++; }
+        for (var i = _cueIdx; i < list.length && show.length < SHOW_MAX; i++) {
+            if (list[i].start > t) { break; }
+            if (t <= list[i].end) { show.push(list[i]); key += i + ','; }
         }
         if (show.length) {
             S.subsEl.className = '';
             var span = S.subsEl.firstChild;
             if (!span) { span = document.createElement('span'); S.subsEl.appendChild(span); styleSpan(span); }
             key += P.subCfgVersion ? P.subCfgVersion() : '';
-            if (span.__cues !== key || span.__list !== _cues) { drawCues(span, show); span.__cues = key; span.__list = _cues; }   // (drawn again only when what shows changes)
+            if (span.__cues !== key || span.__list !== list) { drawCues(span, show); span.__cues = key; span.__list = list; }   // (drawn again only when what shows changes)
         } else {
             S.subsEl.className = 'hidden';
         }
@@ -565,6 +569,38 @@
             });
         });
     }
+
+    // Settings › Subtitles › After a jump back › Show them for that bit (Notflix's idea): watching
+    // without subtitles, a jump back of REWIND_MAX s at most shows an addon track's lines (your
+    // language's, else the first) from where it lands to where it was, then they go again.
+    var REWIND_MAX = 120, _rw = null, _rwShown = false, _cueList = null;   // (_rw: { ctx, url, until, cues })
+    function rewindOn() { return !!(_rw && _rw.cues && _rw.ctx === S.ctx && S.cur < _rw.until && getSubCfg().rewind === 'on'); }
+    function rewindTrack() {
+        var cfg = getSubCfg(), tracks = _subTracks.filter(function (t) { return t.url && U.parseUrl(t.url); });
+        var langs = [cfg.lang, cfg.lang2, typeof I18N !== 'undefined' && I18N.lang ? I18N.lang() : ''].filter(function (l) { return l && l !== 'off' && l !== 'none'; });
+        for (var i = 0; i < langs.length; i++) {
+            var hit = tracks.filter(function (t) { return langMatches(langs[i], t.lang); })[0];
+            if (hit) { return hit; }
+        }
+        return tracks[0] || null;
+    }
+    P.subsOnJump = function (from, to) {
+        if (_rw && _rw.ctx !== S.ctx) { _rw = null; }
+        if (getSubCfg().rewind !== 'on' || _subOn || _embSub != null || !(to < from - 1) || from - to > REWIND_MAX) {
+            if (_rw) { _rw.until = 0; }   // (a jump forward, or subtitles on: over)
+            return;
+        }
+        var track = rewindTrack();
+        if (!track) { return; }
+        var until = Math.max(from, _rw && _rw.url === track.url && _rw.until > to ? _rw.until : 0) + 1;
+        if (_rw && _rw.url === track.url && _rw.cues) { _rw.until = until; return; }
+        var rw = _rw = { ctx: S.ctx, url: track.url, until: until, cues: null };
+        subText(track).then(function (text) {
+            if (_rw !== rw) { return; }
+            var cues = parseCues(text);
+            if (cues.length) { rw.cues = cues; renderSubs(); }
+        }, function () {});
+    };
 
     // Each choice (a track, Off, a built-in one) is a new one: a download still on its way
     // for an earlier choice is dropped when it comes, without a word (_subGen).
@@ -627,11 +663,34 @@
     function oldText(bytes) {
         try { return new TextDecoder(oldCharset(bytes)).decode(bytes); } catch (e) { return null; }
     }
+    // A zipped subtitle file (ZIP or gzip: by its name, or by what came): the TV's browser can't
+    // unpack it, so the service does (/fsunzip), and from a ZIP of a season's files picks this
+    // episode's (its number from the playing title's id, "tt…:season:episode").
+    var ZIPPED_NAME = /\.(zip|gz)([?#]|$)/i;
+    function looksZipped(text) {
+        var t = '' + text;
+        return t.indexOf('PK\u0003\u0004') === 0 || (t.charCodeAt(0) === 0x1f && (t.charCodeAt(1) === 0x8b || t.charCodeAt(1) === 0xFFFD));
+    }
+    function episodeOf(ctx) {
+        var m = ctx && ctx.type === 'series' && /:(\d{1,4}):(\d{1,5})$/.exec(String(ctx.id || ''));
+        return m ? { s: +m[1], e: +m[2] } : null;
+    }
+    function unzipped(track) {
+        if (typeof LocalMedia === 'undefined' || !LocalMedia.askService || !LocalMedia.serviceUrl || !LocalMedia.serviceUrl('')) { return Promise.reject(new Error('no StremioK service here')); }
+        var ep = episodeOf(S.ctx);
+        return LocalMedia.askService('/fsunzip?u=' + encodeURIComponent(track.url) + (ep ? '&s=' + ep.s + '&e=' + ep.e : ''), SUB_FILE_MS + 8000, 6291456).then(function (r) {
+            if (!r || typeof r.text !== 'string') { throw new Error('nothing unpacked'); }
+            U.log('subs', 'A zipped subtitle file unpacked by the service' + (r.name ? ': ' + r.name + (r.files > 1 ? ' (of ' + r.files + ')' : '') : ''));
+            return r.text;
+        });
+    }
     // A subtitle file: from those kept, else downloaded (the same one shared by whoever asks).
     function subText(track, cancel) {
         var kept = subFile(track.url);
         if (kept !== null) { return Promise.resolve(kept); }
+        if (ZIPPED_NAME.test(track.url) && !track.headers) { return unzipped(track).then(function (text) { keepSubFile(track.url, text); return text; }); }
         return U.getText(track.url, SUB_FILE_MS, undefined, cancel || null, false, track.headers || null).then(function (text) {   // (a USB file's: the service's header where there's no token)
+            if (!track.headers && looksZipped(text)) { return unzipped(track); }
             if (('' + text).indexOf('\uFFFD') === -1 || track.headers || typeof TextDecoder === 'undefined' || !U.getBytes) { return text; }
             return U.getBytes(track.url, SUB_FILE_MS).then(function (bytes) {
                 var t2 = bytes && bytes.length ? oldText(bytes) : null;
@@ -1277,7 +1336,7 @@
     }
     P.activeSub = activeSub; P._oldCharset = oldCharset;
     P.subsKey = subsKey;
-    P.fileHints = fileHints; P.parseCues = parseCues; P.drawCues = drawCues; P.loadTrack = loadTrack; P.subsOff = subsOff;
+    P.fileHints = fileHints; P.looksZipped = looksZipped; P.episodeOf = episodeOf; P.parseCues = parseCues; P.drawCues = drawCues; P.loadTrack = loadTrack; P.subsOff = subsOff;
     P.resetSubs = resetSubs; P.closeSubs = closeSubs; P.startSubtitles = startSubtitles;
     P.subsBeforeOpen = subsBeforeOpen; P.subsOnTick = subsOnTick; P.subtitleSummary = subtitleSummary; P.secondSummary = secondSummary;
     P.wantEmbedded = wantEmbedded;

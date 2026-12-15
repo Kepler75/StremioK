@@ -3,9 +3,9 @@
    TV and serves it at /yt?u=<page>; the Player then plays that like any HLS channel
    (autoplay, ● LIVE, quality menu, Back-to-grid). This module works out how StremioK was
    installed, which says where the service runs and who starts it:
-     - 'wgt'       sideloaded .wgt: our own <tizen:service>, port 8099, started from here
+     - 'wgt'       sideloaded .wgt: our own <tizen:service>, port 28099, started from here
      - 'tizenbrew' TizenBrew module: TizenBrew runs the service (package.json serviceFile)
-                   when it launches StremioK, port 8098; we can only wait for it
+                   when it launches StremioK, port 28098; we can only wait for it
      - 'browser'   a desktop browser (development): no service */
 var YTPlay = (function () {
     'use strict';
@@ -19,7 +19,7 @@ var YTPlay = (function () {
         return 'browser';
     }
     var MODE = installMode();
-    var PORT = MODE === 'tizenbrew' ? 8098 : 8099;   // (the service picks the same, see service/index.js)
+    var PORT = MODE === 'tizenbrew' ? 28098 : 28099;   // (the service picks the same, see service/index.js; 8099/8098 before 2.4.26)
     var PROXY = 'http://localhost:' + PORT;
 
     // The playable HLS URL for a YouTube page (served by the service).

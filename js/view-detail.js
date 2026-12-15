@@ -1441,6 +1441,16 @@
             epRefs.push(ref);
         });
         panel.appendChild(listScroll);
+        // DOWN past a season's last episode: the next season's first (Nuvio's idea).
+        var lastEp = listScroll.lastChild, nextSn = ss.filter(function (x) { return x > _d.season; })[0];
+        if (lastEp && nextSn !== undefined && _d.season > 0 && !_d.collection) {
+            lastEp.__goDOWN = function () {
+                _d.season = nextSn; _d._focusSeason = null; _d.target = null; _d._firstEp = true;
+                drawDetail();
+                return false;
+            };
+        }
+        if (_d._firstEp) { _d._firstEp = false; if (listScroll.firstChild) { _d._epFocus = listScroll.firstChild; } }
 
         // Enrich episodes (one request per season each). Rating source priority:
         // OMDb (real IMDb) when its key is set, else TMDB vote_average. Images come from TMDB.

@@ -101,7 +101,9 @@
             skip: skipWords(d.skip),   // lines with one of these aren't shown (none by default: see player-subs' skipLines)
             second: typeof d.second === 'string' && /^[a-z]{2,3}$/.test(d.second) ? d.second : 'off',   // a second subtitle at the top (player-subs; Off by default)
             only: d.only === 'on' ? 'on' : 'off',   // the subtitle menu: only your languages (player-subs' langMenu; Off by default)
-            fileColors: d.fileColors === 'on' ? 'on' : 'off' };   // a file's own colors (ASS, <font color>) instead of yours (player-subs' drawCues; Off by default)
+            fileColors: d.fileColors === 'on' ? 'on' : 'off',   // a file's own colors (ASS, <font color>) instead of yours (player-subs' drawCues; Off by default)
+            bold: d.bold === 'on' ? 'on' : 'off',   // every line in bold (styleSpan; Off by default)
+            rewind: d.rewind === 'on' ? 'on' : 'off' };   // watching without subtitles, a jump back shows them for that bit (player-subs' rewindSubs; Off by default)
     }
     // Settings › Subtitles › Skip lines with: words (or bits, ".srt"), capitals or not; at most 20.
     function skipWords(x) {
@@ -153,6 +155,7 @@
         span.style.color = pick3(SUB_COLORS, cfg.color)[2];
         span.style.background = pick3(SUB_BGS, cfg.bg)[2];
         span.style.textShadow = pick3(SUB_EDGES, cfg.edge)[2];
+        span.style.fontWeight = cfg.bold === 'on' ? 'bold' : '';
         if (span.parentNode) { span.parentNode.style.bottom = Math.max(subsPosPx(), (P.S && P.S.subsLift) || 0) + 'px'; }   // (raised over the progress bar: core's liftSubs)
     }
     function subsPosPx() { return pick3(SUB_POSITIONS, getSubCfg().pos)[2] / U.zoom(); }

@@ -12,6 +12,7 @@
     "css",
     "js",
     "service",
+    "!service/vendor/src",
     "icon.png",
     "config.xml",
     "README.md",

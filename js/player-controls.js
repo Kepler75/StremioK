@@ -655,7 +655,10 @@
     function epsKey(action) {
         var e = _eps, sn = epsSeason(), n = sn ? sn.eps.length : 0;
         if (action === 'LEFT' || action === 'RIGHT') {
-            if (n) { e.idx = wrap(e.idx + (action === 'LEFT' ? -1 : 1), n); renderEpisodes(); }
+            var to = e.idx + (action === 'LEFT' ? -1 : 1);
+            if (n && to >= n && e.s + 1 < e.seasons.length) { e.s++; e.idx = 0; drawEpisodes(); }   // (past a season's last: the next season's first, Nuvio's idea)
+            else if (n && to < 0 && e.s > 0) { e.s--; e.idx = Math.max(0, epsSeason().eps.length - 1); drawEpisodes(); }   // (and back)
+            else if (n) { e.idx = wrap(to, n); renderEpisodes(); }
             showOSD(true);
             return;
         }

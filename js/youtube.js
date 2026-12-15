@@ -170,7 +170,7 @@ var YouTube = (function () {
     }
 
     // ----- asking the service -----
-    function proxy() { return 'http://localhost:' + ((typeof YTPlay !== 'undefined' && YTPlay.port) || 8099); }
+    function proxy() { return 'http://localhost:' + ((typeof YTPlay !== 'undefined' && YTPlay.port) || 28099); }
     function ask(params) {
         var q = Object.keys(params).filter(function (k) { return params[k] !== undefined && params[k] !== ''; })
             .map(function (k) { return k + '=' + encodeURIComponent(params[k]); }).join('&');

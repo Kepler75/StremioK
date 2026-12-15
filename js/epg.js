@@ -528,6 +528,50 @@ var EPG = (function () {
         });
     }
 
+    // Settings › IPTV › Channel list › Channels with no TV guide › Hide (AquaPlay's idea): your
+    // playlists' channels that their read guide doesn't have, { id: true }, worked out (as
+    // matchReport does, BATCH channels a question) once each time the guides change; null until
+    // then. A channel whose playlist has no guide, or whose guide is still being read, or that
+    // couldn't be looked up, isn't in it (shown). Told when known: onUnguided.
+    var _ung = { gen: -1, map: null, busy: false }, _ungFns = [];
+    function onUnguided(fn) { _ungFns.push(fn); }
+    function unguided() {
+        if (_ung.gen === _gen) { return _ung.map; }
+        if (_ung.busy || !available() || typeof IPTV === 'undefined' || !IPTV.channels) { return null; }
+        var gen = _gen, byGuide = {}, jobs = [], miss = {}, t = nowSec();
+        _ung.busy = true;
+        IPTV.channels().forEach(function (c) {
+            if (c.guideOnly) { return; }
+            var url = guideOf(c);
+            if (url) { (byGuide[url] = byGuide[url] || []).push(c); }
+        });
+        Object.keys(byGuide).forEach(function (url) {
+            var list = byGuide[url];
+            for (var i = 0; i < list.length; i += BATCH) {
+                jobs.push((function (chans) {
+                    var keys = [];
+                    chans.forEach(function (c) { keys.push.apply(keys, keysOf(c)); });
+                    return YTPlay.epgGet(url, keys, t - 60, t + 60, 1, true).then(function (r) {
+                        if (!r || typeof r !== 'object' || r._unread) { return; }
+                        var ids = r._ids || {}, open = {};
+                        ((r._amb || []).concat(r._cut || [])).forEach(function (k) { open[k] = 1; });
+                        chans.forEach(function (c) {
+                            var ks = keysOf(c);
+                            if (!ks.some(function (k) { return ids[k] || open[k]; })) { miss[c.id] = true; }
+                        });
+                    }, function () {});
+                })(list.slice(i, i + BATCH)));
+            }
+        });
+        Promise.all(jobs).then(function () {
+            _ung.busy = false;
+            if (gen !== _gen) { unguided(); return; }   // (the guides changed meanwhile: again)
+            _ung.gen = gen; _ung.map = miss;
+            _ungFns.forEach(function (fn) { try { fn(); } catch (e) {} });
+        });
+        return null;
+    }
+
     // 20:30, or with the day when it isn't today (Tue 01:00).
     function two(n) { return (n < 10 ? '0' : '') + n; }
     function hhmm(sec) { var d = U.localDate(sec * 1000); return two(d.getHours()) + ':' + two(d.getMinutes()); }
@@ -560,6 +604,7 @@ var EPG = (function () {
         setAddonChannels: setAddonChannels, addonCount: addonCount, knows: knows,
         looseNames: looseNames, setLooseNames: setLooseNames, matchReport: matchReport, extraGuides: extraGuides, setExtraGuides: setExtraGuides, extraCatalog: extraCatalog, withExtras: withExtras, EXTRAS_MAX: EXTRAS_MAX,
         key: key, guideKeys: guideKeys, keysOf: keysOf, countryOf: countryOf, bitsFor: bitsFor, guideUrl: guideUrl, available: available, start: start, reset: reset, reprogram: reprogram, status: status,
+        unguided: unguided, onUnguided: onUnguided,
         want: want, now: now, schedule: schedule, hasGuide: hasGuide, logo: logo, hasAny: hasAny, guided: guided, range: range, onChange: onChange, hhmm: hhmm, dayTime: dayTime
     };
 })();

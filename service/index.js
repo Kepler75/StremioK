@@ -70,6 +70,9 @@
  *                       (the app's own listing fails a whole folder over one it can't read)
  *   /fswalk?path=<dir> -> JSON { files: [{ p, size }], dirs, truncated }: the video and
  *                       subtitle files under a USB folder (relative paths; hidden ones left out)
+ *   /fsunzip?u=<link>[&s=<season>&e=<episode>] -> JSON { name, text, files }: an addon's
+ *                       subtitle file that comes zipped (ZIP or gzip) downloaded and unpacked; from
+ *                       a ZIP with several, the episode's (s, e), else the first (see subUnzip)
  *   /fssub?path=<file> -> a subtitle file next to a video, as UTF-8 text (SRT / WebVTT as they
  *                       are; ASS / SSA as SRT; Windows-1252 and UTF-16 files converted)
  *   /fshash?path=<file> -> JSON { size, hash }: a video's OpenSubtitles hash (its size and the
@@ -85,9 +88,9 @@
  *                       audio languages, the end screen and cards, the video, its chapters
  *
  * Runs two ways, from this one file:
- *   - the sideloaded .wgt: a bundled <tizen:service> (config.xml), on 127.0.0.1:8099
+ *   - the sideloaded .wgt: a bundled <tizen:service> (config.xml), on 127.0.0.1:28099
  *   - TizenBrew: package.json "serviceFile" — TizenBrew downloads this file and runs it
- *     inside its own Node service (a vm sandbox, no __filename), on 127.0.0.1:8098.
+ *     inside its own Node service (a vm sandbox, no __filename), on 127.0.0.1:28098.
  *     Separate ports, so with both installed each app talks to its own copy.
  * Under TizenBrew an uncaught error would take down TizenBrew's service too, so every
  * request and callback here is fenced: a failure ends that one request, nothing more.
@@ -105,7 +108,7 @@ var urllib = require('url');
 var StringDecoder = require('string_decoder').StringDecoder;
 
 var UNDER_TIZENBREW = typeof __filename === 'undefined';   // TizenBrew's sandbox has no module paths
-var PORT = UNDER_TIZENBREW ? 8098 : 8099;
+var PORT = UNDER_TIZENBREW ? 28098 : 28099;   // (8099/8098 before 2.4.26: Vetro, another TV app, listens on 8099 by default, #52)
 var TIMEOUT_MS = 15000;              // any single upstream request
 var MAX_BODY = 8 * 1024 * 1024;      // a YouTube page is ~1-2 MB; anything far bigger is wrong
 var CACHE_MAX = 50;                  // resolved pages kept
@@ -2682,6 +2685,112 @@ function fsDelete(p, sides, cb) {
     });
 }
 
+// ---- zipped subtitle files ----
+// Some subtitle addons hand out their files zipped (a ZIP, sometimes a whole season's; or gzip,
+// as OpenSubtitles' old links): the TV's browser can't unpack them, so StremioK asks here
+// (/fsunzip). The file is downloaded (SUBZIP_MAX at most, from anywhere but the TV itself),
+// unpacked (SUBZIP_TEXT_MAX at most) and decoded as /fssub's files are (decodeText). From a ZIP
+// with several subtitle files: the one named for the episode (S01E03, 1x03, E03), else the first.
+var SUBZIP_MAX = 8 * 1024 * 1024, SUBZIP_TEXT_MAX = 4 * 1024 * 1024, SUBZIP_MS = 25000;
+var SUBZIP_EXT = /\.(srt|ass|ssa|vtt|sub|smi|sami|txt|mpl|tmp)$/i;
+function subZipGet(u, cb) {
+    cb = once(cb);
+    var hops = 0, r = null, gone = false;
+    var timer = setTimeout(function () { stop(); cb(upError('timed out', 504)); }, SUBZIP_MS);
+    function stop() { gone = true; clearTimeout(timer); try { if (r) { r.abort(); } } catch (e) {} }
+    function fail(e) { stop(); cb(e); }
+    function get(url) {
+        var pu;
+        try { pu = urllib.parse(url); } catch (e) { fail(upError('not a link', 400)); return; }
+        if ((pu.protocol !== 'http:' && pu.protocol !== 'https:') || !dlHostOk(pu.hostname)) { fail(upError('a link it can\'t follow', 400)); return; }
+        var opts = { hostname: pu.hostname, port: pu.port, path: pu.path, headers: { 'User-Agent': TV_UA, 'Accept': '*/*' } };
+        if (pu.protocol === 'https:' && caList().length) { opts.ca = caList(); }
+        try {
+            r = (pu.protocol === 'https:' ? https : http).get(opts, function (resp) {
+                var sc = resp.statusCode;
+                if (sc >= 300 && sc < 400 && resp.headers.location && hops < 5) {
+                    resp.resume(); hops++;
+                    if (!gone) { get(urllib.resolve(url, resp.headers.location)); }
+                    return;
+                }
+                if (sc !== 200) { resp.resume(); fail(upError('HTTP ' + sc, 502)); return; }
+                var chunks = [], size = 0;
+                resp.on('data', function (c) {
+                    if (gone) { return; }
+                    size += c.length;
+                    if (size > SUBZIP_MAX) { fail(upError('too large', 502)); return; }
+                    chunks.push(c);
+                });
+                resp.on('end', function () {
+                    if (gone) { return; }
+                    clearTimeout(timer);
+                    decompress(Buffer.concat(chunks, size), resp.headers['content-encoding'], cb);
+                });
+                resp.on('error', fail);
+            });
+            r.on('error', fail);
+            guardSelf(r, function () { fail(upError('a link to the TV itself', 400)); });
+        } catch (e) { fail(e); }
+    }
+    get(u);
+    return stop;
+}
+// A ZIP's files: { name, method, csize, size, at (where its data starts) }, from its central
+// directory (found from the end); [] when it isn't one.
+function zipEntries(buf) {
+    var end = -1;
+    for (var i = buf.length - 22; i >= 0 && i >= buf.length - 65557; i--) {
+        if (buf.readUInt32LE(i) === 0x06054b50) { end = i; break; }
+    }
+    if (end === -1) { return []; }
+    var count = buf.readUInt16LE(end + 10), pos = buf.readUInt32LE(end + 16), out = [];
+    for (var k = 0; k < count && k < 2000 && pos + 46 <= buf.length; k++) {
+        if (buf.readUInt32LE(pos) !== 0x02014b50) { break; }
+        var flags = buf.readUInt16LE(pos + 8), method = buf.readUInt16LE(pos + 10), csize = buf.readUInt32LE(pos + 20), size = buf.readUInt32LE(pos + 24);
+        var nlen = buf.readUInt16LE(pos + 28), xlen = buf.readUInt16LE(pos + 30), clen = buf.readUInt16LE(pos + 32), local = buf.readUInt32LE(pos + 42);
+        var name = buf.slice(pos + 46, pos + 46 + nlen).toString((flags & 0x800) ? 'utf8' : 'binary');
+        pos += 46 + nlen + xlen + clen;
+        if (local + 30 > buf.length || buf.readUInt32LE(local) !== 0x04034b50) { continue; }
+        var at = local + 30 + buf.readUInt16LE(local + 26) + buf.readUInt16LE(local + 28);
+        if (!(flags & 1) && at + csize <= buf.length) { out.push({ name: name, method: method, csize: csize, size: size, at: at }); }   // (encrypted ones left out)
+    }
+    return out;
+}
+// Which of a ZIP's subtitle files: the episode's when s and e are given and one is named for it.
+function zipPick(subs, s, e) {
+    if (!subs.length) { return null; }
+    if (e > 0) {
+        var se = new RegExp('(^|[^0-9])(s0*' + s + '[ ._-]*e0*' + e + '|0*' + s + 'x0*' + e + ')(?![0-9])', 'i');
+        var only = new RegExp('(^|[^a-z0-9])(e|ep|episode)[ ._-]*0*' + e + '(?![0-9])', 'i');
+        var hit = (s > 0 ? subs.filter(function (z) { return se.test(z.name); })[0] : null) || subs.filter(function (z) { return only.test(z.name); })[0];
+        if (hit) { return hit; }
+    }
+    return subs[0];
+}
+function subUnzip(u, s, e, cb) {
+    cb = once(cb);
+    return subZipGet(u, function (err, buf) {
+        if (err) { cb(err); return; }
+        function done(name, b, files) {
+            if (b.length > SUBZIP_TEXT_MAX) { cb(upError('too large', 502)); return; }
+            cb(null, { name: name, text: decodeText(b), files: files });
+        }
+        if (buf.length > 2 && buf[0] === 0x1f && buf[1] === 0x8b) {   // (gzip)
+            decompress(buf, 'gzip', function (ge, out) { if (ge) { cb(upError('couldn\'t unpack it', 502)); return; } done('', out, 1); });
+            return;
+        }
+        if (!(buf.length > 4 && buf.readUInt32LE(0) === 0x04034b50)) { done('', buf, 1); return; }   // (not packed after all: as it is)
+        var subs = zipEntries(buf).filter(function (z) { return SUBZIP_EXT.test(z.name) && !/(^|\/)(__MACOSX|\.)/.test(z.name) && z.size <= SUBZIP_TEXT_MAX; });
+        subs.sort(function (a, b) { return a.name < b.name ? -1 : a.name > b.name ? 1 : 0; });
+        var z = zipPick(subs, s, e);
+        if (!z) { cb(upError('no subtitle file in it', 404)); return; }
+        var data = buf.slice(z.at, z.at + z.csize);
+        if (z.method === 0) { done(z.name, data, subs.length); return; }
+        if (z.method !== 8) { cb(upError('packed in a way it can\'t unpack', 502)); return; }
+        decompress(data, 'deflate', function (de, out) { if (de) { cb(upError('couldn\'t unpack it', 502)); return; } done(z.name, out, subs.length); }, true);
+    });
+}
+
 // ---- HTTP ----
 function send(res, code, type, body) {
     try {
@@ -2843,6 +2952,18 @@ function handle(req, res) {
             var whyDl = fsAllowed(req, parts[1]);
             if (whyDl) { send(res, 403, 'text/plain', 'not allowed (' + whyDl + ')'); return; }
             dlControl(path, parts[1], res);
+            return;
+        }
+        if (path === '/fsunzip') {   // (a zipped subtitle file: see subUnzip)
+            var whyZ = fsAllowed(req, parts[1]);
+            if (whyZ) { send(res, 403, 'text/plain', 'not allowed (' + whyZ + ')'); return; }
+            var zq = {};
+            (parts[1] || '').split('&').forEach(function (kv) { var i = kv.indexOf('='); if (i > 0) { try { zq[kv.slice(0, i)] = decodeURIComponent(kv.slice(i + 1)); } catch (e) {} } });
+            var zStop = subUnzip(String(zq.u || ''), +zq.s || 0, +zq.e || 0, function (err, r) {
+                if (err) { send(res, err.status || 502, 'text/plain', 'failed: ' + (err.message || 'unknown')); return; }
+                send(res, 200, 'application/json', JSON.stringify(r));
+            });
+            res.on('close', function () { if (!res.finished) { zStop(); } });
             return;
         }
         if (isFs) {

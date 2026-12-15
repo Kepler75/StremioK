@@ -1110,7 +1110,8 @@ var IPTV = (function () {
     }
     function tidyCfg() {
         var t = U.store.get(TIDY_KEY, null) || {};
-        return { merge: t.merge === 'best' ? 'best' : (t.merge === 'all' || t.merge === true) ? 'all' : 'off', countries: listOf(t.countries, TIDY_COUNTRIES_MAX, true), hide: listOf(t.hide, TIDY_WORDS_MAX), sort: t.sort === 'az' ? 'az' : 'list' };
+        return { merge: t.merge === 'best' ? 'best' : (t.merge === 'all' || t.merge === true) ? 'all' : 'off', countries: listOf(t.countries, TIDY_COUNTRIES_MAX, true), hide: listOf(t.hide, TIDY_WORDS_MAX), sort: t.sort === 'az' ? 'az' : 'list',
+            noGuide: t.noGuide === 'hide' ? 'hide' : 'show' };   // (channels their guide doesn't have: shownOrder)
     }
     function setTidy(patch) {   // (the channels made again from what's read: reset, then load)
         var t = tidyCfg();
@@ -1118,16 +1119,22 @@ var IPTV = (function () {
         if (patch.countries !== undefined) { t.countries = listOf(patch.countries, TIDY_COUNTRIES_MAX, true); }
         if (patch.hide !== undefined) { t.hide = listOf(patch.hide, TIDY_WORDS_MAX); }
         if (patch.sort !== undefined) { t.sort = patch.sort === 'az' ? 'az' : 'list'; }
-        if (t.merge === 'off' && !t.countries.length && !t.hide.length && t.sort === 'list') { U.store.remove(TIDY_KEY); } else { U.store.set(TIDY_KEY, t); }
-        // (Sort channels only: how they're shown, nothing to read again)
-        if (Object.keys(patch).some(function (k) { return k !== 'sort'; })) { reset(); }
+        if (patch.noGuide !== undefined) { t.noGuide = patch.noGuide === 'hide' ? 'hide' : 'show'; }
+        if (t.merge === 'off' && !t.countries.length && !t.hide.length && t.sort === 'list' && t.noGuide === 'show') { U.store.remove(TIDY_KEY); } else { U.store.set(TIDY_KEY, t); }
+        // (Sort channels, Channels with no TV guide: how they're shown, nothing to read again)
+        if (Object.keys(patch).some(function (k) { return k !== 'sort' && k !== 'noGuide'; })) { reset(); }
         return tidyCfg();
     }
     // Sort channels (#47): a group's channels as the playlist has them, or A–Z by name (its country
     // and quality words aside: "UK | BBC One HD" as "BBC One"). Only where they're shown: a
     // channel's number (the number keys) stays the playlist's.
     function shownOrder(list) {
-        if (tidyCfg().sort !== 'az') { return list; }
+        var cfg = tidyCfg();
+        if (cfg.noGuide === 'hide' && typeof EPG !== 'undefined' && EPG.unguided) {   // (Channels with no TV guide › Hide: once known, EPG.unguided)
+            var miss = EPG.unguided();
+            if (miss) { list = list.filter(function (c) { return !miss[c.id]; }); }
+        }
+        if (cfg.sort !== 'az') { return list; }
         var key = function (c) { return (plainName(c.name) || String(c.name || '')).toLowerCase(); };
         return list.map(function (c, i) { return { c: c, k: key(c), i: i }; })
             .sort(function (a, b) { return a.k < b.k ? -1 : a.k > b.k ? 1 : a.i - b.i; }).map(function (x) { return x.c; });
@@ -1266,6 +1273,11 @@ var IPTV = (function () {
     var EVERY_KEY = 'stremiok.iptv.every', EVERY = [0, 1, 3, 6, 12];
     function refreshEvery() { var h = +U.store.get(EVERY_KEY, 0); return EVERY.indexOf(h) !== -1 ? h : 0; }
     function setRefreshEvery(h) { h = +h; U.store.set(EVERY_KEY, EVERY.indexOf(h) !== -1 ? h : 0); }
+    // When a catch-up recording ends (Settings › Content › IPTV): 'back' to where it was picked (as
+    // before), or 'live': its channel, live (view-core's playCatchup).
+    var CUEND_KEY = 'stremiok.iptv.cuend';
+    function cuEnd() { return U.store.get(CUEND_KEY, '') === 'live' ? 'live' : 'back'; }
+    function setCuEnd(v) { if (v === 'live') { U.store.set(CUEND_KEY, 'live'); } else { U.store.remove(CUEND_KEY); } }
     // When the playlists switched on were last downloaded: the oldest of them (a saved copy's own
     // date), 0 when one never was.
     function readAt() {
@@ -1542,7 +1554,7 @@ var IPTV = (function () {
         macOf: macOf, stbUa: STB_UA, stalkerPortal: stalkerPortal, stalkerCheck: stalkerCheck, addStalker: addStalker, isStalker: isStalker, stalkerAll: stalkerAll, setStalkerAll: setStalkerAll, stalkerGroups: stalkerGroups, setStalkerGroups: setStalkerGroups,
         canGroup: canGroup, playlistGroups: playlistGroups, setPlaylistGroups: setStalkerGroups, liveOnly: liveOnly, setLiveOnly: setLiveOnly,
         xtreamParts: xtreamParts, xtreamUrl: xtreamUrl, xtreamCheck: xtreamCheck, addXtream: addXtream, xtreamFormat: xtreamFormat, setXtreamFormat: setXtreamFormat,
-        catchupStream: catchupStream, catchupDays: catchupDays, hasCatchup: hasCatchup, catchupTz: catchupTz, setCatchupTz: setCatchupTz, guideShift: guideShift, setGuideShift: setGuideShift, channelByNumber: channelByNumber, rowOf: rowOf, oneConn: oneConn, setOneConn: setOneConn, channelPlaylist: channelPlaylist,
+        catchupStream: catchupStream, cuEnd: cuEnd, setCuEnd: setCuEnd, catchupDays: catchupDays, hasCatchup: hasCatchup, catchupTz: catchupTz, setCatchupTz: setCatchupTz, guideShift: guideShift, setGuideShift: setGuideShift, channelByNumber: channelByNumber, rowOf: rowOf, oneConn: oneConn, setOneConn: setOneConn, channelPlaylist: channelPlaylist,
         isFavorite: isFavorite, setFavorite: setFavorite, favPlace: favPlace, moveFavorite: moveFavorite, liveFavMetas: liveFavMetas, hiddenLive: hiddenLive, noteRecent: noteRecent, noteMeasured: noteMeasured, tidyCfg: tidyCfg, setTidy: setTidy, HIDE_SUGGESTED: HIDE_SUGGESTED, countryOf: countryOf, plainName: plainName, refreshEvery: refreshEvery, setRefreshEvery: setRefreshEvery, readAt: readAt,
         sizeMb: sizeMb, setSizeMb: setSizeMb, maxChannels: maxChannels, SIZES: SIZES,
         owns: owns, channels: function () { return _cache ? _cache.channels : []; }, channel: function (id) { return _cache ? _cache.byId[id] || null : null; }, isEnabled: isEnabled, reset: reset, status: status,

@@ -1375,8 +1375,10 @@ var PlayerParts = {};
         }
         // reaching the end counts as watched + advances the series queue
         if (S.ctx) { handleCredits(true); }
+        var after = S.ctx && typeof S.ctx.afterEnd === 'function' ? S.ctx.afterEnd : null;   // (a catch-up recording: its channel live, view-core's playCatchup)
         saveProgress();
         exit();
+        if (after) { setTimeout(function () { try { after(); } catch (e) {} }, 0); }
     }
 
     // Load the next episode's sources shortly before the credits (or the last 8%), so
@@ -1665,6 +1667,7 @@ var PlayerParts = {};
         // keep a small margin from the very end (seeking to EOF can error)
         var maxT = S.dur ? Math.max(0, S.dur - 2) : 1e9;
         var target = Math.max(0, Math.min(maxT, sec));
+        if (P.subsOnJump) { P.subsOnJump(S.cur, target); }   // (After a jump back: player-subs)
         S.cur = target; _jumpBack = null;   // (a jump you asked for: not taken back)
         _asked = { to: target, at: Date.now() };
         renderOSD();
@@ -2069,7 +2072,7 @@ var PlayerParts = {};
         var mi0 = _miSeen.get(job.key);
         if (mi0) { if (!S.mi && S.ctx === ctx) { fileInfoIn(ctx, mi0); } go(mi0); return; }
         job.ask(look).then(function (m) { if (m && typeof m === 'object' && m.container) { _miSeen.set(job.key, m); if (!S.mi && S.ctx === ctx) { fileInfoIn(ctx, m); } go(m); } else { go(null); } }, function () { go(null); });
-        setTimeout(function () { look.cancel(); go(S.mi || null); }, BLANK_ASK_MS);
+        setTimeout(function () { look.cancel(); go(S.mi || null); }, blankAskMs());
     }
     // The file opened again where it is, its audio track fi (the file's, from 0) converted.
     function dtsStart(ctx, token, mode, fi, net) {
