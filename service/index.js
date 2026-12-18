@@ -4024,6 +4024,7 @@ function blankPlan(s, cb) {
             children(b, d, d + z, function (cid, cst, cd, cz) { if (cid === 0xD7) { no = ebmlUint(b, cd, cz); } else if (cid === 0x83) { type = ebmlUint(b, cd, cz); } });
             if (type === 2) {
                 piece.aud = auds++; if (no) { plan.audioNo[no] = 1; }
+                if (no && s.drop && s.drop.indexOf(piece.aud) !== -1) { plan.blank[no] = 1; piece.blank = true; plan.blanked++; return; }   // (left out: its entry, blocks and Cues made Void, #53)
                 if (s.dts) { var ti = dtsTrackInfo(b, d, z); if (/^A_DTS/.test(ti.codec) && ti.no) { dtsSeen.push({ piece: piece, info: ti }); } }
                 return;
             }
@@ -4369,7 +4370,7 @@ var DTS_AC3_RATES = { 48000: 1, 44100: 1, 32000: 1 }, DTS_AC3_KBPS = [192, 160, 
 var DTS_AC3_ALL = [32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 384, 448, 512, 576, 640];
 var DTS_AC3_W44 = [69, 87, 104, 121, 139, 174, 208, 243, 278, 348, 417, 487, 557, 696, 835, 975, 1114, 1253, 1393];
 function dtsAc3Bytes(rate, kbps) { var i = DTS_AC3_ALL.indexOf(kbps); return i < 0 ? 0 : rate === 48000 ? kbps * 4 : rate === 32000 ? kbps * 6 : DTS_AC3_W44[i] * 2; }
-var DTS_LOG_MAX = 400, DTS_REPORT_MS = 30000, DTS_SLOW = 1.2, DTS_SLOW_AFTER_S = 20, DTS_PROBE = 1048576, DTS_POOL = 3, DTS_IDLE_MS = 3000;
+var DTS_LOG_MAX = 400, DTS_REPORT_MS = 30000, DTS_SLOW = 1.2, DTS_SLOW_AFTER_S = 20, DTS_PROBE = 1048576, DTS_PROBE_MAX = 16777216, DTS_POOL = 3, DTS_IDLE_MS = 3000;
 var _dtsEngine = null, _dtsLines = [], _dtsSeq = 0, _dtsPool = [];
 function dtsLog(text) {
     log('[dts] ' + text);
@@ -4556,17 +4557,28 @@ function dtsHeader(b, o) {
 var DTS_SYNC_OTHER = { 0xFE7F0180: '16-bit little-endian', 0x1FFFE800: '14-bit big-endian', 0xFF1F00E8: '14-bit little-endian', 0x64582025: 'a DTS-HD stream without a core (DTS Express / lossless only)' };
 // The first DTS blocks of the file (DTS_PROBE bytes from the first cluster): what to make of the
 // track, the plan's dts: { no, mode, inRate, outRate, kbps, ac3Bytes, spf, frames, budget, ... }; cb(err).
+// Read DTS_PROBE at a time, on from where a window stopped: a 4K video's first frames can be over
+// 1 MB before any sound (#53) — a block of another track past a window's end is stepped over unread.
 function dtsProbe(r, plan, dd, cb) {
-    r.get(plan.firstCluster, DTS_PROBE, function (e, b) {
-        if (e) { cb(new Error('the first cluster couldn\'t be read: ' + e.message)); return; }
-        var found = [], why = '', tc = 0;
+    var found = [], why = '', tc = 0, read = 0;
+    (function windowAt(at) {
+    r.get(at, DTS_PROBE, function (e, b) {
+        if (e) { cb(new Error((read ? 'the clusters' : 'the first cluster') + ' couldn\'t be read: ' + e.message)); return; }
+        var resume = -1;
+        read += DTS_PROBE;
         (function walk(o, end, depth) {
             for (var n = 0; o < end && n < 100000 && found.length < 12 && !why; n++) {
                 var id = ebmlId(b, o), sz = id && ebmlSize(b, o + id.n);
-                if (!id || !sz) { return; }
+                if (!id || !sz) { if (b.length >= DTS_PROBE) { resume = at + o; } return; }
                 var d = o + id.n + sz.n, z = sz.v < 0 ? end - d : sz.v;
-                if (id.v === MKV_IDS.CLUSTER) { if (depth === 0) { walk(d, Math.min(end, d + z), 1); } o = d + z; continue; }
-                if (d + z > end) { return; }
+                if (id.v === MKV_IDS.CLUSTER) { if (depth === 0) { walk(d, Math.min(end, d + z), 1); if (resume >= 0 || why || found.length >= 12) { return; } } o = d + z; continue; }
+                if (d + z > end) {
+                    if (b.length < DTS_PROBE) { return; }   // (the file's end)
+                    // (cut by the window: a block not the DTS track's is stepped over; anything else read again whole)
+                    var bt = (id.v === 0xA3 && d < b.length) ? ebmlSize(b, d) : null;
+                    resume = at + ((bt && bt.v !== dd.no) ? d + z : o);
+                    return;
+                }
                 if (id.v === 0xE7) { tc = ebmlUint(b, d, z); }
                 else if (id.v === 0xA3 || id.v === 0xA0) {
                     var bs = d, be = d + z;
@@ -4587,7 +4599,12 @@ function dtsProbe(r, plan, dd, cb) {
             }
         })(0, b.length, 0);
         if (why) { cb(new Error(why)); return; }
-        if (!found.length) { cb(new Error('no DTS block in the first ' + Math.round(DTS_PROBE / 1048576) + ' MB of the clusters')); return; }
+        if (found.length < 12 && resume > at && read < DTS_PROBE_MAX) { windowAt(resume); return; }
+        if (!found.length) { cb(new Error('no DTS block in the first ' + Math.round(read / 1048576) + ' MB of the clusters')); return; }
+        probed();
+    });
+    })(plan.firstCluster);
+    function probed() {
         var h = found[0].h, f = found[0].frames, strip = dd.strip ? dd.strip.length : 0;
         if (!h.rate || h.npcm < 256) { cb(new Error('a DTS core it can\'t decode (' + h.rate + ' Hz, ' + h.npcm + ' samples a frame)')); return; }
         // (the room a block always has: its core frames — a DTS-HD frame's extension can be small)
@@ -4627,7 +4644,7 @@ function dtsProbe(r, plan, dd, cb) {
             if (!dd.kbps) { cb(new Error('no AC-3 frame fits in a block of ' + budget + ' bytes')); return; }
         }
         cb(null);
-    });
+    }
 }
 // One request's converter (a jump: a new one): its block(b, idv, hdr, size, clusterTc) rewrites a
 // DTS block in b[0 .. hdr + size) in place. null: the decoder isn't there.
@@ -6464,15 +6481,16 @@ function netKey(kind, f) { return kind + '\n' + crypto.createHash('sha256').upda
 // as the player's ranges pass (smbFileRelay with a tap), asked for at /net/<ticket>/cues?p=…&sub2=n.
 // One per file and track, NET_CUES_MAX kept, dropped after LIVE_FILM_IDLE_MS unused.
 var NET_CUES_MAX = 8, _netCues = {};
-function netCueSession(tid, t, rel, sub2, aud, dts, dtsTrack) {
-    aud = aud || []; dts = dts || ''; dtsTrack = dtsTrack >= 0 ? dtsTrack : -1;
-    var now = Date.now(), key = 'c:' + tid + '\n' + rel + '\n' + sub2 + '\n' + aud.join(',') + (dts ? '\n' + dts + dtsTrack : ''), ids = Object.keys(_netCues);
+// drop: audio tracks left out (by place among them): a PCM track the TV refuses the file for, #53.
+function netCueSession(tid, t, rel, sub2, aud, dts, dtsTrack, drop) {
+    aud = aud || []; dts = dts || ''; dtsTrack = dtsTrack >= 0 ? dtsTrack : -1; drop = drop || [];
+    var now = Date.now(), key = 'c:' + tid + '\n' + rel + '\n' + sub2 + '\n' + aud.join(',') + (dts ? '\n' + dts + dtsTrack : '') + (drop.length ? '\nd' + drop.join(',') : ''), ids = Object.keys(_netCues);
     ids.forEach(function (k) { if (now - _netCues[k].last > LIVE_FILM_IDLE_MS) { delete _netCues[k]; } });
     var cs = _netCues[key];
     if (!cs) {
         ids = Object.keys(_netCues);
         if (ids.length >= NET_CUES_MAX) { ids.sort(function (a, b) { return _netCues[a].last - _netCues[b].last; }); delete _netCues[ids[0]]; }
-        cs = _netCues[key] = { sub2: sub2, cues: [], keep: null, audio: aud, delay: 0, last: now, reader: smbLazyReader(t.f, rel), dts: dts, dtsTrack: dtsTrack, dtsWhy: '' };
+        cs = _netCues[key] = { sub2: sub2, cues: [], keep: null, audio: aud, delay: 0, last: now, reader: smbLazyReader(t.f, rel), dts: dts, dtsTrack: dtsTrack, dtsWhy: '', drop: drop };
     }
     cs.last = now;
     return cs;
@@ -6559,6 +6577,7 @@ function dlnaCueRelay(tid, t, rel, sub2, cues, q, req, res, aud, dts, dtsTrack) 
 // /smb/mi lists the audio file after the file's own audio tracks, as the TV does; &audio= orders
 // them all (the audio file's place: after the file's own). A file this can't lay out (no Cues,
 // frames of varying size, AC-3 at 44.1 kHz): played as it is, the audio file left out (logged).
+var _xaWhy = {};   // (a file whose audio files couldn't be laid out as it played: why, for its next /…/mi)
 var XA_EXT = /\.(ac3|eac3|ec3|aac)$/i, XA_AAC_MAX = 1610612736, XA_AAC_FRAMES = 4000000, XA_MAX = 4, XA_CLUSTER_FRAMES = 160, XA_IDLE_MS = 30 * 60000, _xa = {};
 var AC3_WORDS = { 0: [64, 64, 80, 80, 96, 96, 112, 112, 128, 128, 160, 160, 192, 192, 224, 224, 256, 256, 320, 320, 384, 384, 448, 448, 512, 512, 640, 640, 768, 768, 896, 896, 1024, 1024, 1152, 1152, 1280, 1280],
     2: [96, 96, 120, 120, 144, 144, 168, 168, 192, 192, 240, 240, 288, 288, 336, 336, 384, 384, 480, 480, 576, 576, 672, 672, 768, 768, 960, 960, 1152, 1152, 1344, 1344, 1536, 1536, 1728, 1728, 1920, 1920] };
@@ -6692,34 +6711,36 @@ function xaSidecars(src, rel, cb) {
 // Each one's frames: AC-3 / E-AC-3 checked to be one size all through (its first, second and last
 // headers); AAC read through for its frames' places (index: only when it's to be played — /…/mi
 // needs its first header only).
-function xaProbe(src, list, cb, index) {
+// notes (optional): why each one left out goes in it too, for the app's log (#53).
+function xaProbe(src, list, cb, index, notes) {
     var out = [];
+    function leftOut(a, why) { log('file: ' + a.rel + ' left out (' + why + ')'); if (notes) { notes.push(a.rel.slice(a.rel.lastIndexOf('/') + 1) + ': ' + why); } }
     (function next(i) {
         if (i >= list.length) { cb(out); return; }
         var a = list[i];
         src.open(a.rel, function (err, readAt, done, size) {
-            if (err) { next(i + 1); return; }
+            if (err) { leftOut(a, 'it couldn\'t be opened'); next(i + 1); return; }
             readAt(0, 64, function (e, b) {
                 if (/\.aac$/i.test(a.rel)) {
                     var ah = !e && adtsHeader(b, 0);
-                    if (!ah) { done(); log('file: ' + a.rel + ' left out (not AAC frames StremioK can place)'); next(i + 1); return; }
+                    if (!ah) { done(); leftOut(a, 'not AAC frames StremioK can place'); next(i + 1); return; }
                     if (!index) { done(); out.push({ rel: a.rel, lang: a.lang, size: size, h: ah, dur: 1024 * 1e9 / ah.rate }); next(i + 1); return; }
                     aacIndex(src.key + '\n' + a.rel + '\n' + size, readAt, size, function (x) {
                         done();
-                        if (!x || x.n < 10) { log('file: ' + a.rel + ' left out (its AAC frames couldn\'t be read through)'); next(i + 1); return; }
+                        if (!x || x.n < 10) { leftOut(a, 'its AAC frames couldn\'t be read through'); next(i + 1); return; }
                         out.push({ rel: a.rel, lang: a.lang, size: size, frames: x.n, idx: x, h: ah, dur: 1024 * 1e9 / ah.rate });
                         next(i + 1);
                     });
                     return;
                 }
                 var h = !e && ac3Header(b, 0);
-                if (!h || !(size > h.size * 10)) { done(); log('file: ' + a.rel + ' left out (not AC-3 / E-AC-3 frames StremioK can place)'); next(i + 1); return; }
+                if (!h || !(size > h.size * 10)) { done(); leftOut(a, 'not AC-3 / E-AC-3 frames StremioK can place'); next(i + 1); return; }
                 var n = Math.floor(size / h.size);
                 readAt(h.size, 8, function (e2, b2) {
                     readAt((n - 1) * h.size, 8, function (e3, b3) {
                         done();
                         var h2 = !e2 && ac3Header(b2, 0), h3 = !e3 && ac3Header(b3, 0);
-                        if (!h2 || !h3 || h2.size !== h.size || h3.size !== h.size) { log('file: ' + a.rel + ' left out (its frames aren\'t all one size)'); next(i + 1); return; }
+                        if (!h2 || !h3 || h2.size !== h.size || h3.size !== h.size) { leftOut(a, 'its frames aren\'t all one size (' + h.size + ', ' + (h2 ? h2.size : '?') + ', ' + (h3 ? h3.size : '?') + ' bytes)'); next(i + 1); return; }
                         out.push({ rel: a.rel, lang: a.lang, size: size, frames: n, h: h, dur: h.samples * 1e9 / h.rate });
                         next(i + 1);
                     });
@@ -6753,7 +6774,7 @@ var XA_LANG3 = { en: 'eng', ru: 'rus', es: 'spa', fr: 'fre', de: 'ger', it: 'ita
 function xaPlan(readAt, vsize, auds, order, cb) {
     cb = once(cb);
     var r = miReader(readAt), I = MKV_IDS, ebmlEnd = 0, segData = 0, top = [], tail = [], firstCluster = -1, scale = 1000000, tracksBody = null, cuesBody = null, seekPos = {};
-    function fail(why) { log('share file: its audio file left out (' + why + ')'); cb(null); }
+    function fail(why) { log('share file: its audio file left out (' + why + ')'); cb(null, why); }
     r.get(0, 64, function (e, b) {
         var id = !e && ebmlId(b, 0), sz = id && ebmlSize(b, id.n);
         if (!sz || sz.v < 0 || id.v !== 0x1A45DFA3) { fail('not an MKV'); return; }
@@ -6938,8 +6959,9 @@ function xaSession(src, rel, aud, cb) {
             if (!auds.length) { done(null); return; }
             src.open(rel, function (err, readAt, close, size) {
                 if (err) { done(null); return; }
-                xaPlan(readAt, size, auds, aud, function (plan) {
+                xaPlan(readAt, size, auds, aud, function (plan, why) {
                     close();
+                    if (!plan) { if (Object.keys(_xaWhy).length > 100) { _xaWhy = {}; } _xaWhy[src.key + '\n' + rel] = auds.map(function (a) { return a.rel.slice(a.rel.lastIndexOf('/') + 1); }).join(', ') + ': left out when it played (' + (why || 'not laid out') + ')'; }
                     if (plan) { auds.forEach(function (a) { a.scale = plan.scale; }); log('file: ' + auds.map(function (a) { return a.rel.slice(a.rel.lastIndexOf('/') + 1); }).join(', ') + ' played as its own audio track' + (auds.length > 1 ? 's' : '') + ' (' + plan.groups + ' places to jump to)'); }
                     done(plan);
                 });
@@ -6948,16 +6970,32 @@ function xaSession(src, rel, aud, cb) {
     });
 }
 // The audio files for a folder's /…/mi: as the file's own audio tracks there, after them.
-function xaInfo(src, rel, cb) {
+// notes: why one found was left out.
+function xaInfo(src, rel, cb, notes) {
     xaSidecars(src, rel, function (list) {
-        if (!list.length) { cb([]); return; }
-        xaProbe(src, list, function (auds) { cb(auds.map(function (a) { return { codec: a.h.codec, channels: a.h.channels, lang: a.lang, name: 'Next to the file', default: false, forced: false, commentary: false, sidecar: true }; })); }, false);
+        if (!list.length) { cb([], list); return; }
+        xaProbe(src, list, function (auds) { cb(auds.map(function (a) { return { codec: a.h.codec, channels: a.h.channels, lang: a.lang, name: 'Next to the file', default: false, forced: false, commentary: false, sidecar: true }; }), list); }, false, notes);
     });
 }
 // /…/mi's answer with them: an MKV's (with Cues: else they can't be placed) gets them after its own.
+// r.xaNotes: why an audio file named like it isn't there, for the app's log (#53).
 function xaMi(src, rel, r, cb) {
-    if (!r || r.container !== 'mkv' || !r.cues) { cb(r); return; }
-    xaInfo(src, rel, function (more) { if (more.length) { r.audio = (r.audio || []).concat(more); } cb(r); });
+    if (!r || r.container !== 'mkv') { cb(r); return; }
+    var notes = [];
+    if (!r.cues) {   // (only to say why: the files beside it looked for)
+        xaSidecars(src, rel, function (list) {
+            if (list.length) { r.xaNotes = [list.map(function (a) { return a.rel.slice(a.rel.lastIndexOf('/') + 1); }).join(', ') + ': left out (the MKV has no index, Cues, to place its sound by)']; }
+            cb(r);
+        });
+        return;
+    }
+    xaInfo(src, rel, function (more) {
+        if (more.length) { r.audio = (r.audio || []).concat(more); }
+        var late = _xaWhy[src.key + '\n' + rel];
+        if (late) { notes.push(late); }
+        if (notes.length) { r.xaNotes = notes; }
+        cb(r);
+    }, notes);
 }
 // The output's range, piece by piece: the video's bytes as they are (a second subtitle's text read
 // from them as they pass: tap), the inserted clusters made from the audio file's frames.
@@ -7039,28 +7077,30 @@ function netControl(req, res, path, query) {
     var aud = mkvNet ? String(q.audio || '').split(',').filter(function (k) { return /^\d{1,3}$/.test(k); }).map(Number).slice(0, 16) : [];   // (its audio tracks in that order, yours first: the TV starts on it, #40)
     // (a share's or a media server's MKV: its DTS track converted, dts=pcm|ac3: see dtsConverter)
     var dts = mkvNet && DTS_MODES[q.dts] ? q.dts : '', dtsTrack = /^\d{1,3}$/.test(q.dtsTrack || '') ? +q.dtsTrack : -1;
+    // (a share's MKV: audio tracks left out, by place — a PCM one the TV refuses the whole file for, #53)
+    var drop = mkvNet && t.kind === 'smb' ? String(q.drop || '').split(',').filter(function (k) { return /^\d{1,3}$/.test(k); }).map(Number).slice(0, 16) : [];
     if (t.kind === 'dlna' && (sub2 >= 0 || aud.length || dts)) { dlnaCueRelay(m[1], t, rel, sub2, m[2] === 'f' ? false : m[2], q, req, res, aud, dts, dtsTrack); return; }
     if (m[2] === 'dts') {
         if (!dts || t.kind !== 'smb') { send(res, 404, 'text/plain', 'not found'); return; }
-        var csd = netCueSession(m[1], t, rel, sub2, aud, dts, dtsTrack);
+        var csd = netCueSession(m[1], t, rel, sub2, aud, dts, dtsTrack, drop);
         send(res, 200, 'application/json', JSON.stringify(dtsState(csd, /^\d{1,9}$/.test(q.n || '') ? +q.n : 0)));
         return;
     }
     if (m[2] === 'cues') {
         if (sub2 < 0) { send(res, 404, 'text/plain', 'not found'); return; }
-        var cs0 = netCueSession(m[1], t, rel, sub2, aud, dts, dtsTrack), from = /^\d{1,6}(\.\d+)?$/.test(q.from || '') ? +q.from : 0;
+        var cs0 = netCueSession(m[1], t, rel, sub2, aud, dts, dtsTrack, drop), from = /^\d{1,6}(\.\d+)?$/.test(q.from || '') ? +q.from : 0;
         send(res, 200, 'application/json', JSON.stringify({ ready: cs0.plan !== undefined, codec: cs0.plan && cs0.plan.cue ? cs0.plan.cue.codec : '', cues: cuesNear(cs0, from) }));
         return;
     }
     function plain() {
-        if (sub2 >= 0 || aud.length || dts) {
-            var cs = netCueSession(m[1], t, rel, sub2, aud, dts, dtsTrack);
+        if (sub2 >= 0 || aud.length || dts || drop.length) {
+            var cs = netCueSession(m[1], t, rel, sub2, aud, dts, dtsTrack, drop);
             netCuePlan(cs, function () { smbFileRelay(t.f, rel, req, res, cs.plan || null); });
             return;
         }
         smbFileRelay(t.f, rel, req, res);
     }
-    if (t.kind === 'smb' && mkvNet && q.xa !== '0' && !dts) {   // (audio files beside it: one more audio track each, #40; not with DTS converted)
+    if (t.kind === 'smb' && mkvNet && q.xa !== '0' && !dts && !drop.length) {   // (audio files beside it: one more audio track each, #40; not with DTS converted)
         var xs = xaSmb(t.f, m[1]);
         xaSession(xs, rel, aud, function (plan) {
             if (!plan) { plain(); return; }
@@ -7080,7 +7120,7 @@ function netControl(req, res, path, query) {
         });
         return;
     }
-    if (sub2 >= 0 || aud.length || (dts && t.kind === 'smb')) { plain(); return; }
+    if (sub2 >= 0 || aud.length || drop.length || (dts && t.kind === 'smb')) { plain(); return; }
     if (t.kind === 'dav') {
         var url = davUrl(t.f, rel);
         if (!url) { send(res, 400, 'text/plain', 'not a path in the folder'); return; }

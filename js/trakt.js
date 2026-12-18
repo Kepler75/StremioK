@@ -24,6 +24,8 @@ var Trakt = (function () {
     var DISMISSED_KEY = 'stremiok.trakt.dismissed';   // { 'type:id': when you removed it from Continue Watching }
     var DISMISSED_MAX = 300;
     var OUTBOX_KEY = 'stremiok.trakt.outbox';         // [ { id, kind: add | remove | progress, body, keys, tries, next, failed } ]
+    var ALIAS_KEY = 'stremiok.trakt.aliases';       // { 'tt…' (Trakt's show): { show: 'tt…' (your addon's), name, eps: { 'S:E' (Trakt's): 'S:E' (the addon's) } } }
+    var ALIAS_CHECKED_KEY = 'stremiok.trakt.aliaschecked';   // { 'tt…': when it was looked at }
     var SYNC_KEY = 'stremiok.trakt.sync';             // { last: when Trakt last answered a refresh, reconnect: true when the sign-in no longer works }
     var MAX_BYTES = 8 * 1024 * 1024;                  // a Trakt answer larger than this is refused
     var CHUNK = 100;                                  // titles / episodes per history request
@@ -222,6 +224,8 @@ var Trakt = (function () {
         U.store.remove(WATCHLIST_KEY);
         U.store.remove(UPNEXT_KEY);
         U.store.remove(SHOWS_KEY);
+        U.store.remove(ALIAS_KEY);
+        U.store.remove(ALIAS_CHECKED_KEY);
         U.store.remove(DISMISSED_KEY);
         U.store.remove(RATINGS_KEY);
         if (typeof Stremio !== 'undefined' && Stremio.addonsChanged) { Stremio.addonsChanged(); }   // (its rows go)
@@ -294,6 +298,68 @@ var Trakt = (function () {
         });
     }
     function tvdbHint(key) { return _tvdb.get(key) || 0; }
+
+    // ---- shows Trakt splits where your addon doesn't ----
+    // The Great British Bake Off: the addon (AIOMetadata, TheTVDB's numbering) has one show,
+    // tt1877368, seasons 1-17; Trakt has tt1877368 (seasons 1-7) and tt21958588, the 2017 show
+    // (seasons 1-10). An episode sent by its TheTVDB number lands on Trakt's 2017 show, and comes
+    // back as it. A show of Trakt's no addon has details for is looked up by its name in your
+    // addons' searches; the one whose episodes carry the same TheTVDB numbers is it, episode by
+    // episode (kept). What Trakt says of it is then read as the addon's show and episodes.
+    function aliases() { var a = U.store.get(ALIAS_KEY, {}); return (a && typeof a === 'object') ? a : {}; }
+    function fromTrakt(imdb, sn, en) {
+        var a = aliases()[imdb], to = a && a.eps && a.eps[sn + ':' + en], m = /^(\d+):(\d+)$/.exec(to || '');
+        return (m && IMDB.test(a.show)) ? { imdb: a.show, season: +m[1], episode: +m[2], name: str(a.name, 200) } : { imdb: imdb, season: sn, episode: en, name: '' };
+    }
+    var ALIAS_PER_REFRESH = 6, ALIAS_AGAIN_MS = 7 * 86400000, _seenShows = {};
+    function noteShow(imdb, title) { if (IMDB.test(imdb || '') && title) { _seenShows[imdb] = title; } }
+    // Trakt's shows read in this refresh, looked at (a few a refresh); true when one was matched
+    function resolveAliases(g) {
+        if (typeof Stremio === 'undefined' || !Stremio.getMeta || !Stremio.findTitles) { return Promise.resolve(false); }
+        var have = aliases(), checked = U.store.get(ALIAS_CHECKED_KEY, {}) || {}, now = Date.now(), found = false;
+        var todo = Object.keys(_seenShows).filter(function (i) { return !have[i] && !(checked[i] > now - ALIAS_AGAIN_MS); }).slice(0, ALIAS_PER_REFRESH);
+        var k = 0;
+        function next() {
+            if (k >= todo.length) { live(g); U.store.set(ALIAS_CHECKED_KEY, checked); if (found) { U.store.set(ALIAS_KEY, have); } return Promise.resolve(found); }
+            var imdb = todo[k++], title = _seenShows[imdb];
+            checked[imdb] = now;
+            return Stremio.getMeta('series', imdb).then(function () { return next(); }, function () {   // (an addon has it: nothing to do)
+                return authed('GET', '/shows/' + encodeURIComponent(imdb) + '/seasons?extended=episodes', null).then(function (r) {
+                    var theirs = {}, any = false;
+                    list(r.data, SEASONS_MAX).forEach(function (se) {
+                        list(se && se.episodes, EPISODES_MAX).forEach(function (ep) {
+                            var sn = ep && num(ep.season, 1000), en = ep && num(ep.number, 10000), tv = ep && ep.ids && num(ep.ids.tvdb, 1e10);
+                            if (sn !== null && en !== null && tv) { theirs[tv] = sn + ':' + en; any = true; }
+                        });
+                    });
+                    if (!any) { return next(); }
+                    return Stremio.findTitles('series', title).then(function (metas) {
+                        var cands = metas.filter(function (m) { return m.id !== imdb; }).slice(0, 5), j = 0;
+                        function tryCand() {
+                            if (j >= cands.length) { U.log('trakt', imdb + ' (' + title + '): no addon has it, and none matched'); return next(); }
+                            var c = cands[j++];
+                            return Stremio.getMeta('series', c.id).then(function (m) {
+                                var eps = {}, n = 0, total = Object.keys(theirs).length;
+                                list(m && m.videos, 5000).forEach(function (v) {
+                                    var t = v && theirs[tvdbOfVideo(v)], se = v && num(+v.season, 1000), ep = v && num(+(v.episode != null ? v.episode : v.number), 10000);
+                                    if (t && se !== null && ep !== null && !eps[t]) { eps[t] = se + ':' + ep; n++; }
+                                });
+                                if (n >= 2 || (n === 1 && total === 1)) {
+                                    have[imdb] = { show: c.id, name: str(m.name, 200), eps: eps };
+                                    found = true;
+                                    U.log('trakt', imdb + ' (' + title + ') is ' + c.id + ' in your addons: ' + n + ' episodes matched');
+                                    return next();
+                                }
+                                return tryCand();
+                            }, tryCand);
+                        }
+                        return tryCand();
+                    }, next);
+                }, function (err) { if (err && (err.stale || err.status === 401 || err.status === 403 || err.status === 429)) { throw err; } return next(); });
+            });
+        }
+        return next();
+    }
     function scrobbleBody(p, progress) {
         if (p.movie) { return { movie: { ids: { imdb: p.imdb } }, progress: progress }; }
         return { show: { ids: { imdb: p.imdb } }, episode: { season: p.season, number: p.episode }, progress: progress };
@@ -404,13 +470,14 @@ var Trakt = (function () {
                 var show = sh && sh.show, imdb = show && imdbOf(show.ids);
                 if (!imdb) { return; }
                 var trakt = num(show.ids.trakt, 1e10), at = when(sh.last_watched_at);
+                noteShow(imdb, str(show.title, 200));
                 if (trakt !== null) { shows.push({ trakt: trakt, imdb: imdb, title: str(show.title, 200), year: num(show.year, 3000), at: at }); }
                 list(sh.seasons, SEASONS_MAX).forEach(function (se) {
                     var sn = se && num(se.number, 1000);
                     if (sn === null) { return; }
                     list(se.episodes, EPISODES_MAX).forEach(function (ep) {
                         var en = ep && num(ep.number, 10000);
-                        if (en !== null) { map['series:' + imdb + ':' + sn + ':' + en] = when(ep.last_watched_at) || at || 1; }
+                        if (en !== null) { var to = fromTrakt(imdb, sn, en); map['series:' + to.imdb + ':' + to.season + ':' + to.episode] = when(ep.last_watched_at) || at || 1; }
                     });
                 });
             });
@@ -488,7 +555,8 @@ var Trakt = (function () {
             return authed('GET', '/shows/' + encodeURIComponent(s.trakt) + '/progress/watched?hidden=false&specials=false', null).then(function (r) {
                 var d = (r.data && typeof r.data === 'object') ? r.data : {}, ne = d.next_episode, sn = ne && num(ne.season, 1000), en = ne && num(ne.number, 10000);
                 if (sn !== null && en !== null && sn != null && en != null) {
-                    out.push({ imdb: s.imdb, title: str(s.title, 200), year: s.year, season: sn, episode: en, epTitle: str(ne.title, 200), at: s.at || 0 });
+                    var to = fromTrakt(s.imdb, sn, en);
+                    out.push({ imdb: to.imdb, title: to.name || str(s.title, 200), year: s.year, season: to.season, episode: to.episode, epTitle: str(ne.title, 200), at: s.at || 0 });
                 }
             }, function (err) { if (err && (err.stale || err.status === 401 || err.status === 403 || err.status === 429)) { throw err; } }).then(next);
         }
@@ -568,9 +636,11 @@ var Trakt = (function () {
                 } else if (it.type === 'episode' && it.show && it.episode) {
                     var si = imdbOf(it.show.ids), sn = num(it.episode.season, 1000), en = num(it.episode.number, 10000);
                     if (!si || sn === null || en === null) { return; }
-                    out.push({ id: si + ':' + sn + ':' + en, type: 'series',
-                        name: (str(it.show.title, 200) || U.t('Show')) + '  S' + sn + 'E' + en,
-                        poster: poster(si), position: prog, duration: 100, updated: updated, _trakt: true });
+                    noteShow(si, str(it.show.title, 200));
+                    var to = fromTrakt(si, sn, en);
+                    out.push({ id: to.imdb + ':' + to.season + ':' + to.episode, type: 'series',
+                        name: (to.name || str(it.show.title, 200) || U.t('Show')) + '  S' + to.season + 'E' + to.episode,
+                        poster: poster(to.imdb), position: prog, duration: 100, updated: updated, _trakt: true });
                 }
             });
             live(g);
@@ -598,7 +668,9 @@ var Trakt = (function () {
                 });
             };
         }
-        p = flushOutbox().then(null, function () {}).then(step(fetchWatched)).then(step(fetchPlayback)).then(step(fetchWatchlist)).then(step(fetchUpNext)).then(step(fetchRatings)).then(null, function () {}).then(function () {
+        p = flushOutbox().then(null, function () {}).then(step(fetchWatched)).then(step(fetchPlayback)).then(step(function (g) {
+            return resolveAliases(g).then(function (found) { _seenShows = {}; return found ? fetchWatched(g).then(function () { return fetchPlayback(g); }) : null; });   // (a show matched: read as the addon's at once)
+        })).then(step(fetchWatchlist)).then(step(fetchUpNext)).then(step(fetchRatings)).then(null, function () {}).then(function () {
             if (_refreshing === p) { _refreshing = null; }
             if (!current(g)) { return; }
             if (!failed) { _backoffMs = 0; setSyncState({ last: Date.now() }); }

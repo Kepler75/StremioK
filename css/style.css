@@ -408,6 +408,9 @@ body.iptv-pip, body.iptv-pip #app, body.iptv-pip #screen-home, body.look-modern.
 body.iptv-pip .home-bg { display: none !important; }
 #pip-mask { position: absolute; z-index: 5; border-radius: 11px; pointer-events: none; }
 /* the channel list in the player (a live IPTV channel: LEFT) */
+/* A second channel in a small picture (player-second.js): its frame, its name under it */
+#second-frame { box-sizing: border-box; border: 4px solid rgba(255,255,255,0.85); border-radius: 6px; pointer-events: none; }
+#second-frame .second-name { position: absolute; left: 0; right: 0; top: 100%; margin-top: 6px; font-size: 24px; color: #fff; text-shadow: 0 0 6px #000, 0 0 2px #000; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #channel-list { position: absolute; left: 0; top: 0; bottom: 0; width: 640px; z-index: 26; box-sizing: border-box; padding: 40px 28px 28px 40px; background: rgba(14,17,23,0.97); display: -webkit-flex; display: flex; -webkit-flex-direction: column; flex-direction: column; border-right: 2px solid rgba(255,255,255,0.12); }
 #channel-list .chl-head { margin-bottom: 16px; }
 #channel-list .chl-group { font-size: 30px; font-weight: bold; color: #e6e9ef; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

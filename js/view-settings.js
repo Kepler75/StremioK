@@ -3193,7 +3193,8 @@
     // side, then 3 and 4 in a 2 × 2 grid, each step only if every box of the last one played.
     // A box played when its time moved on between two looks (6 s and 13 s in) with no error
     // (AVPlay's times are right; a <video>'s aren't when there are two: not used). Any key
-    // stops it. The result is kept until StremioK closes, and written to the logs. -----
+    // stops it. Once 2 have played: a picture in picture too (a small video over a full-screen
+    // one). The result is kept until StremioK closes, and written to the logs. -----
     var MV_URLS = ['https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8',
         'https://devstreaming-cdn.apple.com/videos/streaming/examples/bipbop_4x3/bipbop_4x3_variant.m3u8'];
     var MV_FIRST = 6000, MV_LAST = 13000, MV_GAP = 2500;
@@ -3201,6 +3202,7 @@
     function mvRects(n) {
         if (n === 1) { return [[0, 0, 1920, 1080]]; }
         if (n === 2) { return [[14, 275, 940, 529], [966, 275, 940, 529]]; }
+        if (n === 'pip') { return [[0, 0, 1920, 1080], [1360, 60, 500, 281]]; }
         var q = [[0, 0, 956, 538], [964, 0, 956, 538], [0, 542, 956, 538], [964, 542, 956, 538]];
         return q.slice(0, n);
     }
@@ -3255,8 +3257,9 @@
         var avKeep = avEl ? { style: avEl.getAttribute('style'), cls: avEl.className } : null;
         function avOff() { if (avEl && avKeep) { if (avKeep.style === null) { avEl.removeAttribute('style'); } else { avEl.setAttribute('style', avKeep.style); } avEl.className = avKeep.cls; } }
         function step(n, way) {
-            bar.textContent = U.t('Multiview test: {n} at once   ·   any key stops it', { n: n });
-            var rects = mvRects(n), rec = { n: n, way: way, boxes: [] };
+            var pip = n === 'pip';
+            bar.textContent = pip ? U.t('Multiview test: picture in picture   ·   any key stops it') : U.t('Multiview test: {n} at once   ·   any key stops it', { n: n });
+            var rects = mvRects(n), rec = { n: pip ? 2 : n, pip: pip, way: way, boxes: [] };
             res.steps.push(rec);
             rects.forEach(function (r, k) {
                 var box = { k: k + 1, err: '', t1: -1, t2: -1 };
@@ -3268,7 +3271,7 @@
                 } else {
                     var o = document.createElement('object');
                     o.setAttribute('type', 'application/avplayer');
-                    place(o, way === 'tv' ? [0, 0, 1920, 1080] : r, 99980); body.appendChild(o); made.push(o);
+                    place(o, way === 'tv' ? [0, 0, 1920, 1080] : r, 99980 + k); body.appendChild(o); made.push(o);
                 }
                 var tag = U.el('div', null, String(k + 1));
                 tag.setAttribute('style', 'font-size:34px;color:#fff;background:rgba(0,0,0,0.6);padding:4px 14px;border-radius:8px;text-align:center');
@@ -3286,19 +3289,25 @@
                     }, function (e) { box.err = box.err || ('prepare: ' + why(e)); });
                 } catch (e6) { box.err = box.err || why(e6); }
             });
-            function look(key) { rec.boxes.forEach(function (b) { try { b[key] = b.p ? b.p.getCurrentTime() : -1; } catch (e) { b[key] = -1; } }); }
+            // (the Android app's extra players say when a box's video went on the box's software
+            // decoder: its hardware ones ran out)
+            function look(key) { rec.boxes.forEach(function (b) { try { b[key] = b.p ? b.p.getCurrentTime() : -1; if (b.p && b.p.decoder && b.p.decoder() === 'software') { b.soft = true; } } catch (e) { b[key] = -1; } }); }
             later(MV_FIRST, function () { look('t1'); });
             later(MV_LAST, function () {
                 look('t2');
                 rec.boxes.forEach(function (b) { b.ok = !b.err && b.t1 >= 0 && b.t2 > b.t1; });
                 rec.ok = rec.boxes.every(function (b) { return b.ok; });
-                U.log('multiview', 'Multiview test, ' + n + ' at once (' + (way === 'tv' ? 'TV player + extra players' : 'extra players only') + '): ' + rec.boxes.map(function (b) {
-                    return b.k + (b.ok ? ' played' : ' did not (' + (b.err || (b.t1 + ' → ' + b.t2 + ' ms')) + ')'); }).join('; '));
+                U.log('multiview', 'Multiview test, ' + (pip ? 'picture in picture' : n + ' at once') + ' (' + (way === 'tv' ? 'TV player + extra players' : 'extra players only') + '): ' + rec.boxes.map(function (b) {
+                    return b.k + (b.ok ? ' played' : ' did not (' + (b.err || (b.t1 + ' → ' + b.t2 + ' ms')) + ')') + (b.soft ? ' (software decoding)' : ''); }).join('; '));
                 clearStep(); avOff();
+                var two = null;   // (the way 2 at once played: the picture in picture's)
+                res.steps.forEach(function (st) { if (st.n === 2 && st.ok && !st.pip) { two = st; } });
                 // 2 at once failed APL TV's way: tried again with extra players only; on from there
                 // the way that worked
-                if (rec.ok && n < 4) { later(MV_GAP, function () { step(n === 1 ? 2 : n + 1, way); }); }
+                if (pip) { finish(false); }
+                else if (rec.ok && n < 4) { later(MV_GAP, function () { step(n === 1 ? 2 : n + 1, way); }); }
                 else if (!rec.ok && n === 2 && way === 'tv') { later(MV_GAP, function () { step(2, 'store'); }); }
+                else if (two) { later(MV_GAP, function () { step('pip', two.way); }); }
                 else { finish(false); }
             });
         }
@@ -3308,12 +3317,12 @@
     // How many played at once: 0 (not even one: the test videos), 1, 2, 3 or 4.
     function mvMost(r) {
         var most = 0;
-        (r.steps || []).forEach(function (st) { if (st.ok) { most = st.n; } });
+        (r.steps || []).forEach(function (st) { if (st.ok && !st.pip && st.n > most) { most = st.n; } });
         return most;
     }
     function settingsMultiview(wrap) {
         wrap.appendChild(U.el('h2', null, U.t('Diagnostics  ›  Multiview test')));
-        wrap.appendChild(U.el('div', 'hint hint-gap', U.t('Plays public test videos from Mux and Apple: one, then 2 side by side, then 3 and 4 at once, about 15 seconds each, going on only while every box plays. Watch the boxes; any key stops it.')));
+        wrap.appendChild(U.el('div', 'hint hint-gap', U.t('Plays public test videos from Mux and Apple: one, then 2 side by side, then 3 and 4 at once, about 15 seconds each, going on only while every box plays; then a small video over a full-screen one. Watch the boxes; any key stops it.')));
         var go = U.el('div', 'addon-item focusable');
         go.appendChild(U.el('div', 'a-name', _mv ? U.t('▶  Test again') : U.t('▶  Start the test')));
         go.__onselect = function () {
@@ -3322,6 +3331,9 @@
             mvStart(function (r) {
                 _mvRun = null; _mv = r;
                 var most = mvMost(r);
+                // (kept, for the player's Second channel: the way 2 played)
+                var two = null; (r.steps || []).forEach(function (st) { if (st.n === 2 && st.ok && !st.pip && !two) { two = st; } });
+                if (typeof Second !== 'undefined') { Second.setResult({ most: most, way: two ? two.way : 'store', model: r.model, stopped: r.stopped, noStore: r.noStore }); }
                 U.log('multiview', 'Multiview test' + (r.model ? ' (' + r.model + ')' : '') + ': ' + (r.noStore ? 'no avplaystore' : most + ' at once') + (r.stopped ? ', stopped' : ''));
                 if (_settingsSection === 'multiview') { renderSettings(); }
             });
@@ -3336,7 +3348,9 @@
             : _mv.stopped ? U.t('Stopped before the end') : U.t('The test videos didn’t play (Diagnostics › Logs says why)'));
         (_mv.steps || []).forEach(function (st) {
             var bad = st.boxes.filter(function (b) { return !b.ok; }).map(function (b) { return b.k; });
-            row(st.n === 1 ? U.t('{n} at once', { n: st.n }) : st.way === 'tv' ? U.t('{n} at once (the TV’s player + extra players)', { n: st.n }) : U.t('{n} at once (extra players only)', { n: st.n }), st.ok ? U.t('All played') : st.ok === undefined ? U.t('Stopped') : U.t('Didn’t play: box {boxes}', { boxes: bad.join(', ') }));
+            var soft = st.boxes.filter(function (b) { return b.ok && b.soft; }).map(function (b) { return b.k; });
+            if (st.pip) { row(U.t('Picture in picture (a small video over a full-screen one)'), st.ok ? (soft.length ? U.t('All played (box {boxes} on software decoding)', { boxes: soft.join(', ') }) : U.t('All played')) : st.ok === undefined ? U.t('Stopped') : U.t('Didn’t play: box {boxes}', { boxes: bad.join(', ') })); return; }
+            row(st.n === 1 ? U.t('{n} at once', { n: st.n }) : st.way === 'tv' ? U.t('{n} at once (the TV’s player + extra players)', { n: st.n }) : U.t('{n} at once (extra players only)', { n: st.n }), st.ok ? (soft.length ? U.t('All played (box {boxes} on software decoding)', { boxes: soft.join(', ') }) : U.t('All played')) : st.ok === undefined ? U.t('Stopped') : U.t('Didn’t play: box {boxes}', { boxes: bad.join(', ') }));
         });
         if (most >= 1) { wrap.appendChild(U.el('div', 'hint', U.t('Your eyes count too: a box that looked frozen or garbled didn’t really play.'))); }
         focusSettings();

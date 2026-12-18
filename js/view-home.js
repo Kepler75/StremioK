@@ -853,10 +853,14 @@
                     // bar's tiles), and the episodes with no date yet (not out: see playableNow)
                     var eps = all.filter(function (x) { return x.r && x.s > 0 && x.r > now - 60 * DAY && x.r < now + 400 * DAY; });
                     var tba = all.filter(function (x) { return !x.r && x.s > 0 && x.id; }).map(function (x) { return x.id; }).slice(0, 200);
-                    got[id] = { at: Date.now(), name: m.name || '', poster: m.poster || '', eps: eps, tba: tba };
+                    // its last listed episode: a next one past it (Trakt's or Stremio's S3E1 when the
+                    // addon ends at S2) isn't out either (see notOutYet)
+                    var last = null;
+                    all.forEach(function (x) { if (x.s > 0 && (!last || x.s > last[0] || (x.s === last[0] && x.e > last[1]))) { last = [x.s, x.e]; } });
+                    got[id] = { at: Date.now(), name: m.name || '', poster: m.poster || '', eps: eps, tba: tba, last: last };
                 }, function () {   // try again at the next refresh, not on every redraw
                     var was = info[id] || {};
-                    got[id] = { at: Date.now(), name: was.name || '', poster: was.poster || '', eps: was.eps || [], tba: was.tba || [] };
+                    got[id] = { at: Date.now(), name: was.name || '', poster: was.poster || '', eps: was.eps || [], tba: was.tba || [], last: was.last || null };
                 });
             };
         }), 2).then(function () {
@@ -1048,18 +1052,25 @@
         if (e.type === 'movie') { return true; }
         var info = showInfoAll()[showIdOf(e)];
         if (!info) { return false; }   // (its episodes not known yet: not until they are)
-        if ((info.tba || []).indexOf(e.id) !== -1) { return false; }
+        if ((info.tba || []).indexOf(e.id) !== -1 || pastLast(info, e.id)) { return false; }
         var ep = null;
         (info.eps || []).forEach(function (x) { if (x.id === e.id) { ep = x; } });
         return ep ? ep.r <= Date.now() : true;   // (not among the recent or coming ones: out long ago)
     }
-    // A next episode (not started) that hasn't aired: when it does (ms), true (no date yet), or
-    // false (out, or not known).
+    // An episode past the show's last listed one (its addon ends at S2, the next one is S3E1)
+    function pastLast(info, id) {
+        var m = /:(\d+):(\d+)$/.exec('' + id), l = info && info.last;
+        if (!m || !l || !l.length) { return false; }
+        var s = +m[1], n = +m[2];
+        return s > l[0] || (s === l[0] && n > l[1]);
+    }
+    // A next episode (not started) that hasn't aired: when it does (ms), true (no date yet: also
+    // one the show's addon doesn't list yet), or false (out, or not known).
     function notOutYet(e) {
         if (!e || e.type !== 'series' || e.position > 0) { return false; }
         var info = showInfoAll()[showIdOf(e)];
         if (!info) { return false; }
-        if ((info.tba || []).indexOf(e.id) !== -1) { return true; }
+        if ((info.tba || []).indexOf(e.id) !== -1 || pastLast(info, e.id)) { return true; }
         var ep = null;
         (info.eps || []).forEach(function (x) { if (x.id === e.id) { ep = x; } });
         return ep && ep.r > Date.now() ? ep.r : false;

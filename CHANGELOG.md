@@ -3,6 +3,28 @@
 What changed in each version of StremioK, newest first. How everything works is in the
 [user guide](docs/USER-GUIDE.md).
 
+## 2.4.27 — 2026-12-18
+New:
+- **A second channel in a small picture** (#49), Menu › *Second channel*: one of your playlists'
+  channels, silent, over a channel, a film or an episode; swap, move or close it. Only on TVs
+  where the Multiview test played 2 videos at once.
+- **Over a film,** *Watch it full screen* pauses it and shows the channel big with its sound
+  (CH+ / CH− change it; OK or BACK: back to the film).
+- **Multiview test:** a picture in picture too, once 2 have played at once.
+
+Fixed:
+- **DTS conversion with 4K files** (#53): it looked for the sound only in the first 1 MB, which
+  a 4K video's first frame can fill, and gave up; it now looks further.
+- **Subtitles beside a video** (#53): a `Film.mkv.txt` (MediaInfo's notes, say) is no longer
+  taken for its subtitles, and "mkv" in a name is never a language.
+- **MKVs with PCM sound on a shared folder** (#53): the TV refuses an MKV with a PCM track, so
+  StremioK now opens it again without that track and plays the file's other sound.
+- **An audio file beside an MKV on a network folder** that StremioK leaves out: the log says why.
+- **Shows Trakt splits in two** (one show in your addon, two on Trakt) are matched back to your
+  addon's show and episodes.
+- **Upcoming:** a show whose next episode your addon doesn't list yet (all of season 2
+  watched, no season 3) waits in Upcoming, "Not out yet", not in Continue Watching.
+
 ## 2.4.26 — 2026-12-15
 Fixed:
 - **QR pages and YouTube with Vetro installed:** Vetro and StremioK's service both used port

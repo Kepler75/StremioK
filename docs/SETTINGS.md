@@ -393,7 +393,8 @@ Ten seconds of Cloudflare downloads: the speed, and how big a film or episode pl
 
 How many videos this TV plays at once: public test videos (Mux, Apple) in one box, then 2, 3
 and 4, about 15 seconds each, going on while every box plays: box 1 on the TV's own player, else
-extra players only. Any key stops it. On the TV only.
+extra players only; then a small video over a full-screen one. Any key stops it. On the TV only.
+Where 2 played, the player offers a [second channel](USER-GUIDE.md#iptv-and-radio).
 
 ### Installed apps
 

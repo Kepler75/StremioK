@@ -620,6 +620,8 @@ var PlayerParts = {};
     // the player shows (its tags, Stream info) and what Formats learns from it are the file's.
     function fileInfoIn(ctx, mi) {
         S.mi = mi;
+        // (an audio file named like it, on a share, that the service left out: why, once a file, #53)
+        if (mi && mi.xaNotes && mi.xaNotes.length && !ctx._xaLogged) { ctx._xaLogged = true; mi.xaNotes.slice(0, 4).forEach(function (n) { U.log('player', 'Audio file next to it: ' + String(n).slice(0, 200)); }); }
         if (P.subsMiIn) { setTimeout(function () { if (S.ctx === ctx && S.active) { P.subsMiIn(); } }, 0); }   // (the file's tracks known, however they were read: a built-in second subtitle may be one of them — a network folder's file too)
         if (typeof Stremio !== 'undefined' && Stremio.withFileInfo) { ctx.formatInfo = Stremio.withFileInfo(ctx.formatInfo || (Stremio.streamInfo ? Stremio.streamInfo({ url: ctx.url, name: ctx.name }) : null), mi); }
         if (!osdHidden()) { renderOSD(); }
@@ -920,6 +922,8 @@ var PlayerParts = {};
         if (S.ctx && S.ctx.localFile && S.ctx._sub2 >= 0 && NET_FILE.test('' + u)) { u = ('' + u).replace(/&sub2=\d+/, '') + '&sub2=' + S.ctx._sub2; }
         // (and its audio tracks in the order wanted, yours first: the TV starts on it, #40)
         if (S.ctx && S.ctx.localFile && S.ctx._audioOrder && S.ctx._audioOrder.length && svcFile('' + u)) { u = ('' + u).replace(/&audio=[\d,]+/, '') + '&audio=' + S.ctx._audioOrder.join(','); S.ctx._audioServed = true; }
+        // (its PCM sound left out, the TV having refused the file for it: pcmRetry, #53)
+        if (S.ctx && S.ctx.localFile && S.ctx._pcmLeftOut && NET_FILE.test('' + u)) { u = ('' + u).replace(/&drop=[\d,]+/, '') + '&drop=' + S.ctx._pcmLeftOut.join(','); }
         // (its DTS converted on the TV: dtsCheck)
         if (S.ctx && S.ctx.localFile && NET_FILE.test('' + u)) { u = ('' + u).replace(/&dts=[a-z0-9]+(&dtsTrack=\d+)?/, '') + (S.ctx._dts ? '&dts=' + S.ctx._dts + (S.ctx._dtsTrack >= 0 ? '&dtsTrack=' + S.ctx._dtsTrack : '') : ''); }
         return u;
@@ -1121,7 +1125,7 @@ var PlayerParts = {};
                     if (!S.playing && _reco.tries) { if (!relayFailed()) { liveDropped(U.t('Couldn’t reconnect')); } return; }
                     // Failed before it ever played (opened, maybe, but nothing shown) → through the
                     // service once (serviceRetry) / retry / step down / Auto.
-                    if (!S.playing && (relayFailed() || serviceRetry(failed))) { return; }
+                    if (!S.playing && (pcmRetry() || relayFailed() || serviceRetry(failed))) { return; }
                     failed();
                     function failed() {
                         if (!S.playing && tryFallback()) { return; }
@@ -1171,7 +1175,7 @@ var PlayerParts = {};
                 if (relayFailed()) { return; }
                 if (_reco.tries) { liveDropped(U.t('Couldn’t reconnect')); return; }   // (a reconnect's try: the next one)
                 // Prepare failed → through the service once (serviceRetry) / retry / step down / Auto.
-                if (serviceRetry(failed)) { return; }
+                if (pcmRetry() || serviceRetry(failed)) { return; }
                 failed();
                 function failed() {
                     if (tryFallback()) { return; }
@@ -1915,6 +1919,23 @@ var PlayerParts = {};
     // (its own address — smb://… — is turned into the service's when it's opened: opened)
     function audioSvc(ctx) { return !!(ctx && ctx.localFile && useAV && !S.isLive && FS_XA.test('' + opened(ctx.url || ''))); }   // (its audio order on the link too: #40)
     function netSub2(ctx) { return !!(ctx && ctx.localFile && useAV && !S.isLive && NET_FILE.test('' + opened(ctx.url || ''))); }
+    // A share's (SMB) MKV the TV refused before it played, with PCM sound and another audio track:
+    // Samsung's player won't take PCM in an MKV, and one such track is enough to refuse the whole
+    // file (#53: a trailer with PCM and AC-3). Opened again once, its PCM tracks left out by the
+    // service (made Void as the file passes: nothing moves). true: done.
+    function pcmRetry() {
+        var ctx = S.ctx, mi = S.mi;
+        if (!ctx || ctx._pcmLeftOut || !netSub2(ctx) || !/^smb:/i.test(ctx.localFile.abs || '') || !/\.mkv$/i.test(netPath(opened(ctx.url)))) { return false; }
+        if (!mi || mi.container !== 'mkv' || !mi.audio) { return false; }
+        var pcm = [], other = 0;
+        mi.audio.forEach(function (a, i) { if (a.sidecar) { return; } if (a.codec === 'pcm') { pcm.push(i); } else { other++; } });
+        if (!pcm.length || !other) { return false; }
+        ctx._pcmLeftOut = pcm;
+        if (ctx._audioOrder) { ctx._audioOrder = ctx._audioOrder.filter(function (x) { return pcm.indexOf(x) === -1; }); if (!ctx._audioOrder.length) { ctx._audioOrder = null; } }
+        U.log('player', 'The TV refused the file: opened again without its PCM sound (audio track ' + pcm.map(function (x) { return x + 1; }).join(', ') + '), left out by StremioK\'s service');
+        reopen(U.t('Opening stream…'));
+        return true;
+    }
     P.canSub2 = function () { return canDelay(S.ctx) || netSub2(S.ctx); };
     P.sub2Open = function (i) {
         var ctx = S.ctx;
@@ -2997,6 +3018,7 @@ var PlayerParts = {};
         if (!S.active) { return; }
         if (S.pip) { pipClosed(_pipFailed); }
         _pipFailed = false;
+        if (typeof Second !== 'undefined') { Second.close(); }   // (the small picture's channel: with the big one; full screen or not)
         stopLiveLook(); stopFileLook();
         if (U.crumb) { U.crumb('player closed'); }
         if (P.sleepClear) { P.sleepClear(); }   // (the sleep timer: this playback's)

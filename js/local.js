@@ -797,6 +797,7 @@ var LocalMedia = (function () {
             if (!t || lang) { return; }
             if (/^(forced|foreign)$/i.test(t)) { forced = true; return; }
             if (/^(sdh|cc|hi|default|full|subs?|subtitles?)$/i.test(t)) { return; }
+            if (VIDEO_RE.test('.' + t)) { return; }   // (Film.mkv.srt: "mkv" isn't a language, #53)
             if (/^[a-z]{2,3}$/i.test(t) || /^[a-z]{2}-[a-z]{2,4}$/i.test(t) || /^[a-zÀ-ɏ]{4,}$/i.test(t)) { lang = t; }
         });
         return { lang: lang, forced: forced };
@@ -817,6 +818,7 @@ var LocalMedia = (function () {
         return subRels.filter(function (s) {
             var w = where(s), st = stem(nameOf(s)).toLowerCase();
             if (!w || isHidden(nameOf(s))) { return false; }
+            if (WEAK_SUB_RE.test(s) && isVideo(st)) { return false; }   // (Film.mkv.txt: notes about the video, MediaInfo's say — not its subtitles, #53)
             if (st.indexOf(base) === 0) { return true; }
             if (WEAK_SUB_RE.test(s)) { return false; }
             return alone || w === 'own' || (!!ep && episodeKey(st) === ep);

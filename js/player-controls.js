@@ -859,6 +859,7 @@
             items.push({ label: U.t('Playback'), run: function () { pushMenu(playbackMenu()); } });
             items.push({ label: U.t('Speed'), detail: P.speedName(P.speed()), run: function () { pushMenu(speedMenu()); } });
         }
+        if (secondOk()) { items.push({ label: U.t('Second channel'), detail: Second.active() ? Second.name() : U.t('In a small picture'), run: function () { if (Second.active()) { pushMenu(secondMenu()); } else { closeMenu(); openChannels(true); } } }); }
         items.push({ label: U.t('Picture'), detail: aspectDef(P.aspectNow())[1].split(' (')[0], run: function () { pushMenu(pictureMenu()); } });
         if (P.liveFormat()) { items.push({ label: U.t('Format'), detail: P.liveFormat() === 'hls' ? 'HLS' : 'MPEG-TS', run: function () { pushMenu(formatMenu()); } }); }
         items.push({ label: streamInfoOn() ? U.t('Hide stream info') : U.t('Stream info'), run: function () { toggleStreamInfo(); closeMenu(); } });
@@ -1268,6 +1269,83 @@
         if (action === 'STOP') { closeMenu(); return; }
     }
 
+    // ---------- a second channel in a small picture (#49: Second, second-channel.js) ----------
+    // Menu › Second channel, on a TV whose Multiview test played 2 at once: over your playlists'
+    // channel, or over anything not live (a film, an episode) while you have IPTV playlists. The
+    // channel list picks it (OK: in the small picture); then its menu: another channel, swap
+    // (over a channel: the big one tunes the small one's channel, the small one the big one's) or
+    // watch it full screen (over a film: paused meanwhile), move it to the next corner, close it.
+    function ownChannel(id) { return typeof IPTV !== 'undefined' && IPTV.channel && !!IPTV.channel(id); }
+    function secondOk() {
+        if (typeof Second === 'undefined' || !Second.can() || !S.ctx || (P.isPreview && P.isPreview())) { return false; }
+        if (S.isLive) { return !!(S.ctx.zapList && ownChannel(S.ctx.id)); }
+        return !S.ctx.trailer && secondGroups() !== null;
+    }
+    // The channel list's groups for picking it: over a channel, that channel's (liveGroups); over
+    // anything else, the IPTV tab's (favorites first), your playlists' channels only.
+    function secondGroups() {
+        if (S.isLive) { return liveGroups(); }
+        if (typeof IPTV === 'undefined' || !IPTV.browseGroups || !IPTV.isReady || !IPTV.isReady()) { return null; }
+        var groups = IPTV.browseGroups('all').map(function (g) { return { name: g.name, list: g.list.filter(function (m) { return ownChannel(m.id); }) }; })
+            .filter(function (g) { return g.list.length; });
+        return groups.length ? { groups: groups, at: 0 } : null;
+    }
+    // Over a film: the channel full screen with its sound, the film paused (unless it was
+    // already); OK / BACK / ▶: back to the film, which plays on; CH+ / CH−: the next / previous
+    // channel of its group.
+    var _secondPausedFilm = false, _secondHooked = false;
+    function secondBig() {
+        if (!_secondHooked) { _secondHooked = true; Second.onBigEnd(function () { if (S.active) { filmBack(); } }); }
+        if (!Second.active() || S.isLive) { return; }
+        closeControls();
+        _secondPausedFilm = !isPaused();
+        if (_secondPausedFilm) { pause_(); }
+        try { if (P.useAV) { webapis.avplay.setDisplayRect(0, 0, 1, 1); } } catch (e) {}   // (the film's picture out of the way)
+        Second.big(true);
+        U.toast(U.t('{name}  ·  OK or BACK: back to what you were watching', { name: Second.name() }), 4000);
+    }
+    function filmBack() {   // (the film's picture back, and playing on if it was)
+        try { if (P.useAV) { webapis.avplay.setDisplayRect(0, 0, 1920, 1080); } } catch (e) {}
+        if (_secondPausedFilm) { _secondPausedFilm = false; play_(); }
+        showOSD(false);
+    }
+    function secondBack() { Second.big(false); filmBack(); }
+    function secondBigKey(action) {
+        if (action === 'OK' || action === 'BACK' || action === 'PLAY' || action === 'PLAYPAUSE') { secondBack(); return true; }
+        if (action === 'CHUP' || action === 'UP' || action === 'NEXT') { Second.step(1); return true; }
+        if (action === 'CHDOWN' || action === 'DOWN' || action === 'PREV') { Second.step(-1); return true; }
+        if (action === 'STOP') { exit(); return true; }
+        return true;   // (nothing else while the channel is big)
+    }
+    // Swap: the big picture tunes the small one's channel while the small picture opens the big
+    // one's at the same time, with the stream the big one was playing (no lookup); the small
+    // one's connection freed first. How long each took is logged.
+    function secondSwap() {
+        var big = S.ctx && S.ctx.id, small = Second.id(), name = Second.name(), r = IPTV.rowOf(small, big), c = IPTV.channel(big);
+        if (!r || !c) { U.toast(U.t('Can’t swap these two'), 2500); return; }
+        var t0 = Date.now(), bigSt = S.ctx.stream || null;
+        Second.close();
+        tuneRow(r);
+        Second.open({ id: big, name: c.name }, bigSt, t0);
+        var tries = 0;
+        (function wait() {   // (only to log when the big one plays: up to 20 s)
+            if (!S.active) { return; }
+            if (S.ctx && S.ctx.id === small && S.playing) { U.log('second', 'Swap: “' + name + '” playing big ' + (Date.now() - t0) + ' ms after it'); return; }
+            if (++tries < 80) { setTimeout(wait, 250); }
+        })();
+        U.toast(name, 1600);
+    }
+    function secondMenu() {
+        var items = [
+            { label: U.t('Another channel'), run: function () { closeMenu(); openChannels(true); } },
+            S.isLive ? { label: U.t('Swap with the big picture'), run: function () { closeMenu(); secondSwap(); } }
+                : { label: U.t('Watch it full screen'), detail: U.t('Pauses what’s playing'), run: function () { closeMenu(); secondBig(); } },
+            { label: U.t('Move it'), detail: Second.cornerName(), run: function () { Second.move(); closeMenu(); } },
+            { label: U.t('Close it'), run: function () { Second.close(); closeMenu(); } }
+        ];
+        return { title: U.t('Second channel') + ': ' + Second.name(), items: items, idx: 0 };
+    }
+
     // ---------- the channel list (a live IPTV channel: LEFT, or ≡ Channels on the bar) ----------
     // Your favorites, then each group in its order (IPTV.zapGroups), opened on the playing
     // channel's: ←/→ the group, ↑/↓ the channel (what's on now and next, from its guide), OK
@@ -1293,11 +1371,11 @@
         for (var i = 0; i < list.length; i++) { if (list[i].id === id) { return i; } }
         return 0;
     }
-    function openChannels() {
-        var z = liveGroups();
+    function openChannels(second) {   // (second: picks the small picture's channel)
+        var z = second ? secondGroups() : liveGroups();
         if (!z || !z.groups || !z.groups.length) { return; }
         if (_barOpen) { closeBar(); }
-        _chl = { el: chlEl(), groups: z.groups, g: z.at, idx: chlAt(z.groups[z.at].list), top: 0 };
+        _chl = { el: chlEl(), groups: z.groups, g: z.at, idx: chlAt(z.groups[z.at].list), top: 0, second: !!second };
         if (!_chlHooked && typeof EPG !== 'undefined' && EPG.onChange) {
             _chlHooked = true;
             EPG.onChange(function () { if (_chl && S.active) { renderChannels(); } });
@@ -1316,7 +1394,7 @@
         if (d.idx >= n) { d.idx = Math.max(0, n - 1); }
         if (d.idx < d.top) { d.top = d.idx; } else if (d.idx >= d.top + R) { d.top = d.idx - R + 1; }
         d.top = Math.max(0, Math.min(d.top, n - R));
-        var el = d.el, playing = S.ctx && S.ctx.id;
+        var el = d.el, playing = S.ctx && S.ctx.id, small = typeof Second !== 'undefined' ? Second.id() : '';
         U.clear(el);
         var head = U.el('div', 'chl-head');
         head.appendChild(U.el('div', 'chl-group', (d.groups.length > 1 ? '◀  ' : '') + grp.name + (d.groups.length > 1 ? '  ▶' : '')));
@@ -1332,7 +1410,7 @@
             if (logo) { var img = U.el('img', 'chl-logo'); img.onerror = function () { if (this.parentNode) { this.parentNode.removeChild(this); } }; img.src = logo; row.appendChild(img); }
             var info = U.el('div', 'chl-info');
             var star = typeof IPTV !== 'undefined' && IPTV.isFavorite && IPTV.isFavorite(m.id);
-            info.appendChild(U.el('div', 'chl-name', (m.id === playing ? '●  ' : '') + (star ? '★ ' : '') + (m.name || '')));
+            info.appendChild(U.el('div', 'chl-name', (m.id === playing ? '●  ' : m.id === small ? '◳  ' : '') + (star ? '★ ' : '') + (m.name || '')));
             var ep = typeof EPG !== 'undefined' && EPG.now ? EPG.now(m.id) : null;
             if (ep && ep.now) { info.appendChild(U.el('div', 'chl-now', EPG.hhmm(ep.now.start) + '   ' + ep.now.title)); }
             if (ep && ep.next) { info.appendChild(U.el('div', 'chl-next', U.t('Next:') + '  ' + EPG.hhmm(ep.next.start) + '   ' + ep.next.title)); }
@@ -1340,7 +1418,7 @@
             rows.appendChild(row);
         });
         el.appendChild(rows);
-        el.appendChild(U.el('div', 'chl-hint', U.t('←/→ group   ↑/↓ channel   OK: watch   RETURN: close')));
+        el.appendChild(U.el('div', 'chl-hint', d.second ? U.t('←/→ group   ↑/↓ channel   OK: in the small picture   RETURN: close') : U.t('←/→ group   ↑/↓ channel   OK: watch   RETURN: close')));
         if (typeof IPTV !== 'undefined' && IPTV.setFavorite) { el.appendChild(U.el('div', 'chl-hint chl-hint2', U.t('Hold OK: ★ favorite'))); }   // (#45: a line of its own — the hint is one line, cut short past the box's width)
         el.className = '';
         // (drawn: how many rows the box has room for; fewer than drawn: drawn again with that many)
@@ -1358,6 +1436,13 @@
             d.g = wrap(d.g + (action === 'LEFT' ? -1 : 1), d.groups.length);
             d.idx = chlAt(d.groups[d.g].list); d.top = 0;
             renderChannels(); return;
+        }
+        if (action === 'OK' && d.second) {
+            var m2 = list[d.idx];
+            closeChannels();
+            if (m2 && S.ctx && m2.id === S.ctx.id) { U.toast(U.t('That one is playing in the big picture'), 2500); return; }
+            if (m2) { Second.open({ id: m2.id, name: m2.name }, null, 0, { list: list, idx: d.idx }); }
+            return;
         }
         if (action === 'OK') {
             var pick = d.idx, z = S.ctx && S.ctx.zapList, ctx = S.ctx;
@@ -1441,6 +1526,7 @@
     }
     function handleKey(action) {
         if (!S.active) { return true; }
+        if (typeof Second !== 'undefined' && Second.isBig()) { return secondBigKey(action); }   // (a second channel watched full screen)
         // A channel number being typed (IPTV, full screen): OK goes there now, BACK cancels.
         if (_chBox && _chDigits && iptvNumbers()) {
             if (action === 'OK') { chGo(); return true; }

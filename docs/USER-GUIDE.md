@@ -249,7 +249,7 @@ configuration file can also be imported as a new profile.
 Two parts: **Continue Watching**, a grid of what you can play now (newest first, scrolling
 down however many it holds), and below it a row, **Upcoming**: the shows
 whose next episode hasn't aired yet (watched up to S6E5 with S6E6 out on 20 Oct) or that
-aren't out at all, the soonest first, each tagged with when ("Airs Mon 20 Oct", or "Not out
+aren't out or listed yet, the soonest first, each tagged with when ("Airs Mon 20 Oct", or "Not out
 yet"). A show moves up to Continue Watching by itself once its episode is out. A row with
 nothing in it isn't shown, its title neither. A **Library** row (your Stremio or Nuvio Library)
 ends with **See all ›**: all of it in Discover, by type and Library.
@@ -717,6 +717,10 @@ An Xtream account's films and series come with its channels, as do a Stalker por
 - **The channel list:** LEFT while a channel plays (or *≡ Channels* on the quick bar). Your
   favorites, then each group; ←/→ the group, ↑/↓ the channel, with what's on now and next. OK
   watches it, and CH+ / CH− then go through that group.
+- **A second channel** (Menu › *Second channel*, where the [Multiview test](SETTINGS.md#multiview-test)
+  played 2 at once): a channel in a small, silent picture over anything you watch; its menu swaps,
+  moves or closes it. Over a film, *Watch it full screen* pauses the film (CH+ / CH− change the
+  channel, OK or BACK go back). Not DRM, YouTube or one-connection playlists.
 - **The channel browser** (Settings › Home › *IPTV tab*): the IPTV tab as groups (addons' TV
   feeds last), a group's channels with what's on now, and the focused one's now and next. In the
   channels, the groups fold to a strip for room; RIGHT on a channel shows the next group. OK watches it, hold OK for its menu. *With preview*: rest on a channel and it plays in the box below, with sound;
@@ -991,6 +995,7 @@ do; there's nothing else to set up.
   Watching, and the shows you're watching are there on their next episode ("Next episode · from
   Trakt"). An episode you left part-way and have since watched past, here or on another device,
   gives way to the next one.
+- **Shows Trakt splits in two** are matched back to your addon's show.
 - **To Trakt:** what you play here (where you stopped, once past the first minute; watched when
   the credits start), and what you mark watched or not watched by hand. Ratings you give (hold
   OK on a poster or a season › *Rate on Trakt*).
