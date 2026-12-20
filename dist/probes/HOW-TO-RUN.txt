@@ -1,0 +1,47 @@
+StremioK test apps for a 2016 Samsung TV (Tizen 2.4)
+=====================================================
+
+Three small test apps. Each one checks what the TV can do and shows the results on screen.
+They don't change anything on the TV, and you can delete them afterwards.
+
+Please install and run them one at a time, in this order, with Apps2Samsung's file upload:
+
+  1. StremioK-probe-1-core.wgt      (takes about 10 minutes)
+  2. StremioK-probe-2-service.wgt   (about 3 minutes)
+  3. StremioK-probe-3-stremiok.wgt  (the real StremioK app, 1 to 2 minutes)
+
+If a package refuses to install, take a photo of the error message (or copy its text),
+then go on to the next one. That refusal is a useful result.
+
+
+Test app 1 ("SK Probe 1")
+-------------------------
+- Open it and leave the remote alone. It starts by itself and goes through about 70 tests.
+- Partway through, a line of symbols appears near the middle: take a photo of it.
+- Small videos play at the top right: that's expected. Each one plays for about 10 seconds.
+- If the app closes, freezes or the screen goes black for more than a minute: press the
+  remote's Home/Exit button (or switch the TV off and on), and open "SK Probe 1" again.
+  It carries on after the test that stopped it. Do this as many times as needed.
+- At the very end it asks you to press every button on the remote once (arrows, OK, colour
+  buttons, play/pause, numbers, channel up/down…), then RETURN twice.
+- Then the report appears. Use ▲ ▼ to go through its pages and take a photo of EVERY page
+  (the top line shows "page 1 of N").
+
+
+Test app 2 ("SK Probe 2")
+-------------------------
+- Open it and wait for the report (a minute or two), then photograph every page as above.
+
+
+Test app 3 ("SK Probe 3")
+-------------------------
+This is the real StremioK app, with a test layer on top.
+- Open it and wait 1 minute.
+- Take a photo of the screen, whatever it shows (even if it's blank or black).
+- Press 8 on the remote: a report page appears. Take a photo of it.
+- If the app works, move around a little (Movies, Series, open a title, Settings). Whenever a
+  red box appears at the bottom left, take a photo, and press 8 again at the end for a photo.
+- Close it, open it again, wait 1 minute, press 8 and take one more photo.
+
+
+Good photos: straight on, the whole screen, the text readable. Thank you!

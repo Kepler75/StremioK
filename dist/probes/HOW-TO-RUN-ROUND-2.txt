@@ -1,0 +1,42 @@
+StremioK on a 2016 Samsung TV (Tizen 2.4), round 2
+==================================================
+
+Thank you for round 1: it showed what was stopping StremioK on this TV. This round has two
+packages. Install them with Apps2Samsung's file upload, one at a time, in this order:
+
+  1. StremioK-probe-4-players.wgt    (about 15 minutes)
+  2. StremioK-2.4.27-tizen24.wgt     (StremioK itself, made for this TV: 10 to 15 minutes)
+
+The round 1 test apps ("SK Probe 1", "SK Probe 2", "SK Probe 3") can be deleted.
+If a package refuses to install, take a photo of the error message, then go on to the next one.
+
+
+Test app 4 ("SK Probe 4")
+-------------------------
+It plays about 15 test videos with the TV's player, one at a time, each for up to a minute.
+- Open it and leave the remote alone. A small video plays at the top right; some won't start,
+  that's expected (that's what it measures).
+- If the app closes, freezes or the screen goes black for more than 2 minutes: press the
+  remote's Home/Exit button (or switch the TV off and on), and open "SK Probe 4" again.
+  It carries on after the test that stopped it.
+- At the end the report appears: take a photo of EVERY page (▲ ▼ change the page).
+
+
+StremioK ("StremioK")
+---------------------
+This is the real app, version 2.4.27, adapted for this TV, with the test layer from round 1
+(a red box at the bottom left whenever something goes wrong).
+- Open it and wait 1 minute. Take a photo of the screen, whatever it shows.
+- Press 8: a report page appears. Take a photo, then press 8 again to close it.
+- If the menu shows, please try, and take a photo of each screen (and of any red box):
+    a. Movies, then Series: do posters appear?
+    b. Open a film: its page, with the description and the sources.
+    c. On that page, play the trailer (Trailer). The first time can take 2 to 3 minutes,
+       because the TV starts StremioK's background part slowly: wait, then photograph.
+    d. Search: type a film's name with the on-screen keyboard.
+    e. Settings: scroll through it.
+- To finish: press 8 and photograph the report again.
+- Close StremioK, open it again, wait 1 minute, take one more photo, press 8, photograph.
+
+
+Good photos: straight on, the whole screen, the text readable. Thank you!
