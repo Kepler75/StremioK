@@ -623,6 +623,7 @@ var PlayerParts = {};
         // (an audio file named like it, on a share, that the service left out: why, once a file, #53)
         if (mi && mi.xaNotes && mi.xaNotes.length && !ctx._xaLogged) { ctx._xaLogged = true; mi.xaNotes.slice(0, 4).forEach(function (n) { U.log('player', 'Audio file next to it: ' + String(n).slice(0, 200)); }); }
         if (P.subsMiIn) { setTimeout(function () { if (S.ctx === ctx && S.active) { P.subsMiIn(); } }, 0); }   // (the file's tracks known, however they were read: a built-in second subtitle may be one of them — a network folder's file too)
+        if (P.audioMiIn) { setTimeout(function () { if (S.ctx === ctx && S.active) { P.audioMiIn(); } }, 0); }   // (re-check preferred audio once MKV header languages arrive)
         if (typeof Stremio !== 'undefined' && Stremio.withFileInfo) { ctx.formatInfo = Stremio.withFileInfo(ctx.formatInfo || (Stremio.streamInfo ? Stremio.streamInfo({ url: ctx.url, name: ctx.name }) : null), mi); }
         if (!osdHidden()) { renderOSD(); }
     }
@@ -1812,7 +1813,7 @@ var PlayerParts = {};
     // plays a file's first track whatever it flags, #40)
     function audioWanted(ctx) {
         var c = P.getAudioCfg ? P.getAudioCfg() : {};
-        return !!(c.lang && c.lang !== 'default' && !ctx._audioOrder && useAV && maybeMkv(ctx) && (netSub2(ctx) || audioSvc(ctx)));
+        return !!(c.lang && c.lang !== 'default' && !ctx._audioOrder && useAV && maybeMkv(ctx) && (netSub2(ctx) || audioSvc(ctx) || (OLD_TLS && !S.isLive && /^https?:\/\//i.test('' + (ctx.url || '')))));
     }
     function sub2Before(ctx, then) {
         if (!sub2Wanted(ctx) && !audioWanted(ctx)) { then(); return; }
@@ -1832,8 +1833,8 @@ var PlayerParts = {};
     }
     function sub2Preset(ctx) {
         var job0 = fileInfoAsk(ctx, true), mi0 = job0 && _miSeen.get(job0.key);
-        // (the audio order, for a file that goes through the service: yours first, when it isn't already)
-        if (mi0 && !ctx._audioOrder && mi0.container === 'mkv' && (netSub2(ctx) || fileViaService(ctx))) {
+        // (the audio order, for a file that goes through the service — or any Tizen 2.x MKV when Track 1 isn't your preferred language)
+        if (mi0 && !ctx._audioOrder && mi0.container === 'mkv' && (netSub2(ctx) || fileViaService(ctx) || (OLD_TLS && !S.isLive))) {
             var ao = audioOrder(ctx, mi0);
             if (ao.length && ao[0] !== 0) { ctx._audioOrder = ao; U.log('player', 'Audio: the file\'s track ' + (ao[0] + 1) + ' put first by StremioK\'s service, so the TV starts on it'); }
         }
@@ -2556,6 +2557,11 @@ var PlayerParts = {};
     // keeps every link (film=1). Not YouTube, DRM, USB files or the service's own links (hlsServiceOk);
     // the service not answering: as it is.
     var HLS_LINK = /\.m3u8?(?:[?#]|$)/i;
+    // A 2016 TV (Tizen 2.x) lacks Let's Encrypt roots in AVPlay, so HTTPS hosts it rejects fall
+    // back to StremioK's service in serviceRetry() instead of routing every HTTPS stream through
+    // Node.js TLS up front.
+    var OLD_TLS = typeof navigator !== 'undefined' && /Tizen 2\./.test(navigator.userAgent || '');
+    function oldTlsFallback(url) { return OLD_TLS && /^https:\/\//i.test('' + (url || '')); }
     function hlsServiceOk(ctx) {
         if (!useAV || !ctx || ctx.yt || ctx.trailer || ctx.localFile || (ctx.stream && ctx.stream._drm)) { return false; }
         if (typeof YTPlay === 'undefined' || !YTPlay.liveOpen || YTPlay.installMode() === 'browser') { return false; }
@@ -2576,11 +2582,25 @@ var PlayerParts = {};
     // answering): failed(), the way it went on before, not the stream as it is again.
     function serviceRetry(failed) {
         var c = S.ctx;
-        if (S.playing || !c || c._played || c._relay || c._svcTried || _reco.tries || !hlsServiceOk(c)) { return false; }
+        if (S.playing || !c || c._played || c._relay || c._svcTried || _reco.tries) { return false; }
+        var isHls = hlsServiceOk(c);
+        var isFileFallback = !isHls && useAV && oldTlsFallback(c.url) && !c.yt && !c.trailer && !c.localFile && !(c.stream && c.stream._drm) &&
+            typeof YTPlay !== 'undefined' && YTPlay.fileOpen && YTPlay.installMode() !== 'browser' &&
+            !/\.mpd(?:[?#]|$)/i.test(c.url || '');
+        if (!isHls && !isFileFallback) { return false; }
         c._svcTried = c._svcRetry = true;
-        U.log('player', 'Didn’t open: trying it through StremioK’s service, with the source’s headers (' + where(c.url) + ')');
+        U.log('player', 'Didn’t open: trying it through StremioK’s service (' + where(c.url) + ')');
         spinner(true, U.t('Trying it through StremioK’s service…'));
         var live = !!S.isLive, token = _playToken;
+        if (isFileFallback) {
+            var lan = typeof Stremio !== 'undefined' && Stremio.getPrefs ? !!Stremio.getPrefs().allowLocal : false;
+            YTPlay.fileOpen(c.url, U.sanitizeHeaders(c._headers), lan, c._blank || null, c._audioOrder || null, c._delay || 0, c._sub2 >= 0 ? c._sub2 : -1, c._dts || '', c._dts ? c._dtsTrack : -1).then(function (r) {
+                if (S.ctx !== c || !S.active || token !== _playToken) { return; }
+                if (!relayed(c, r, null, false)) { spinner(false); failed(); return; }
+                startAV(c.url);
+            }, function () { if (S.ctx === c && S.active && token === _playToken) { spinner(false); failed(); } });
+            return true;
+        }
         YTPlay.liveOpen(c.url, c._headers, true, { fix: false, film: !live }).then(function (r) {
             if (S.ctx !== c || !S.active || token !== _playToken) { return; }
             if (!relayed(c, r, null, false)) { spinner(false); failed(); return; }
@@ -2652,7 +2672,7 @@ var PlayerParts = {};
         var url = ctx.url || '';
         if (!/^https?:\/\//i.test(url) || /^http:\/\/(localhost|127\.0\.0\.1)[:\/]/i.test(url)) { return false; }
         if (HLS_LINK.test(url) || (ctx.formatInfo && ctx.formatInfo.container === 'hls') || /\.mpd(?:[?#]|$)/i.test(url)) { return false; }
-        if (ctx.viaService || ctx._blank || ctx._delay || ctx._sub2 >= 0 || ctx._dts) { return true; }   // (…its DTS converted on the TV: dtsCheck)   // (its other subtitle tracks blanked: blankFits; its sound moved: Audio delay; a built-in second subtitle: P.sub2Open)
+        if (ctx.viaService || ctx._blank || (ctx._audioOrder && ctx._audioOrder.length) || ctx._delay || ctx._sub2 >= 0 || ctx._dts) { return true; }   // (…its DTS converted on the TV: dtsCheck)   // (its other subtitle tracks blanked: blankFits; its sound moved: Audio delay; a built-in second subtitle: P.sub2Open)
         var h = U.sanitizeHeaders(ctx._headers);
         return !!h && (!useAV || !!(h.origin || h.accept || h.lang));
     }

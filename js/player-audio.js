@@ -22,6 +22,7 @@
 
     var _audioIdx = null;    // currently selected audio track index
     var _audioPending = false; // apply the remembered/preferred track once playback is running
+    var _audioUserPicked = false; // user manually selected an audio track this playback
     var _audioSteadySince = 0; // when playback was last seen running without buffering/seeking
     // The automatic pick (Safe) waits for playback to settle, but only briefly (1.2.5: it
     // used to be 1.5 s after a seek plus 1.5 s steady, 3-4 s of the wrong language on a
@@ -38,7 +39,7 @@
     function settleMs() { return getAudioCfg().wait * 1000; }
     var _reseek = null;          // { at, mark: S.lastSeekAt when it was asked }
 
-    function resetAudio() { _audioIdx = null; _audioPending = false; _reseek = null; _held = null; }
+    function resetAudio() { _audioIdx = null; _audioPending = false; _audioUserPicked = false; _reseek = null; _held = null; }
     // Playback is starting. The track is picked only once it's running (play-time ticks):
     // selected before play(), the TV records the choice but keeps decoding the default
     // track, and then ignores re-selecting it.
@@ -136,8 +137,18 @@
         var tracks = getAudioTracks();
         _audioIdx = playingAudioIndex(tracks);
         var pos = preferredPos(tracks);
-        if (pos >= 0 && tracks[pos].index !== _audioIdx) { selectAudio(tracks[pos].index, U.t('Audio: {track}', { track: audioLabel(tracks[pos], pos) })); }
+        if (pos >= 0 && tracks[pos].index !== _audioIdx) {
+            var own = P.fileTracks ? P.fileTracks('audio', tracks) : null;
+            selectAudio(tracks[pos].index, U.t('Audio: {track}', { track: audioLabel(tracks[pos], pos, own && own[pos]) }));
+        }
     }
+    // Re-run preferred-language pick once the MKV header (S.mi) arrives, for TVs (e.g. Tizen 2.4)
+    // where AVPlay omits language/channel tags on tracks like FLAC.
+    P.audioMiIn = function () {
+        if (S.playing && !_audioPending && !_audioUserPicked) {
+            try { applyPreferredAudio(); } catch (e) {}
+        }
+    };
     // The track to play (its position in tracks), or -1: leave the one playing.
     function preferredPos(tracks) {
         if (tracks.length < 2) { return -1; }
@@ -232,25 +243,36 @@
         return tracks.length ? tracks[0].index : null;
     }
 
-    function audioLabel(tr, n) {
+    function cleanCh(ch, own) {
+        var n = parseInt('' + (ch || ''), 10);
+        if (n > 0) { return n; }
+        var o = own && parseInt('' + (own.channels || ''), 10);
+        return o > 0 ? o : 0;
+    }
+    function effectiveLang(info, own) {
+        var fl = own && own.lang && own.lang !== 'und' ? own.lang : '';
+        var tl = info && infoLang(info);
+        return fl || (tl && tl !== 'und' ? tl : '');
+    }
+    function audioLabel(tr, n, own) {
         var info = trackInfo(tr);
-        var lang = info && infoLang(info);
-        var ch = info && (info.channels || info.channel);
+        var lang = effectiveLang(info, own);
+        var ch = cleanCh(info && (info.channels || info.channel), own);
         var parts = [];
-        parts.push((lang && lang !== 'und' && lang !== '') ? lang : U.t('Audio {n}', { n: n + 1 }));
+        parts.push(lang ? langName(lang) : U.t('Audio {n}', { n: n + 1 }));
         if (ch) { parts.push(ch + 'ch'); }
         return parts.join('  ·  ');
     }
     // Menu wording: "English  ·  6ch  ·  EAC3  (eng)"; the raw tag keeps regional
     // variants apart (es-419 vs es-ES).
     function audioMenuLabel(tr, n, own) {
-        var info = trackInfo(tr), lang = infoLang(info);
-        var ch = info.channels || info.channel, codec = info.fourCC || info.codec || '';
-        var parts = [lang && lang !== 'und' ? langName(lang) : U.t('Audio {n}', { n: n + 1 })];
+        var info = trackInfo(tr), lang = effectiveLang(info, own);
+        var ch = cleanCh(info.channels || info.channel, own), codec = info.fourCC || info.codec || (own && own.codec) || '';
+        var parts = [lang ? langName(lang) : U.t('Audio {n}', { n: n + 1 })];
         if (ch) { parts.push(ch + 'ch'); }
         if (codec) { parts.push(('' + codec).toUpperCase()); }
         var label = parts.join('  ·  ');
-        label = (lang && lang !== 'und' && langName(lang).toLowerCase() !== ('' + lang).toLowerCase()) ? label + '  (' + lang + ')' : label;
+        label = (lang && langName(lang).toLowerCase() !== ('' + lang).toLowerCase()) ? label + '  (' + lang + ')' : label;
         var note = own && P.fileTrackNote ? P.fileTrackNote(own) : '';   // (its own name, from the file's header: "Commentary with the director")
         // (the file's DTS track, the TV handed it converted: said so — the TV's codec is the new one)
         var conv = own && own.codec === 'dts' && !/dts/i.test('' + codec) && P.dtsLabel ? P.dtsLabel() : '';
@@ -401,10 +423,11 @@
             return { label: audioMenuLabel(tr, x.n, own && own[x.n]), sel: (tr.index === _audioIdx),
                 run: function () {
                     if (stuck) { closeMenu(); U.toast(cantSwitchText(), 6000); return; }
+                    _audioUserPicked = true;
                     // re-picking the checked track re-applies it (see selectAudio)
-                    selectAudio(tr.index, U.t('Audio: {track}', { track: audioLabel(tr, x.n) }), tr.index === _audioIdx);
-                    var info = trackInfo(tr);
-                    var sel = { url: S.ctx.url, index: tr.index, lang: infoLang(info), ch: info.channels || info.channel || '' };
+                    selectAudio(tr.index, U.t('Audio: {track}', { track: audioLabel(tr, x.n, own && own[x.n]) }), tr.index === _audioIdx);
+                    var info = trackInfo(tr), fOwn = own && own[x.n];
+                    var sel = { url: S.ctx.url, index: tr.index, lang: effectiveLang(info, fOwn), ch: cleanCh(info.channels || info.channel, fOwn) || '' };
                     rememberAudio(S.ctx.id, sel);
                     if (seriesOf(S.ctx)) { rememberAudio(seriesOf(S.ctx), { url: sel.url, index: sel.index, lang: sel.lang, ch: sel.ch }); }
                     closeMenu();

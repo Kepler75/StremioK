@@ -4841,7 +4841,25 @@ function isLanName(host) {
 // May a redirect go from the file's own host to this one? Not into the home network from a host
 // outside it, unless Local-network links from internet addons allows it.
 function fileHopOk(firstHost, nextHost, lan) { return lan || isLanName(firstHost) || !isLanName(nextHost); }
+// Shared keep-alive agents for liveFile(): avoids re-parsing cacert.pem / recreating SSL_CTX
+// and avoids redoing TCP+TLS handshakes on every FILE_WINDOW chunk and every seek on older TVs.
+var _relayHttpAgent = null, _relayHttpsAgent = null;
+function relayAgent(proto) {
+    if (proto === 'https:') {
+        if (!_relayHttpsAgent) {
+            var aOpts = { keepAlive: true, keepAliveMsecs: 30000, maxSockets: 4, maxFreeSockets: 2 };
+            var cas = caList();
+            if (cas.length) { aOpts.ca = cas; }
+            aOpts.ciphers = 'ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305:ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:AES128-GCM-SHA256:HIGH:!aNULL:!MD5';
+            _relayHttpsAgent = new https.Agent(aOpts);
+        }
+        return _relayHttpsAgent;
+    }
+    if (!_relayHttpAgent) { _relayHttpAgent = new http.Agent({ keepAlive: true, keepAliveMsecs: 30000, maxSockets: 4, maxFreeSockets: 2 }); }
+    return _relayHttpAgent;
+}
 function liveFile(s, req, res) {
+    try { if (res.socket && res.socket.setNoDelay) { res.socket.setNoDelay(true); } } catch (e) {}
     if ((s.keep || s.delay || s.sub2 >= 0 || (s.audio && s.audio.length) || s.dts) && s.plan === undefined) {   // (blanking or the sound moved: the plan first, once; meanwhile the player's requests wait)
         if (s.planWait) { s.planWait.push(function () { liveFile(s, req, res); }); return; }
         s.planWait = [function () { liveFile(s, req, res); }];
@@ -4888,9 +4906,8 @@ function liveFile(s, req, res) {
         var h = liveHeaders(s);
         if (ask) { h.Range = ask; }
         arm();
-        var opts = { hostname: pu.hostname, port: pu.port, path: pu.path, headers: h };
+        var opts = { hostname: pu.hostname, port: pu.port, path: pu.path, headers: h, agent: relayAgent(pu.protocol) };
         if (pu.auth && pu.hostname === firstHost) { opts.auth = pu.auth; }   // (a WebDAV folder's sign-in in its link: to its own host only, never one it sends us on to)
-        if (pu.protocol === 'https:' && caList().length) { opts.ca = caList(); }
         try {
             r = (pu.protocol === 'https:' ? https : http).get(opts, function (resp) {
                 if (gone) { resp.resume(); return; }
@@ -4921,11 +4938,12 @@ function liveFile(s, req, res) {
     // The answer passed on as it comes (through give when blanked), the host paused while the
     // player is behind; then done().
     function pipe(resp, done) {
+        var lastArm = 0;
         resp.on('data', function (c) {
             if (gone) { return; }
-            s.last = Date.now();
-            arm();
-            if (!give(bl ? bl.push(c) : c)) { rest(); resp.pause(); res.once('drain', function () { if (!gone) { arm(); resp.resume(); } }); }
+            var now = Date.now();
+            if (now - lastArm >= 2000) { lastArm = now; s.last = now; arm(); }
+            if (!give(bl ? bl.push(c) : c)) { rest(); resp.pause(); res.once('drain', function () { if (!gone) { lastArm = Date.now(); arm(); resp.resume(); } }); }
         });
         resp.on('end', function () { if (!gone) { rest(); done(); } });
         resp.on('error', function () { fail(502, 'the host stopped sending'); });
