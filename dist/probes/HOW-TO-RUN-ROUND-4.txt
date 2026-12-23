@@ -1,0 +1,46 @@
+StremioK on a 2016 Samsung TV (Tizen 2.4), round 4
+==================================================
+
+Thank you for round 3: StremioK runs on this TV, MKV files play, and StremioK's background part
+works. Round 3 also had two problems, both ours:
+- The red box (TVApps.youTubeApp) came from round 3's package itself: it was put together from
+  a half-finished change. This round's StremioK is exactly the published 2.4.29, adapted for this
+  TV, so that error is gone, and trailers and YouTube videos should now show what really happens.
+- The live test stream in probes 4 and 5 had stopped existing, so "live fails" told us nothing.
+  Probe 6 tests live streams again, properly.
+
+Two packages. Install them with Apps2Samsung's file upload, one at a time, in this order:
+
+  1. StremioK-probe-6-live.wgt               (about 20 minutes)
+  2. StremioK-2.4.29-tizen24-round4.wgt      (StremioK itself, replaces round 3's: 15 minutes)
+
+The other test apps ("SK Probe 1" to "SK Probe 5") can be deleted.
+
+
+Test app 6 ("SK Probe 6")
+-------------------------
+- First switch the TV off and on (so StremioK isn't running in the background), then open
+  "SK Probe 6" and leave the remote alone.
+- Small videos play at the top right, one at a time: first our own test pictures (a moving
+  pattern with a beep), then news channels (DW, CBS) and two test channels.
+- Partway through it waits for StremioK's background part to start: that can take up to
+  4 minutes, the status line counts the seconds. That's expected.
+- If the app closes, freezes or the screen goes black for more than 2 minutes: press the
+  remote's Home/Exit button, and open "SK Probe 6" again. It carries on after that test.
+- At the end the report appears: take a photo of EVERY page (▲ ▼ change the page).
+
+
+StremioK ("StremioK")
+---------------------
+Install it over round 3's StremioK. Then:
+- Open it and wait 1 minute. Press 8, photograph the report, press 8 again to close it.
+- Please try these, and take a photo of each screen (and of any red box at the bottom left):
+    a. Movies: open a film and play its trailer (Trailer). The first time it can take 2 to 3
+       minutes: StremioK's background part starts slowly on this TV. Wait, then photograph.
+    b. YouTube: open a video and play it. Photograph what happens after a minute.
+    c. If you have an IPTV list (Settings › Content › IPTV), play a live channel from it.
+       Photograph what happens after a minute.
+- To finish: press 8 and photograph the report.
+
+
+Good photos: straight on, the whole screen, the text readable. Thank you!
