@@ -194,7 +194,8 @@
     function continueList() {
         var all = progressAll();
         var arr = [];
-        for (var k in all) { if (Object.prototype.hasOwnProperty.call(all, k)) { arr.push(all[k]); } }
+        var ytOut = typeof YouTube !== 'undefined' && YouTube.cwOn && !YouTube.cwOn();   // (Settings › Content › YouTube: kept out)
+        for (var k in all) { if (Object.prototype.hasOwnProperty.call(all, k) && !(ytOut && all[k] && /^ytk:/.test('' + all[k].id))) { arr.push(all[k]); } }
         arr.sort(function (a, b) { return b.updated - a.updated; });
         return arr;
     }

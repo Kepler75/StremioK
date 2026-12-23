@@ -207,7 +207,7 @@ var PlayerParts = {};
                        added: added || undefined };
         }
         writeProgress(all);
-        if (typeof StremioSync !== 'undefined' && StremioSync.onProgress) { StremioSync.onProgress(S.ctx, S.cur, S.dur, !fromTicker); }   // (your Stremio account's place)
+        if (typeof StremioSync !== 'undefined' && StremioSync.onProgress && !(typeof YouTube !== 'undefined' && YouTube.hiddenFromCw && YouTube.hiddenFromCw(S.ctx.id))) { StremioSync.onProgress(S.ctx, S.cur, S.dur, !fromTicker); }   // (your Stremio account's place)
         if (!fromTicker && typeof NuvioSync !== 'undefined' && NuvioSync.soon) { NuvioSync.soon(); }   // (a Nuvio account's: js/nuvio-sync.js)
     }
     // What's saved to resume: a converted playback's own link (not the server's conversion), and a
@@ -1195,6 +1195,15 @@ var PlayerParts = {};
     // After a failure: the player closes a moment later, unless by then something else plays
     // (another title, another source, a retry of this one): only the playback that failed.
     var _exitTimer = null;
+    // A YouTube video (not a live channel, nor IPTV's) StremioK couldn't play: the player closes and
+    // the YouTube app is offered for it, when the TV has one (TVApps.offerYouTube). false: not offered.
+    function offerYouTubeApp(c, why) {
+        if (!c || !c.yt || S.isLive || S.pip || /^iptv:/.test(c.id || '') || typeof TVApps === 'undefined' || !TVApps.youTubeApp()) { return false; }
+        U.log('player', 'YouTube video not played here: the YouTube app offered');
+        exit();
+        setTimeout(function () { TVApps.offerYouTube(c.yt, why); }, 300);
+        return true;
+    }
     function exitLater() {
         if (S.pip) { pipEnd(true); return; }
         var ctx = S.ctx, token = _playToken;
@@ -2394,6 +2403,7 @@ var PlayerParts = {};
             }
             if (!notice && convertOnFail()) { return; }
             if (nextSourceOnFail(notice)) { return; }
+            if (offerYouTubeApp(c, notice ? notice.text : why)) { return; }
             toast(notice ? notice.text : why, notice ? 8000 : undefined);
             exitLater();
         }
@@ -2452,6 +2462,7 @@ var PlayerParts = {};
         if (S.playStarted && isPaused()) { return; }
         U.log('player', 'Didn’t start: nothing played in ' + (startMs() / 1000) + ' s (' + where(S.ctx && S.ctx.url) + ')');
         spinner(false);
+        if (offerYouTubeApp(S.ctx, U.t('YouTube’s video didn’t start here.'))) { return; }
         toast(U.t('Didn’t start: nothing played in {n} seconds. Try another source.', { n: startMs() / 1000 }), 6000);
         exitLater();
     }
@@ -2556,6 +2567,11 @@ var PlayerParts = {};
     // keeps every link (film=1). Not YouTube, DRM, USB files or the service's own links (hlsServiceOk);
     // the service not answering: as it is.
     var HLS_LINK = /\.m3u8?(?:[?#]|$)/i;
+    // A 2016 TV (Tizen 2.x): its player has no Let's Encrypt root (CONNECTION_FAILED at once,
+    // Tizen 2.4 probe 4), so every https source goes through the service, which carries its own
+    // list of trusted certificates (service/cacert.pem).
+    var OLD_TLS = typeof navigator !== 'undefined' && /Tizen 2\./.test(navigator.userAgent || '');
+    function oldTls(url) { return OLD_TLS && /^https:\/\//i.test('' + (url || '')); }
     function hlsServiceOk(ctx) {
         if (!useAV || !ctx || ctx.yt || ctx.trailer || ctx.localFile || (ctx.stream && ctx.stream._drm)) { return false; }
         if (typeof YTPlay === 'undefined' || !YTPlay.liveOpen || YTPlay.installMode() === 'browser') { return false; }
@@ -2565,7 +2581,7 @@ var PlayerParts = {};
     }
     function viaService(ctx) {
         if (!hlsServiceOk(ctx)) { return false; }
-        if (ctx.viaService) { return true; }
+        if (ctx.viaService || oldTls(ctx.url)) { return true; }
         var mode = P.playerCfg().hls;
         return mode === 'all' || (mode === 'headers' && !!U.sanitizeHeaders(ctx._headers));
     }
@@ -2652,6 +2668,7 @@ var PlayerParts = {};
         var url = ctx.url || '';
         if (!/^https?:\/\//i.test(url) || /^http:\/\/(localhost|127\.0\.0\.1)[:\/]/i.test(url)) { return false; }
         if (HLS_LINK.test(url) || (ctx.formatInfo && ctx.formatInfo.container === 'hls') || /\.mpd(?:[?#]|$)/i.test(url)) { return false; }
+        if (oldTls(url)) { return true; }   // (a 2016 TV: its player can't open a Let's Encrypt site)
         if (ctx.viaService || ctx._blank || ctx._delay || ctx._sub2 >= 0 || ctx._dts) { return true; }   // (…its DTS converted on the TV: dtsCheck)   // (its other subtitle tracks blanked: blankFits; its sound moved: Audio delay; a built-in second subtitle: P.sub2Open)
         var h = U.sanitizeHeaders(ctx._headers);
         return !!h && (!useAV || !!(h.origin || h.accept || h.lang));

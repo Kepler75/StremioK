@@ -30,6 +30,7 @@ In StremioK's own storage:
 - your channels' TV guides, up to 2 days old, each with its link (an Xtream one has your
   username and password in it);
 - with Trakt connected: your Trakt history and sign-in tokens;
+- signed in to YouTube: its sign-in token, your name and address (never exported);
 - with your Stremio account connected: its sign-in key and a copy of its library;
 - your media servers' and network folders' addresses and sign-ins (a folder's password, not a
   server's), and while StremioK runs, each server's titles.
@@ -53,7 +54,7 @@ is shown or appears in an error message, and in the logs.
 | Your Stremio account | To import: read once, then signed out. Connected: what you play (where you stopped, watched), your marks and Library changes. No password reaches the TV | When you import, or while connected |
 | Nuvio (`api.nuvio.tv`) | Its TV sign-in; profiles, addons, plugins, progress, watched marks (an import then signs out); synced: progress, watched marks, Library | Importing, or connected |
 | TheIntroDB, SkipDB, IntroDB, AniSkip, ARM | The title's ids, season, episode and length, to find skip times | As something plays |
-| YouTube | What any YouTube page asks for (no account, no key), through StremioK's service | YouTube videos, trailers, YouTube catalogs |
+| YouTube | What any YouTube page asks for (no key), through StremioK's service; signed in, requests for your subscriptions, channels and lists, with your sign-in (never for videos) | YouTube videos, trailers, YouTube catalogs; your account's once signed in |
 | SponsorBlock (`sponsor.ajay.app`) | The first 4 characters of a hash of the video's id: the answer covers every video sharing them, so it isn't told which one. For DeArrow titles in a list, the listed videos' ids (what a channel lists, not what you watch) | YouTube videos and lists |
 | Media servers (debrid services, the hosts in a source's link) | Requests for the video itself, with whatever the link carries (debrid tokens) and the headers an addon asks for | As something plays or downloads |
 | IPTV providers, extra TV guides you add | Requests for your playlists, guides and channels, with the username and password in their links and a channel's own headers; a Stalker portal gets your MAC address, through StremioK's service. Xtream and Stalker ones are also asked for films and series (a portal, by title) | As you load playlists and watch |
@@ -141,7 +142,7 @@ TizenBrew serves every module from the same address, so they share one storage. 
 TizenBrew module you install can read what StremioK keeps (API keys, addon links with their
 tokens, playlist links with any username and password, network folders' sign-ins, the stream links of what you're watching
 with their request headers, which can carry debrid tokens, remembered subtitle links, the
-sources you've played, Trakt's and Stremio's sign-ins) and reach StremioK's service. Only install
+sources you've played, Trakt's, Stremio's and YouTube's sign-ins) and reach StremioK's service. Only install
 modules you trust, or use the sideloaded app, which keeps its data to itself.
 
 ## Clearing what's kept
@@ -149,6 +150,7 @@ modules you trust, or use the sideloaded app, which keeps its data to itself.
 - **Trakt:** disconnecting stops everything under way for that sign-in and clears what was kept
   from Trakt (history, Continue Watching, rows, ratings) and the changes waiting.
 - **Stremio account:** disconnecting signs out and clears the copy of its library.
+- **YouTube account:** *Sign out* withdraws the sign-in at Google and forgets it here.
 - **AIOManager:** *Forget AIOManager* (see [Getting started](USER-GUIDE.md#add-your-addons)).
 - **Saved copies:** Settings › Diagnostics › Storage › *Clear saved copies*.
 - **USB:** *Clear the USB index* and *Forget matches* (Settings › Content › USB drive).

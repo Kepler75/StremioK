@@ -1515,7 +1515,7 @@
         if (S.ctx && S.ctx.zapTo) {
             _chDigits += n;
             if (_chTimer) { clearTimeout(_chTimer); _chTimer = null; }
-            function go() { var k = +_chDigits; _chDigits = ''; if (_chTimer) { clearTimeout(_chTimer); _chTimer = null; } if (k > 0 && S.ctx && S.ctx.zapTo) { S.ctx.zapTo(k); } }
+            var go = function () { var k = +_chDigits; _chDigits = ''; if (_chTimer) { clearTimeout(_chTimer); _chTimer = null; } if (k > 0 && S.ctx && S.ctx.zapTo) { S.ctx.zapTo(k); } };   // (a function expression: old WebKit refuses a declaration in a block)
             if (_chDigits.length >= 2) { go(); return; }
             U.toast(U.t('Channel {n}', { n: _chDigits + '_' }), CH_WAIT_MS);
             _chTimer = setTimeout(go, CH_WAIT_MS);

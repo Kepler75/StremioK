@@ -281,7 +281,7 @@ ends with **See all ›**: all of it in Discover, by type and Library.
 
 📅, after Watching, a row a day.
 
-- **Coming up:** the episodes of the shows in Watching airing in the next 60 days, each card
+- **Coming up:** the next 60 days' episodes of the shows in Watching or watched lately, each card
   tagged with its episode (S2E5) and its title in the strip above; several of a show's
   episodes on one day are in their order. OK opens the show on that episode.
 - **Watched** (below, behind *▸ Watched: the last 30 days*, so scrolling down the coming days doesn't run
@@ -339,8 +339,9 @@ Search (top menu) asks every addon catalog that can search.
 
 A movie opens on its sources. A series opens on its seasons and episodes. Each page has the
 title's **logo** when it has one, a **ratings line** (IMDb, Rotten Tomatoes, audience score,
-Metacritic, Letterboxd) with an MDBList key, and its synopsis. BACK returns through the title
-and person pages you came by.
+Metacritic, Letterboxd) with an MDBList key, and its synopsis. With a TMDB key, the name,
+synopsis and genres come in StremioK's language (Settings › Content › Integrations › *Details
+language*). BACK returns through the title and person pages you came by.
 
 ### Seasons and episodes
 
@@ -779,7 +780,7 @@ An Xtream account's films and series come with its channels, as do a Stalker por
 
 ## YouTube
 
-StremioK has its own YouTube, through its bundled service: nothing to install, no account.
+StremioK has its own YouTube, through its bundled service: nothing to install, no account needed.
 
 ### Your YouTube catalogs
 
@@ -792,6 +793,10 @@ Settings › Content › **YouTube** (see the [settings reference](SETTINGS.md#y
 - **YouTube in Search** (On by default) adds **YouTube · Videos**, **YouTube · Channels** and
   **YouTube · Live now** rows to Search.
 - **Hold OK on a YouTube channel or playlist card** (in Search, or an addon's) to add it.
+- **YouTube account** (optional): sign in with a code on your phone for a **Subscriptions** row
+  (your channels' newest videos) and **+ Add my channels and lists** (private lists, Watch later
+  and Liked videos too). Videos play as they do signed out: it doesn't unlock any YouTube refuses.
+- **A video YouTube refuses** offers YouTube from your Streaming apps.
 - **+ Copy from YouTubio** (with a YouTubio addon installed): its catalogs become yours, then
   it offers to remove the YouTubio addon. Its own feeds that need its sign-in (subscriptions,
   watch later) aren't copied.

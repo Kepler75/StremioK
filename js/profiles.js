@@ -21,7 +21,7 @@ var Profiles = (function () {
         'appshortcuts', 'appsallowed', 'bigdb', 'importurl', 'aspects',
         'iptv.every', 'iptv.size', 'iptv.measured', 'liveformat', 'livefix', 'local.index', 'local.indexes', 'local.matches',
         'local.fixes', 'local.matching', 'local.hidden', 'netfolders', 'plugins', 'downloads', 'homesnap', 'homecache',
-        'homepreview', 'session', 'lastlog', 'startup', 'latest', 'ratings'];   // (ratings: titles' age ratings from TMDB, js/stremio.js ageRating)   // (latest: the newest StremioK on npm, Settings › About — the TV's)
+        'homepreview', 'session', 'lastlog', 'startup', 'latest', 'ratings', 'localDetails'];   // (ratings: titles' age ratings from TMDB, js/stremio.js ageRating; localDetails: their names and synopses in a language, keyed by it)   // (latest: the newest StremioK on npm, Settings › About — the TV's)
     var TV_PREFIX = ['iptv.cache.', 'local.index.', 'plugins.code.'];   // (a playlist's channels by its id: a copy of it in two profiles shares them)
     // A profile's own IPTV (2.4.15: each its own playlists, the TV's before): what's copied into
     // every other profile once, from the first profile's (where the TV's always were), so no one's

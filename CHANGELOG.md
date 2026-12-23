@@ -3,6 +3,28 @@
 What changed in each version of StremioK, newest first. How everything works is in the
 [user guide](docs/USER-GUIDE.md).
 
+## 2.4.28 — 2026-12-22
+New:
+- **Ukrainian** (Українська), translated by [voverloker](https://github.com/voverloker): 18
+  languages now.
+- **YouTube account** (Settings › Content › YouTube): sign in with a code on your phone, as on
+  YouTube's TV app, for a **Subscriptions** row and **+ Add my channels and lists** (private
+  lists, Watch later and Liked videos too). Videos play as they do signed out; each profile signs
+  in for itself.
+- **A video YouTube refuses** (a trailer or a YouTube video) offers your YouTube app when it's
+  in your Streaming apps, opened on that video.
+- **YouTube in Continue watching** (Settings › Content › YouTube): turn it off to keep YouTube
+  videos out; each still resumes where you left it.
+- **Details language** (Settings › Content › Integrations, with a TMDB key): titles' and
+  episodes' names, synopses and genres from TMDB in StremioK's language, or one you pick (a
+  country's version too), instead of the addon's English.
+- **Calendar's Coming up** also follows the shows you watched in the last 60 days.
+
+Fixed:
+- **A password box** in any language but English showed the password as you typed it.
+- **A Continue watching entry your account says you finished** no longer shows again at the
+  next start.
+
 ## 2.4.27 — 2026-12-18
 New:
 - **A second channel in a small picture** (#49), Menu › *Second channel*: one of your playlists'

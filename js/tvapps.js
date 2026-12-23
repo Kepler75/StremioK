@@ -172,7 +172,51 @@ var TVApps = (function () {
         return true;
     }
 
+    // ---- a video StremioK can't play: on YouTube's own app ----
+    // Tizen: only the YouTube app in your Streaming apps (one merely installed isn't offered: the
+    // message stays as it was), opened on the video the way Smart Hub hands one over (PAYLOAD
+    // "v=<id>"; one that won't take it opens on its home screen).
+    // Android: the YouTube app's own link (AndroidYouTube, android/web/shim.js).
+    function youTubeApp() {
+        if (window.AndroidYouTube && AndroidYouTube.has()) { return { id: 'android', name: 'YouTube' }; }
+        if (!available()) { return null; }
+        var mine = shortcuts();
+        for (var i = 0; i < mine.length; i++) { if (serviceKey(mine[i].name) === 'youtube') { return mine[i]; } }
+        return null;
+    }
+    function ytIdOf(x) {
+        var m = /(?:[?&]v=|youtu\.be\/|^ytk:v:|^)([A-Za-z0-9_-]{11})(?:$|[&#?])/.exec('' + (x || ''));
+        return m ? m[1] : '';
+    }
+    function openYouTube(vid) {
+        if (window.AndroidYouTube && AndroidYouTube.has()) {
+            return AndroidYouTube.open(vid) ? Promise.resolve() : Promise.reject(new Error(U.t('Not available here')));
+        }
+        var app = youTubeApp();
+        if (!app) { return Promise.reject(new Error(U.t('Not available here'))); }
+        U.log('apps', 'Opening the YouTube app on a video StremioK couldn’t play');
+        var dial = (typeof YTPlay !== 'undefined' && YTPlay.ytAppOpen) ? YTPlay.ytAppOpen(vid) : Promise.reject(new Error('no service'));
+        return dial.then(null, function (e) {
+            U.log('apps', 'The TV’s DIAL server didn’t take it (' + e.message + '): opening the app');
+            return openTitle(app, 'v=' + vid);
+        });
+    }
+    // (the TV's own DIAL server, what a phone's cast button talks to: "v=<id>" to its YouTube starts that
+    // video — asked through StremioK's service, YTPlay.ytAppOpen, as the server refuses a web page's
+    // request: HTTP 403 on the 2017 TV, 2026-12-18; Smart Hub's PAYLOAD only opened YouTube's home)
+    // why: what went wrong (the dialog's text); video: its id or page. false: nothing offered (no
+    // YouTube app here), for the caller's own message.
+    function offerYouTube(video, why) {
+        var vid = ytIdOf(video);
+        if (!vid || !youTubeApp() || typeof Views === 'undefined' || !Views.confirm) { return false; }
+        Views.confirm((why ? why + ' ' : '') + U.t('Play it in the YouTube app?'), U.t('Open YouTube'), function () {
+            openYouTube(vid).then(null, function (e) { U.toast(U.t('Couldn’t open YouTube: {why}', { why: e.message }), 5000); });
+        }, { plain: true, focusYes: true });
+        return true;
+    }
+
     return {
+        youTubeApp: youTubeApp, openYouTube: openYouTube, offerYouTube: offerYouTube,
         available: available, installed: installed, launch: launch, openTitle: openTitle,
         serviceKey: serviceKey, appForService: appForService, isApproved: isApproved, approve: approve,
         shortcuts: shortcuts, has: has, add: add, remove: remove, MAX: MAX

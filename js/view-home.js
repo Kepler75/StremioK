@@ -775,7 +775,7 @@
         var base = e.parent || e.id.split(':')[0];
         var a = (art && art[base]) || {};
         var stock = calPoster(base);   // (a title's usual poster: for an entry saved without one, or whose link no longer loads)
-        var c = posterCard({ id: base, type: e.type, name: e.name, poster: a.poster || e.poster || stock, background: a.background || e.background, _posterAlt: stock }, e.type);
+        var c = posterCard({ id: base, type: e.type, name: e.name, poster: a.poster || e.poster || stock, background: a.background || e.background || calBackground(base), _posterAlt: stock }, e.type);
         // Keep the full episode/file id so detail opens on it. With a saved stream the
         // card resumes it directly; long-press offers the Details page instead.
         var preview = { name: e.name, poster: e.poster, type: e.type };
@@ -825,16 +825,28 @@
     // ----- followed shows: "NEW" badges (Continue Watching tab) -----
     // For the series in Continue Watching, the episodes released recently or coming soon
     // are kept on the TV (refreshed every 12 hours in the background from their details).
-    var SHOWINFO_KEY = 'stremiok.showinfo', SHOWINFO_TTL = 12 * 3600 * 1000, SHOWS_MAX = 15;
+    var SHOWINFO_KEY = 'stremiok.showinfo', SHOWINFO_TTL = 12 * 3600 * 1000, SHOWS_MAX = 25, RECENT_DAYS = 60;
     var DAY = 24 * 3600 * 1000;
     var _showRefreshing = false;
     function showIdOf(e) { return e.parent || ('' + e.id).split(':')[0]; }
     function showInfoAll() { return U.store.get(SHOWINFO_KEY, {}) || {}; }
     // done (optional): called once what's kept is current (at once when nothing was stale).
+    // The shows with an episode watched in the last RECENT_DAYS (here, or on Trakt when connected), the
+    // latest first: followed too (Calendar's Coming up, as the Apple apps'), after those in Watching
+    function recentShows(now) {
+        var since = now - RECENT_DAYS * DAY, at = {};
+        var marks = Player.watchedSince(since);
+        if (typeof Trakt !== 'undefined' && Trakt.isConnected() && Trakt.watchedSince) { marks = marks.concat(Trakt.watchedSince(since)); }
+        marks.forEach(function (w) {
+            var m = w.type === 'series' && /^(tt\d+):\d+:\d+$/.exec(w.id || '');
+            if (m && !(at[m[1]] >= w.at)) { at[m[1]] = w.at; }
+        });
+        return Object.keys(at).sort(function (a, b) { return at[b] - at[a]; });
+    }
     function refreshShowInfo(entries, done) {
         if (_showRefreshing) { if (done) { setTimeout(function () { refreshShowInfo(entries, done); }, 2000); } return; }
         var info = showInfoAll(), now = Date.now(), seen = {};
-        var ids = entries.filter(function (e) { return e.type === 'series'; }).map(showIdOf)
+        var ids = entries.filter(function (e) { return e.type === 'series'; }).map(showIdOf).concat(recentShows(now))
             .filter(function (id) { if (seen[id] || !/^tt\d+$/.test(id)) { return false; } seen[id] = 1; return true; })
             .slice(0, SHOWS_MAX);
         var stale = ids.filter(function (id) { return !info[id] || now - info[id].at > SHOWINFO_TTL; });
@@ -882,6 +894,9 @@
     function dayStart(ms) { var d = U.localDate(ms); return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime() - U.clockShiftMs(); }   // (Clock correction: the corrected day's start, as a real moment)
     function dayTitle(ms) { var l = U.dayLabel(ms); return l.charAt(0).toUpperCase() + l.slice(1); }
     function calPoster(id) { return /^tt\d+$/.test(id) ? 'https://images.metahub.space/poster/small/' + id + '/img' : ''; }
+    // (a title's usual wide picture: a landscape tile whose entry saved none and isn't in a Home row,
+    // e.g. Trakt's next episode, shows it rather than its poster cropped)
+    function calBackground(id) { return /^tt\d+$/.test(id) ? 'https://images.metahub.space/background/medium/' + id + '/img' : ''; }
     function codeOfId(id) { var p = ('' + id).split(':'); return p.length >= 3 ? 'S' + p[p.length - 2] + 'E' + p[p.length - 1] : ''; }
     function calendarRows(rows) {
         if (_calCancel) { _calCancel.cancel(); }
@@ -1235,10 +1250,17 @@
     }
     function continueEntries(byActivity) {
         var local = Player.continueList().filter(sound), traktOn = typeof Trakt !== 'undefined' && Trakt.isConnected();
-        if (traktOn && Trakt.watchedPast) { local = local.filter(function (e) { return !Trakt.watchedPast(e); }); }
+        // (an entry an account says was watched after it: removed here for good, not just hidden — hidden,
+        // it showed at the next start until that account's watched list had loaded, its backdrop with it)
+        function stale(e) {
+            if (!(traktOn && Trakt.watchedPast && Trakt.watchedPast(e)) && !(stremioOn && StremioSync.watchedPast(e))) { return false; }
+            Player.removeProgress(e.type, e.id);   // (one added by hand later than its watch isn't "watched since")
+            U.log('home', 'Continue Watching: ' + e.id + ' watched since (your account): removed');
+            return true;
+        }
         var stremioOn = typeof StremioSync !== 'undefined' && StremioSync.isConnected();
+        local = local.filter(function (e) { return !stale(e); });
         if (stremioOn) {
-            local = local.filter(function (e) { return !StremioSync.watchedPast(e); });
             var here = {};
             local.forEach(function (e, i) { here[e.type + ':' + e.id] = i; });
             StremioSync.continueList().forEach(function (s) {
@@ -1602,6 +1624,19 @@
     function fillInfoBox(box, m) {
         if (!box) { return; }
         m = m || {};
+        // (Settings › Integrations › Details language: TMDB's text where it's kept; not yet: asked
+        // once focus rests on the title, and drawn again if it's still the one shown)
+        var raw = m;
+        box.__m = raw;
+        if (Stremio.localized && m.id) {
+            m = Stremio.localized(m);
+            if (Stremio.localWanted(raw.type, raw.id)) {
+                setTimeout(function () {
+                    if (box.__m !== raw) { return; }
+                    Stremio.localDetails(raw.type, raw.id).then(function (x) { if (x && box.__m === raw) { fillInfoBox(box, raw); } });
+                }, 400);
+            }
+        }
         if (!m.logo && typeof EPG !== 'undefined' && (EPG.knows ? EPG.knows(m.id) : /^iptv:/.test(m.id || '')) && EPG.logo && EPG.logo(m.id)) { m = Object.assign({}, m, { logo: EPG.logo(m.id) }); }   // (a channel: its guide's logo)
         var bits = [];
         if (m.releaseInfo) { bits.push(m.releaseInfo); } else if (m.year) { bits.push('' + m.year); }
@@ -1728,6 +1763,17 @@
     }
     function drawStagePanel(p, m, status) {
         U.clear(p);
+        var raw = m;
+        p.__drawn = raw;
+        if (Stremio.localized && m && m.id) {   // (Details language: as in fillInfoBox)
+            m = Stremio.localized(m);
+            if (Stremio.localWanted(raw.type, raw.id)) {
+                setTimeout(function () {
+                    if (!p.parentNode || p.__drawn !== raw) { return; }
+                    Stremio.localDetails(raw.type, raw.id).then(function (x) { if (x && p.parentNode && p.__drawn === raw) { drawStagePanel(p, raw, status); } });
+                }, 400);
+            }
+        }
         p.appendChild(U.el('div', 'sp-title', m.name || m.title || ''));
         if (status) { p.appendChild(U.el('div', 'sp-status', status)); }
         var genres = m.genres || m.genre || [];

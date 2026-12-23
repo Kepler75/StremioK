@@ -109,8 +109,11 @@
             _d.meta = meta;
             if (_d.preview && !meta.poster && _d.preview.poster) { meta.poster = _d.preview.poster; }   // (details without artwork: the card's, so Continue Watching has one)
             if (_d.preview && !meta.background && _d.preview.background) { meta.background = _d.preview.background; }
-            U.spinner(false);
-            afterMeta();
+            // (Settings › Integrations › Details language: TMDB's text asked first, not kept yet —
+            // waited for a moment, so the page isn't drawn twice; later than that: the next redraw's)
+            var drawn = false, go = function () { if (drawn || !still()) { return; } drawn = true; U.spinner(false); afterMeta(); };
+            if (Stremio.localWanted && Stremio.localWanted(type, id)) { Stremio.localDetails(type, id, pageCancel()).then(go, go); setTimeout(go, 1500); }
+            else { go(); }
         }, function (err) {
             if (!still() || (err && err.cancelled)) { return; }   // (left: that's all — not "couldn't load")
             U.spinner(false);
@@ -282,7 +285,8 @@
 
         var body = U.el('div', 'detail-body');
         body.__noScroll = true;   // clipped, never scrolled: the text doesn't shift when focus reaches the buttons
-        body.appendChild(titleNode(meta));
+        var local = Stremio.localKnown ? Stremio.localKnown(_d.type, _d.id) : null;   // (Settings › Integrations › Details language)
+        body.appendChild(titleNode(local && local.name ? Object.assign({}, meta, { name: local.name }) : meta));
         var ep = shownEpisode();   // (an episode's page: its sources, or its Cast & more)
         var bits = [];
         if (ep) {
@@ -297,7 +301,7 @@
             if (meta.runtime) { bits.push(meta.runtime); }
             var own = addonLinks(meta);   // (the addon's links: where the details have none of their own)
             if (meta.imdbRating || own.imdb) { bits.push('★ ' + (meta.imdbRating || own.imdb)); }
-            var genres = (meta.genres && meta.genres.length) ? meta.genres : own.genres;
+            var genres = local && local.genres && local.genres.length ? local.genres : (meta.genres && meta.genres.length) ? meta.genres : own.genres;
             if (genres.length) { bits.push(genres.slice(0, 3).join(', ')); }
         }
         if (meta._from) { bits.push(U.t('Details: {addon}', { addon: meta._from })); }   // (which addon: the highest in Settings › Addons that has them)
@@ -305,7 +309,7 @@
         var ratings = U.el('div', 'detail-ratings');
         body.appendChild(ratings);
         if (!ep) { fillRatings(ratings); }   // (the show's: not the episode's)
-        body.appendChild(U.el('div', 'detail-desc', (ep && spoilerFor(ep) === 'all') ? SPOILER_TEXT : (ep && (ep.overview || ep.description)) || meta.description || ''));
+        body.appendChild(U.el('div', 'detail-desc', (ep && spoilerFor(ep) === 'all') ? SPOILER_TEXT : (ep && (ep.overview || ep.description)) || (local && local.description) || meta.description || ''));
         s.appendChild(body);
 
         // If resuming a series episode, pre-select its season.
@@ -1046,6 +1050,8 @@
     // Plays the first of the list YouTube gives out to StremioK's service (it refuses some studio
     // uploads to its player, though they play on YouTube's site); next: on to the following one
     // when it refuses (false: just that one, picked by hand).
+    // (a trailer YouTube won't give out: your YouTube app offered for it, when it's in your Streaming apps)
+    function offerYouTube(id, why) { return typeof TVApps !== 'undefined' && !!TVApps.offerYouTube && TVApps.offerYouTube(id, why); }
     function playTrailers(list, next) {
         var meta = _d.meta, title = (meta && (meta.name || meta.title)) || '', passed = [], still = pageNow();
         U.spinner(true, U.t('Opening trailer…'));
@@ -1054,14 +1060,20 @@
                 if (!still()) { U.spinner(false); return; }
                 if (i >= list.length) {
                     U.spinner(false);
-                    U.toast(list.length === 1 ? U.t('“{name}” isn’t available from YouTube to StremioK', { name: list[0].name }) : U.t('YouTube won’t give out any of this title’s {n} trailers to StremioK', { n: list.length }), 6000);
+                    var none = list.length === 1 ? U.t('“{name}” isn’t available from YouTube to StremioK', { name: list[0].name }) : U.t('YouTube won’t give out any of this title’s {n} trailers to StremioK', { n: list.length });
+                    if (!offerYouTube(list[0].id, none)) { U.toast(none, 6000); }
                     return;
                 }
                 var t = list[i], page = 'https://www.youtube.com/watch?v=' + t.id;
                 (YTPlay.canPlay ? YTPlay.canPlay(page) : Promise.resolve(true)).then(function (ok) {
                     if (!ok) {
                         U.log('youtube', 'Trailer “' + t.name + '” (' + t.id + ') of “' + title + '”: YouTube didn’t give it out' + (next && i + 1 < list.length ? '; trying the next one' : ''));
-                        if (!next) { U.spinner(false); U.toast(U.t('“{name}” isn’t available from YouTube to StremioK', { name: t.name }), 6000); return; }
+                        if (!next) {
+                            U.spinner(false);
+                            var no = U.t('“{name}” isn’t available from YouTube to StremioK', { name: t.name });
+                            if (!offerYouTube(t.id, no)) { U.toast(no, 6000); }
+                            return;
+                        }
                         passed.push(t);
                         tryAt(i + 1);
                         return;
@@ -1175,6 +1187,13 @@
     // Hide spoilers (Settings › Appearance): for an episode not watched yet, 'pictures' (its still
     // blurred) or 'all' (its synopsis left out too); '' to show it.
     var SPOILER_TEXT = U.t('Synopsis hidden: not watched yet');
+    // TMDB's name for an episode it has no name for in a language ("Episode 5", "Episodio 5", "5. Bölüm"…).
+    function stockEpName(name, num) {
+        var n = '' + (name || ''), m = /^(\D*)(\d+)(\D*)$/.exec(n);
+        if (!m || +m[2] !== +num) { return false; }
+        var words = (m[1] + ' ' + m[3]).replace(/[.:#\-–]/g, ' ').split(/\s+/).filter(Boolean);
+        return words.length <= 1 ? words.join('').length <= 12 : words.join('').length <= 3;   // (one word, "Episodio"; or a few characters, "第 集")
+    }
     function spoilerFor(v) {
         var mode = Stremio.getPrefs().spoilers;
         if (mode === 'off' || !v || _d.collection || episodeWatched(v)) { return ''; }
@@ -1437,7 +1456,7 @@
             e.__onlongpress = function () { if (_d.collection) { collectionMenu(meta, v); } else { episodeMenu(meta, v); } };
             if (_d.target && v.id === _d.target) { _d._epFocus = e; }
             listScroll.appendChild(e);
-            ref.rating = rating; ref.ov = ov;
+            ref.rating = rating; ref.ov = ov; ref.title = title; ref.mark = watched ? '✓ ' : '';
             epRefs.push(ref);
         });
         panel.appendChild(listScroll);
@@ -1479,7 +1498,10 @@
                         // Fill the rating only if OMDb didn't provide one for this episode
                         // (OMDb's dataset is missing IMDb ratings for some episodes).
                         if (ep.rating && !r.rating.textContent) { r.rating.textContent = '★ ' + (Math.round(ep.rating * 10) / 10) + ' TMDb'; }
-                        if (ep.overview && !r.ov.textContent && !r.hideOv) { r.ov.textContent = ep.overview; }
+                        // (Details language: its synopsis and name over the addon's, where TMDB has them
+                        // in it; a stand-in name, "Episodio 5", isn't one)
+                        if (ep.overview && (ep.local || !r.ov.textContent) && !r.hideOv) { r.ov.textContent = ep.overview; }
+                        if (ep.local && ep.name && !_d.collection && !stockEpName(ep.name, r.num)) { r.title.textContent = r.mark + 'E' + (r.num || '?') + '  ' + ep.name; }
                     });
                 });
             }).then(tmdbDone, tmdbDone);   // (however it ends: Cinemeta's where it gave none)

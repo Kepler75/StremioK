@@ -84,6 +84,7 @@ own folders. Not in a Kids profile.
 | *OMDb* | an API key | IMDb episode ratings (the ★ Episode ratings grid). |
 | *MDBList* | an API key | The ratings line on title pages (IMDb, Rotten Tomatoes, audience score, Metacritic, Letterboxd). |
 | *Where to watch: country* | **automatic** (the TV's language region; US when it has none), or a country | The country for TMDB's where-to-watch services and Discover's Browse catalogs. |
+| *Details language* | **automatic** (StremioK's language; English: the addons' own), *As the addons give them*, or a language | With a TMDB key: names, synopses and genres (episodes' too) from TMDB in this language, where it has them. A language without a country: the *Where to watch* country's version, when TMDB has one. |
 | *Trakt account* | connect / disconnect | See [Trakt](USER-GUIDE.md#trakt). |
 | *Trakt sync* | *Sync now*, *Let them go* | When it last synced, changes waiting, and any Trakt refused with what it said. |
 | *Nuvio account* | connect; *Sync now*, *Disconnect* | Kept in step with a Nuvio profile: progress, watched marks, Library. |
@@ -114,7 +115,11 @@ them, ↻ to download one again, and OK on one for *Rename*, *Turn off* /
 
 | Setting | Choices | What it does |
 |---------|---------|--------------|
+| *YouTube account* | Sign in, Sign out | A code entered on your phone; each profile signs in for itself. |
+| *Subscriptions* | **On**, Off | Signed in: your channels' newest videos, a Home feed and Discover catalog. |
+| *+ Add my channels and lists* | | Signed in: each subscribed channel and each of your lists (private ones read signed in) as a catalog. |
 | *YouTube in Search* | **On**, Off | Adds YouTube · Videos, Channels and Live now rows to Search. |
+| *YouTube in Continue watching* | **On**, Off | Off: YouTube videos stay out of it; each still resumes. |
 | *+ Add catalog* | a channel, playlist or search | Up to 40 catalogs, shown as Home feeds and Discover catalogs. A source containing `{term}` becomes a search-only catalog. |
 | Each catalog | *Rename*, *Source*, *Search type* (**Auto**, Videos, Channels, Live now), *Sort order* (**Relevance**, Upload date, Views, Rating; for searches), *Type* (**YouTube**, or your own, like "Podcasts"), *Turn off*, *Remove*, ▲ / ▼ | Live now with a channel: what it's streaming. |
 | *+ Copy from YouTubio* | | With a YouTubio addon installed: its catalogs become yours. |

@@ -37,7 +37,7 @@
 
         var input = document.createElement('input');
         input.id = 'entry-input';
-        input.type = cfg.secret ? U.t('password') : 'text';
+        input.type = cfg.secret ? 'password' : 'text';
         input.className = 'focusable add-input';
         input.value = cfg.value || '';
         if (cfg.placeholder) { input.placeholder = cfg.placeholder; }
@@ -2279,7 +2279,7 @@
     var _ytFocus = null;   // { id, ctl } to focus once the page is drawn again
     function ytDescribe(x) {
         var kind = YouTube.sourceKind(x.src), what = { channel: U.t('Channel'), playlist: U.t('Playlist'), search: U.t('Search') }[kind];
-        var bits = [what + ':  ' + x.src.replace(/^search:/i, '')];
+        var bits = [/^account:/.test(x.src) ? U.t('Your list (read signed in to YouTube)') : what + ':  ' + x.src.replace(/^search:/i, '')];
         if (x.kind !== 'auto') { bits.push(YouTube.KIND_NAMES[x.kind]); }
         if (kind === 'search' && x.sort !== 'relevance') { bits.push(U.t('by {order}', { order: YouTube.SORT_NAMES[x.sort].toLowerCase() })); }
         if (x.type !== 'YouTube') { bits.push(U.t('type “{type}”', { type: x.type })); }
@@ -2289,6 +2289,50 @@
         refreshAddonRows('local:youtube');
         _ytFocus = focus || null;
         renderSettings();
+    }
+    // Signing in to YouTube (Settings › Content › YouTube): its code to enter on a phone, as Trakt's.
+    function ytSignIn() {
+        var existing = document.querySelector('.modal-overlay');
+        if (existing) { existing.parentNode.removeChild(existing); }
+        var overlay = U.el('div', 'modal-overlay'), box = U.el('div', 'modal-box');
+        box.appendChild(U.el('div', 'modal-msg', U.t('Sign in to YouTube')));
+        var body = U.el('div', 'trakt-connect');
+        body.appendChild(U.el('div', 'tc-line', U.t('Starting…')));
+        box.appendChild(body);
+        var row = U.el('div', 'modal-row'), cancel = U.el('div', 'pill focusable modal-btn', U.t('Cancel'));
+        cancel.__onselect = function () { closeModal(); };
+        row.appendChild(cancel); box.appendChild(row); overlay.appendChild(box);
+        document.body.appendChild(overlay);
+        showModal(overlay, cancel);
+        var stop = YouTube.signIn({
+            onCode: function (code, url) {
+                U.clear(body);
+                var qrSpot = U.el('div', 'tc-qr-spot');
+                body.appendChild(qrSpot);
+                var goTo = body.appendChild(U.el('div', 'tc-line', U.t('On your phone or computer, go to:')));
+                (typeof qrcode !== 'undefined' ? Promise.resolve() : U.loadScript('js/qrcode.js')).then(function () {
+                    var qr = U.qrCanvas(url, 8);
+                    if (!qr || !qrSpot.parentNode) { return; }
+                    qr.className = 'tc-qr';
+                    qrSpot.appendChild(U.el('div', 'tc-line', U.t('Scan with your phone:')));
+                    qrSpot.appendChild(qr);
+                    goTo.textContent = U.t('or go to');
+                }, function () {});
+                body.appendChild(U.el('div', 'tc-url', url));
+                body.appendChild(U.el('div', 'tc-line', U.t('and enter this code:')));
+                body.appendChild(U.el('div', 'tc-code', code));
+                body.appendChild(U.el('div', 'tc-line small', U.t('Then choose your account and allow it. StremioK reads your subscriptions and lists; videos play as before.')));
+            },
+            onSuccess: function (who) {
+                U.clear(body);
+                body.appendChild(U.el('div', 'tc-line', U.t('✓ Connected as {user}', { user: who })));
+                refreshAddonRows('local:youtube');
+                markHomeDirty();
+                setTimeout(function () { if (isModalOpen()) { onModalClose(null); closeModal(); _ytFocus = OPT('acct'); renderSettings(); } }, 1500);
+            },
+            onError: function (msg) { U.clear(body); body.appendChild(U.el('div', 'tc-line', msg || U.t('Could not connect.'))); }
+        });
+        onModalClose(stop);
     }
     function ytEntry(title, hint, value, placeholder, validate, onConfirm) {
         App.openEntry({ title: title, hint: hint, value: value, placeholder: placeholder, phone: 'youtube',
@@ -2360,12 +2404,62 @@
     function settingsYouTube(wrap) {
         wrap.appendChild(U.el('h2', null, 'YouTube'));
         if (typeof YouTube === 'undefined') { wrap.appendChild(U.el('div', 'hint', U.t('Not available here.'))); focusSettings(); return; }
+        // Your YouTube account: Subscriptions and your channels and lists (private ones too)
+        var acct = YouTube.account();
+        if (YouTube.canSignIn() || acct) {
+            var aRow = U.el('div', 'addon-item focusable cfg-row');
+            if (!acct) {
+                aRow.appendChild(U.el('div', 'a-name', U.t('YouTube account:') + '  ' + U.t('Not signed in')));
+                aRow.appendChild(U.el('div', 'a-url', U.t('Your Subscriptions, and your channels and lists (private ones too) as catalogs. Videos play as they do without it.') + '   ·   ' + U.t('OK to sign in')));
+                aRow.__onselect = function () { ytSignIn(); };
+            } else if (acct.lost) {
+                aRow.appendChild(U.el('div', 'a-name', U.t('YouTube account:') + '  ' + U.t('Signed out by YouTube')));
+                aRow.appendChild(U.el('div', 'a-url', [acct.name, acct.email].filter(Boolean).join('   ·   ') + '   ·   ' + U.t('OK to sign in again')));
+                aRow.__onselect = function () { ytSignIn(); };
+            } else {
+                aRow.appendChild(U.el('div', 'a-name', U.t('YouTube account:') + '  ' + (acct.name || acct.email || 'YouTube')));
+                aRow.appendChild(U.el('div', 'a-url', (acct.email && acct.name ? acct.email + '   ·   ' : '') + U.t('OK to sign out')));
+                aRow.__onselect = function () {
+                    confirm(U.t('Sign out of YouTube? Subscriptions goes, and your private lists show nothing until you sign in again (your catalogs stay).'), U.t('Sign out'), function () {
+                        YouTube.signOut(); ytChanged(OPT('acct'));
+                    });
+                };
+            }
+            wrap.appendChild(optRow(aRow, 'acct'));
+            if (acct && !acct.lost) {
+                var subsRow = U.el('div', 'addon-item focusable cfg-row');
+                subsRow.appendChild(U.el('div', 'a-name', U.t('Subscriptions:') + '  ' + (acct.subs ? U.t('On') : U.t('Off'))));
+                subsRow.appendChild(U.el('div', 'a-url', (acct.subs ? U.t('The newest videos from the channels you subscribe to: a row on Home and a catalog in Discover') : U.t('Not shown')) + '   ·   ' + (acct.subs ? U.t('OK to turn off') : U.t('OK to turn on'))));
+                subsRow.__onselect = function () { YouTube.setSubs(!acct.subs); ytChanged(OPT('subs')); };
+                wrap.appendChild(optRow(subsRow, 'subs'));
+                var mine = U.el('div', 'addon-item focusable add-row');
+                mine.appendChild(U.el('div', 'a-name', U.t('+  Add my channels and lists')));
+                mine.appendChild(U.el('div', 'a-url', U.t('Each channel you subscribe to and each of your lists (Watch later, Liked videos and private ones too) as a catalog; those you have are kept')));
+                mine.__onselect = function () {
+                    U.toast(U.t('Reading your channels and lists…'), 2500);
+                    YouTube.importMine().then(function (r) {
+                        if (!r.channels && !r.lists) { U.toast(U.t('Your account has no channels or lists to add'), 3500); return; }
+                        var msg = U.tn(r.added, '{n} catalog added', '{n} catalogs added');
+                        if (r.already) { msg += '   ·   ' + U.tn(r.already, '{n} you had', '{n} you had'); }
+                        if (r.left) { msg += '   ·   ' + U.tn(r.left, '{n} left out (40 catalogs at most)', '{n} left out (40 catalogs at most)'); }
+                        U.toast(msg, 4500);
+                        ytChanged(OPT('mine'));
+                    }, function (e) { U.toast((e && e.message) || U.t('Could not connect.'), 4500); renderSettings(); });
+                };
+                wrap.appendChild(optRow(mine, 'mine'));
+            }
+        }
         var on = YouTube.searchOn();
         var srch = U.el('div', 'addon-item focusable cfg-row');
         srch.appendChild(U.el('div', 'a-name', U.t('YouTube in Search:') + '  ' + (on ? U.t('On') : U.t('Off'))));
         srch.appendChild(U.el('div', 'a-url', (on ? U.t('Search shows YouTube videos and channels (as rows: YouTube · Videos, YouTube · Channels)') : U.t('Search leaves YouTube out')) + '   ·   ' + (on ? U.t('OK to turn off') : U.t('OK to turn on'))));
         srch.__onselect = function () { YouTube.setSearch(!on); ytChanged(OPT('search')); };
         wrap.appendChild(optRow(srch, 'search'));
+        var cw = YouTube.cwOn(), cwRow = U.el('div', 'addon-item focusable cfg-row');
+        cwRow.appendChild(U.el('div', 'a-name', U.t('YouTube in Continue watching:') + '  ' + (cw ? U.t('On') : U.t('Off'))));
+        cwRow.appendChild(U.el('div', 'a-url', (cw ? U.t('A YouTube video you stop partway shows up there') : U.t('YouTube videos stay out of it (each still resumes where you left it)')) + '   ·   ' + (cw ? U.t('OK to turn off') : U.t('OK to turn on'))));
+        cwRow.__onselect = function () { YouTube.setCw(!cw); markHomeDirty(); _ytFocus = OPT('cw'); renderSettings(); };
+        wrap.appendChild(optRow(cwRow, 'cw'));
         var orig = YouTube.originalTitles(), tRow = U.el('div', 'addon-item focusable cfg-row');
         tRow.appendChild(U.el('div', 'a-name', U.t('Video titles:') + '  ' + (orig ? U.t('Original') : U.t('English'))));
         tRow.appendChild(U.el('div', 'a-url', (orig ? U.t('In the language they were uploaded in') : U.t('In English where YouTube has a translation (the uploader\'s, or its own)')) + '   ·   ' + (orig ? U.t('OK for English') : U.t('OK for the original'))));
@@ -2470,6 +2564,7 @@
         wrap.appendChild(keyRow(U.t('TMDB API key (v3)'), 'tmdb', U.t('TMDB v3 API key'), Stremio.tmdbValidate));
         wrap.appendChild(keyRow(U.t('MDBList API key'), 'mdblist', U.t('MDBList API key'), Stremio.mdblistValidate));
         if (Stremio.autoWatchRegion) { wrap.appendChild(regionRow()); }
+        if (Stremio.detailsLang && typeof I18N !== 'undefined') { wrap.appendChild(detailsLangRow()); }
 
         // Trakt: your account (StremioK is the Trakt app: nothing to set up)
         if (typeof Trakt !== 'undefined') {
@@ -2515,6 +2610,27 @@
         row.appendChild(U.el('div', 'a-url', U.t('The services TMDB lists on a title\'s page are for this country   ·   OK to choose')));
         row.__onselect = function () {
             pickList(U.t('Where to watch: country'), list, Stremio.getPrefs().watchRegion, function (v) { Stremio.setPref('watchRegion', v); render(); });
+        };
+        return row;
+    }
+
+    // The language a title's name, synopsis and genres come in from TMDB (Stremio.localDetails):
+    // StremioK's own unless picked here, or the addons' own. The interface's languages, and the
+    // country versions TMDB keeps apart (each in its own words, as the interface's list has them).
+    var DETAILS_VARIANTS = [['es-MX', 'Español (Latinoamérica)'], ['pt-PT', 'Português (Portugal)'], ['fr-CA', 'Français (Canada)'], ['zh-TW', '中文（台灣）']];
+    function detailsLangRow() {
+        var langs = I18N.langs(), cur = I18N.lang();
+        var auto = /^en\b/i.test(cur) ? U.t('Automatic (the addons\' own: StremioK is in English)')
+            : U.t('Automatic ({language}, StremioK\'s language)', { language: labelFor(langs, cur) });
+        var list = [['', auto], ['off', U.t('As the addons give them')]].concat(langs, DETAILS_VARIANTS).map(function (c) { return [c[0], c[1]]; });
+        var row = U.el('div', 'addon-item focusable cfg-row');
+        var name = U.el('div', 'a-name');
+        function render() { name.textContent = U.t('Details language:') + '  ' + labelFor(list, Stremio.getPrefs().detailsLang); }
+        render();
+        row.appendChild(name);
+        row.appendChild(U.el('div', 'a-url', U.t('A title\'s name, synopsis and genres from TMDB in this language, where it has them   ·   OK to choose')));
+        row.__onselect = function () {
+            pickList(U.t('Details language'), list, Stremio.getPrefs().detailsLang, function (v) { Stremio.setPref('detailsLang', v); render(); });
         };
         return row;
     }

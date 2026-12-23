@@ -80,6 +80,9 @@
  *   /netlog?u=<folder> (POST: the logs; + X-Dav-Auth, X-Dav-Cert) -> JSON { file, size } or
  *                       { why, message }: Diagnostics' logs written to a network folder (an SMB
  *                       share or a WebDAV folder), into its StremioK folder (#42; see netLog)
+ *   /ytacct (POST: JSON { op, … }) -> your YouTube account, signed in as YouTube's TV app:
+ *                       the code to enter, your Subscriptions feed, your channels and lists
+ *                       (private ones too); StremioK only (see ytaControl)
  *   /dav/list?u=<folder>&p=<path>, /dav/walk?u=, /dav/sub?u=&p= (+ X-Dav-Auth, X-Dav-Cert) ->
  *                       a network folder's (WebDAV) listing, every video and subtitle file under
  *                       it, a subtitle file as UTF-8 (see davControl); the token or the header
@@ -213,6 +216,14 @@ function rawReq(method, urlStr, headers, body, cb, allow, _n, _at) {
                 if (sc >= 300 && sc < 400 && resp.headers.location && (_n || 0) < 4) {
                     resp.resume();
                     rawReq(method, urllib.resolve(urlStr, resp.headers.location), headers, body, cb, allow, (_n || 0) + 1, at);   // (re-checked)
+                    return;
+                }
+                if (sc !== 200 && allow.keepError && sc >= 400 && sc < 500) {   // (Google's sign-in: "still waiting" and the like come as JSON with a 4xx)
+                    var eb = '';
+                    resp.setEncoding('utf8');
+                    resp.on('data', function (c) { if (eb.length < 4096) { eb += c; } });
+                    resp.on('end', function () { cb(Object.assign(new Error('HTTP ' + sc), { status: sc, body: eb.slice(0, 4096) })); });
+                    resp.on('error', function () { cb(new Error('HTTP ' + sc)); });
                     return;
                 }
                 if (sc !== 200) { resp.resume(); cb(new Error('HTTP ' + sc)); return; }
@@ -951,6 +962,274 @@ function limitedList(o, cb) {
         }
         cb(err, v);
     });
+}
+
+// ---- Your YouTube account (/ytacct, a POST: StremioK only, its token or the guide ticket) ----
+// Signing in as YouTube's own TV app does: a code shown on the TV, entered at google.com/device
+// on a phone. No key of StremioK's: the TV app's client id and secret are read from its page
+// (youtube.com/tv, its base script), as SmartTube does. What it's for: your Subscriptions feed,
+// your subscribed channels and your lists (private ones too), read as YouTube's TV app reads
+// them. Not for playing: YouTube refuses the service's player client a signed-in request, and
+// the clients that take one give no links it can play (see YouTube page -> HLS master above).
+// The app keeps the sign-in (its refresh token) and sends it in the body with each ask; the
+// service keeps only short-lived access tokens, in memory, by a hash of it. Asked as JSON:
+//   { op: 'start' }                     -> { code, url, device, interval, expires }
+//   { op: 'poll', device }              -> { pending: true } | { refresh, name, email } | { why }
+//   { op: 'feed', refresh, list?, page? } -> { items, next } (list: a list's id; none: Subscriptions)
+//   { op: 'mine', refresh }             -> { channels: [items], lists: [items, private: true where so] }
+//   { op: 'out', refresh }              -> { ok: true } (the sign-in withdrawn at Google)
+// A sign-in YouTube no longer takes (withdrawn, password changed): { why, signedOut: true }.
+var YTA_UA = 'Mozilla/5.0 (ChromiumStylePlatform) Cobalt/Version';
+var YTA_BODY_MAX = 8192, YTA_MAX_PER_MINUTE = 60, YTA_CLIENT_TTL_MS = 6 * 3600 * 1000, YTA_PAGES = 5;
+var _ytaClient = null, _ytaClientWait = null, _ytaAccess = {}, _ytaRecent = [];
+function ytaHost(h) { return youtubeHost(h); }
+ytaHost.keepError = true;
+function ytaRevokeHost(h) { return h === 'oauth2.googleapis.com'; }
+// The TV app's client: { id, secret, ver } (its page and base script, kept YTA_CLIENT_TTL_MS).
+function ytaClient(cb) {
+    if (_ytaClient && Date.now() < _ytaClient.exp) { cb(null, _ytaClient); return; }
+    if (_ytaClientWait) { _ytaClientWait.push(cb); return; }
+    _ytaClientWait = [cb];
+    function done(err, c) { var w = _ytaClientWait; _ytaClientWait = null; if (c) { _ytaClient = c; } w.forEach(function (f) { f(err, c); }); }
+    httpReq('GET', 'https://www.youtube.com/tv', { 'User-Agent': YTA_UA, 'Accept-Language': 'en-US' }, null, function (err, sc, page) {
+        if (err || !page) { done(err || new Error('no answer from youtube.com/tv')); return; }
+        var ver = /"INNERTUBE_CLIENT_VERSION":"([^"]{1,80})"/.exec(page), base = /<script id="base-js" src="(\/[^"]{1,500})"/.exec(page);
+        if (!base) { done(new Error('youtube.com/tv changed: no base script')); return; }
+        httpReq('GET', 'https://www.youtube.com' + base[1], { 'User-Agent': YTA_UA }, null, function (e2, sc2, js) {
+            var m = js && /clientId:"([0-9A-Za-z_-]{1,120}\.apps\.googleusercontent\.com)",[^"]{0,80}?:"([0-9A-Za-z_-]{8,80})"/.exec(js);
+            if (e2 || !m) { done(e2 || new Error('youtube.com/tv changed: no client id')); return; }
+            done(null, { id: m[1], secret: m[2], ver: ver ? ver[1].replace(/-.*$/, '') : '7.20261216.16.00', exp: Date.now() + YTA_CLIENT_TTL_MS });
+        }, youtubeHost);
+    }, youtubeHost);
+}
+// A POST to youtube.com with JSON: cb(err, json). A 4xx with JSON (Google's sign-in) is an answer.
+function ytaPost(url, obj, headers, cb) {
+    var payload = JSON.stringify(obj), h = { 'Content-Type': 'application/json', 'User-Agent': YTA_UA, 'Content-Length': Buffer.byteLength(payload) };
+    Object.keys(headers || {}).forEach(function (k) { h[k] = headers[k]; });
+    return httpReq('POST', url, h, payload, function (err, sc, text) {
+        var j = null;
+        try { j = JSON.parse((err ? err.body : text) || ''); } catch (e) { j = null; }
+        if (err && !(j && j.error)) { cb(err); return; }
+        if (!j) { cb(new Error('not JSON')); return; }
+        cb(null, j);
+    }, ytaHost);
+}
+function ytaKey(refresh) { return crypto.createHash('sha256').update(String(refresh)).digest('hex').slice(0, 32); }
+function ytaSignedOut(why) { return Object.assign(new Error(why || 'YouTube no longer takes this sign-in'), { status: 401, signedOut: true }); }
+// An access token for a sign-in (kept until a minute before it runs out): cb(err, token, client).
+function ytaToken(refresh, cb) {
+    var k = ytaKey(refresh), hit = _ytaAccess[k];
+    ytaClient(function (err, c) {
+        if (err) { cb(err); return; }
+        if (hit && Date.now() < hit.exp) { cb(null, hit.token, c); return; }
+        ytaPost('https://www.youtube.com/o/oauth2/token', { client_id: c.id, client_secret: c.secret, refresh_token: refresh, grant_type: 'refresh_token' }, null, function (e2, j) {
+            if (e2) { cb(e2); return; }
+            if (j.error) { cb(j.error === 'invalid_grant' || j.error === 'unauthorized_client' ? ytaSignedOut() : new Error('YouTube: ' + j.error)); return; }
+            if (!j.access_token) { cb(new Error('YouTube gave no access')); return; }
+            var keys = Object.keys(_ytaAccess);
+            if (keys.length > 20) { keys.forEach(function (x) { if (_ytaAccess[x].exp < Date.now()) { delete _ytaAccess[x]; } }); }
+            _ytaAccess[k] = { token: j.access_token, exp: Date.now() + Math.max(60, (+j.expires_in || 3600) - 60) * 1000 };
+            cb(null, j.access_token, c);
+        });
+    });
+}
+// YouTube's TV app's InnerTube, signed in: cb(err, json).
+function ytaInner(refresh, endpoint, body, cb) {
+    ytaToken(refresh, function (err, token, c) {
+        if (err) { cb(err); return; }
+        body.context = { client: { clientName: 'TVHTML5', clientVersion: c.ver, hl: 'en', gl: 'US' } };
+        ytaPost('https://www.youtube.com/youtubei/v1/' + endpoint + '?prettyPrint=false', body, {
+            Authorization: 'Bearer ' + token, 'X-YouTube-Client-Name': '7', 'X-YouTube-Client-Version': c.ver
+        }, function (e2, j) {
+            if (e2) { if (/HTTP 401/.test(e2.message)) { delete _ytaAccess[ytaKey(refresh)]; } cb(e2); return; }
+            if (j.error) { cb(j.error.code === 401 ? ytaSignedOut() : new Error('YouTube: ' + ((j.error && j.error.message) || 'refused'))); return; }
+            cb(null, j);
+        });
+    });
+}
+// The TV app's tiles in an answer, in order, as /ytlist's items (video / channel / playlist; a
+// list says private: true when it is), and the next page's token: the list's own (its section
+// list's or grid's), else any.
+function tvItems(j) {
+    var items = [], seen = {}, next = '', anyNext = '';
+    function pieces(m) {
+        var out = [];
+        ((m && m.lines) || []).forEach(function (l) {
+            ((l.lineRenderer && l.lineRenderer.items) || []).forEach(function (i) {
+                String(textOf(i.lineItemRenderer && i.lineItemRenderer.text) || '').split('\u2022').forEach(function (t) { t = t.trim(); if (t) { out.push(t); } });
+            });
+        });
+        return out;
+    }
+    function tile(t) {
+        var m = t.metadata && t.metadata.tileMetadataRenderer, sel = t.onSelectCommand || {}, head = t.header && t.header.tileHeaderRenderer;
+        var title = textOf(m && m.title).slice(0, 300), ps = pieces(m), over = JSON.stringify((head && head.thumbnailOverlays) || []);
+        var by = '', views = '', ago = '', priv = false, live = /"style":"LIVE"|BADGE_STYLE_TYPE_LIVE/.test(over), len = '';
+        ps.forEach(function (x) {
+            if (/^Private$/i.test(x)) { priv = true; } else if (/\bago$|^Updated\b/i.test(x)) { ago = x; } else if (/(views?|watching)$/i.test(x)) { views = x; if (/watching$/i.test(x)) { live = true; } } else if (!by) { by = x; }
+        });
+        ((head && head.thumbnailOverlays) || []).forEach(function (o) { var ts = o && o.thumbnailOverlayTimeStatusRenderer; if (ts && !len) { len = String(textOf(ts.text) || '').trim().slice(0, 20); } });
+        var thumb = bigThumb(head && head.thumbnail && head.thumbnail.thumbnails);
+        if (t.contentType === 'TILE_CONTENT_TYPE_VIDEO' && sel.watchEndpoint && VIDEO_ID.test(sel.watchEndpoint.videoId || '')) {
+            var v = { kind: 'video', id: sel.watchEndpoint.videoId, title: title, thumb: videoThumb(sel.watchEndpoint.videoId), by: by.slice(0, 120), length: /^\d/.test(len) ? len : '', ago: ago, views: views };
+            if (live) { v.live = true; }
+            return v;
+        }
+        var b = sel.browseEndpoint && String(sel.browseEndpoint.browseId || '');
+        if (t.contentType === 'TILE_CONTENT_TYPE_CHANNEL' && /^UC[A-Za-z0-9_-]{22}$/.test(b)) {
+            return { kind: 'channel', id: b, title: title.slice(0, 200), thumb: thumb, by: ps.join('   \u00b7   ').slice(0, 160) };
+        }
+        if (t.contentType === 'TILE_CONTENT_TYPE_PLAYLIST' && /^VL[A-Za-z0-9_-]{2,64}$/.test(b)) {
+            var pl = { kind: 'playlist', id: b.slice(2), title: title.slice(0, 200), thumb: thumb, by: by.slice(0, 120), views: /videos?$/i.test(len) ? len : '' };
+            if (priv || /^(WL|LL)$/.test(pl.id)) { pl.private = true; }
+            return pl;
+        }
+        return null;
+    }
+    function walk(o, depth, owner) {
+        if (!o || typeof o !== 'object' || depth > 60) { return; }
+        if (o.tileRenderer) {
+            var it = tile(o.tileRenderer);
+            if (it && !seen[it.kind + it.id]) { seen[it.kind + it.id] = true; items.push(it); }
+            return;
+        }
+        var tok = (o.nextContinuationData && o.nextContinuationData.continuation) || (o.continuationCommand && o.continuationCommand.token) || '';
+        if (typeof tok === 'string' && tok) { if (/^(sectionListRenderer|gridRenderer|sectionListContinuation|gridContinuation)$/.test(owner || '') && !next) { next = tok; } else if (!anyNext) { anyNext = tok; } }
+        for (var k in o) {
+            if (!Object.prototype.hasOwnProperty.call(o, k)) { continue; }
+            var own = /^(sectionListRenderer|gridRenderer|sectionListContinuation|gridContinuation)$/.test(k) ? k : (k === 'continuations' || k === 'continuation' || /^\d+$/.test(k) || k === 'nextContinuationData' ? owner : '');
+            walk(o[k], depth + 1, own);
+        }
+    }
+    walk(j, 0, '');
+    return { items: items, next: next || anyNext };
+}
+// One page of a feed: the first (browseId) or the next (its token).
+function ytaPage(refresh, browseId, page, cb) {
+    ytaInner(refresh, 'browse', page ? { continuation: page } : { browseId: browseId }, function (err, j) {
+        if (err) { cb(err); return; }
+        var r = tvItems(j);
+        cb(null, { items: r.items.slice(0, 200), next: r.next && r.next !== page ? r.next : '' });
+    });
+}
+// Every page of a feed (YTA_PAGES at most): cb(err, items).
+function ytaAll(refresh, browseId, kind, cb) {
+    var all = [], seen = {};
+    (function more(page, n) {
+        ytaPage(refresh, browseId, page, function (err, r) {
+            if (err) { if (n) { cb(null, all); } else { cb(err); } return; }
+            r.items.forEach(function (it) { if (it.kind === kind && !seen[it.id]) { seen[it.id] = true; all.push(it); } });
+            if (r.next && n + 1 < YTA_PAGES && all.length < 400) { more(r.next, n + 1); } else { cb(null, all); }
+        });
+    })('', 0);
+}
+function ytaDevice() { var h = crypto.randomBytes(16).toString('hex'); return [h.slice(0, 8), h.slice(8, 12), '4' + h.slice(13, 16), h.slice(16, 20), h.slice(20)].join('-'); }
+// The TV's YouTube app on a video: through the TV's own DIAL server (what a phone's cast button
+// talks to), POST "v=<id>" to its YouTube. Asked from here, not from StremioK's page: the DIAL
+// server refuses a web page's request (it carries an Origin: HTTP 403, 2017 TV 2026-12-18).
+// Only that one address, only an 11-character video id: nothing else can be sent through it.
+// A YouTube already running (in the background) is closed first: brought to the front, it asks
+// which profile and drops the video; started afresh, it plays it once a profile is picked.
+function ytAppOpen(res, vid) {
+    if (!/^[A-Za-z0-9_-]{11}$/.test(vid)) { send(res, 400, 'text/plain', 'bad video id'); return; }
+    var body = 'v=' + vid, done = false;
+    function end(code, text) { if (done) { return; } done = true; send(res, code, 'text/plain', text); }
+    function dial(method, path, data, cb) {
+        var rq = http.request({ host: '127.0.0.1', port: 8080, method: method, path: path,
+            headers: data ? { 'Content-Type': 'text/plain; charset=utf-8', 'Content-Length': Buffer.byteLength(data) } : {} }, function (r) {
+            var t = ''; r.setEncoding('utf8');
+            r.on('data', function (c) { if (t.length < 8192) { t += c; } });
+            r.on('end', function () { cb(r.statusCode, t); });
+        });
+        rq.setTimeout(5000, function () { rq.destroy(); cb(0, 'timed out'); });
+        rq.on('error', function (e) { cb(0, e.code || e.message); });
+        rq.end(data || undefined);
+    }
+    function state(cb) { dial('GET', '/ws/apps/YouTube', null, function (c, t) { var m = /<state>([^<]*)<\/state>/.exec(t); cb(m ? m[1] : ''); }); }
+    function start() {
+        dial('POST', '/ws/apps/YouTube', body, function (c, t) { end(c === 200 || c === 201 ? 200 : c ? 502 : 504, 'DIAL ' + (c || t)); });
+    }
+    state(function (st) {
+        if (st !== 'running') { start(); return; }
+        dial('DELETE', '/ws/apps/YouTube/run', null, function () {
+            var tries = 0;
+            (function wait() {
+                state(function (s2) {
+                    if (s2 !== 'running' || ++tries >= 8) { setTimeout(start, 300); return; }
+                    setTimeout(wait, 500);
+                });
+            })();
+        });
+    });
+}
+function ytaControl(req, res, query, body, leaving) {
+    function json(o) { send(res, 200, 'application/json', JSON.stringify(o)); }
+    function fail(err) {
+        if (err && err.signedOut) { json({ why: err.message, signedOut: true }); return; }
+        send(res, (err && err.status && err.status < 600) ? err.status : 502, 'text/plain', 'YouTube account: ' + ((err && err.message) || 'failed'));
+    }
+    var q = null;
+    try { q = JSON.parse(body || ''); } catch (e) { q = null; }
+    if (!q || typeof q !== 'object') { send(res, 400, 'text/plain', 'bad ask'); return; }
+    var now = Date.now();
+    _ytaRecent = _ytaRecent.filter(function (t) { return now - t < 60000; });
+    if (q.op !== 'poll' && _ytaRecent.length >= YTA_MAX_PER_MINUTE) { send(res, 429, 'text/plain', 'too many, try again in a minute'); return; }
+    if (q.op !== 'poll') { _ytaRecent.push(now); }
+    var refresh = typeof q.refresh === 'string' && /^[\x21-\x7e]{10,600}$/.test(q.refresh) ? q.refresh : '';
+    if (q.op === 'start') {
+        ytaClient(function (err, c) {
+            if (err) { fail(err); return; }
+            leaving.push(ytaPost('https://www.youtube.com/o/oauth2/device/code', { client_id: c.id, scope: 'http://gdata.youtube.com https://www.googleapis.com/auth/youtube-paid-content',
+                device_id: ytaDevice(), device_model: 'ytlr::' }, null, function (e2, j) {
+                if (e2 || !j || !j.user_code || !j.device_code) { fail(e2 || new Error((j && j.error) || 'no code')); return; }
+                json({ code: String(j.user_code).slice(0, 40), url: String(j.verification_url || 'https://www.google.com/device').slice(0, 200), device: String(j.device_code).slice(0, 600),
+                    interval: Math.min(30, Math.max(3, +j.interval || 5)), expires: Math.min(3600, +j.expires_in || 1800) });
+            }));
+        });
+        return;
+    }
+    if (q.op === 'poll') {
+        var device = typeof q.device === 'string' && /^[\x21-\x7e]{10,600}$/.test(q.device) ? q.device : '';
+        if (!device) { send(res, 400, 'text/plain', 'bad device'); return; }
+        ytaClient(function (err, c) {
+            if (err) { fail(err); return; }
+            leaving.push(ytaPost('https://www.youtube.com/o/oauth2/token', { client_id: c.id, client_secret: c.secret, code: device, grant_type: 'http://oauth.net/grant_type/device/1.0' }, null, function (e2, j) {
+                if (e2) { fail(e2); return; }
+                if (j.error === 'authorization_pending' || j.error === 'slow_down') { json({ pending: true }); return; }
+                if (j.error) { json({ why: j.error === 'access_denied' ? 'denied' : j.error === 'expired_token' ? 'expired' : String(j.error).slice(0, 60) }); return; }
+                if (!j.refresh_token || !j.access_token) { json({ why: 'no sign-in given' }); return; }
+                _ytaAccess[ytaKey(j.refresh_token)] = { token: j.access_token, exp: Date.now() + Math.max(60, (+j.expires_in || 3600) - 60) * 1000 };
+                ytaInner(j.refresh_token, 'account/accounts_list', {}, function (e3, a) {   // (whose account: its name and address, shown in Settings)
+                    var s = a ? JSON.stringify(a) : '', name = '', email = '';
+                    s.replace(/"accountName":\{(?:"simpleText":"([^"]{1,100})"|"runs":\[\{"text":"([^"]{1,100})")/, function (all, x, y) { name = x || y || ''; return all; });
+                    s.replace(/"accountByline":\{(?:"simpleText":"([^"]{1,100})"|"runs":\[\{"text":"([^"]{1,100})")/, function (all, x, y) { email = x || y || ''; return all; });
+                    json({ refresh: j.refresh_token, name: name, email: email });
+                });
+            }));
+        });
+        return;
+    }
+    if (!refresh) { send(res, 400, 'text/plain', 'not signed in'); return; }
+    if (q.op === 'feed') {
+        var list = typeof q.list === 'string' && /^(WL|LL|[A-Za-z0-9_-]{10,64})$/.test(q.list) ? q.list : '';
+        var page = typeof q.page === 'string' && /^[A-Za-z0-9_%=-]{4,2000}$/.test(q.page) ? q.page : '';
+        if (q.list && !list) { send(res, 400, 'text/plain', 'bad list'); return; }
+        ytaPage(refresh, list ? 'VL' + list : 'FEsubscriptions', page, function (err, r) { if (err) { fail(err); return; } json(r); });
+        return;
+    }
+    if (q.op === 'mine') {
+        ytaAll(refresh, 'FEchannels', 'channel', function (err, channels) {
+            if (err) { fail(err); return; }
+            ytaAll(refresh, 'FEplaylist_aggregation', 'playlist', function (e2, lists) { if (e2) { fail(e2); return; } json({ channels: channels, lists: lists }); });
+        });
+        return;
+    }
+    if (q.op === 'out') {   // (withdrawn at Google; whatever it answers, the app forgets the sign-in)
+        delete _ytaAccess[ytaKey(refresh)];
+        leaving.push(httpReq('POST', 'https://oauth2.googleapis.com/revoke?token=' + encodeURIComponent(refresh), { 'Content-Type': 'application/x-www-form-urlencoded', 'Content-Length': 0 }, '', function () { json({ ok: true }); }, ytaRevokeHost));
+        return;
+    }
+    send(res, 400, 'text/plain', 'bad ask');
 }
 
 // ---- SponsorBlock and DeArrow (sponsor.ajay.app): sections of a video its viewers marked
@@ -2822,7 +3101,7 @@ function handle(req, res) {
         // The app's own guide POSTs: a browser sends an Origin with every POST (the app's page is
         // file://: "null"); let through with the token, or the guide ticket (for an app that can't
         // read the token: see /epg/ticket), which no web page has (/epg/ only).
-        if (who === 'origin' && req.method === 'POST' && /^\/(epg\/(load|get|clear)|drm\/license|dlc\/ask|entry\/give|plug\/fetch|bak\/write|fsdel|netlog)$/.test(path) && /^(null|file:\/\/)$/.test(String(req.headers.origin || '')) && (hasToken(parts[1]) || hasTicket(parts[1]))) { who = null; }   // (and a DRM license's: see drmControl)
+        if (who === 'origin' && req.method === 'POST' && /^\/(epg\/(load|get|clear)|drm\/license|dlc\/ask|entry\/give|plug\/fetch|bak\/write|fsdel|netlog|ytacct)$/.test(path) && /^(null|file:\/\/)$/.test(String(req.headers.origin || '')) && (hasToken(parts[1]) || hasTicket(parts[1]))) { who = null; }   // (and a DRM license's: see drmControl)
         if (who) { send(res, 403, 'text/plain', 'not allowed (' + who + ')'); return; }
         if (req.method === 'OPTIONS') { if (isFs) { send(res, 403, 'text/plain', 'not allowed'); return; } res.writeHead(200); res.end(); return; }
         var epgPost = req.method === 'POST' && /^\/epg\/(load|get|clear)$/.test(path);   // (a guide's channels: in the body, see epgControl)
@@ -2833,7 +3112,8 @@ function handle(req, res) {
         var bakPost = req.method === 'POST' && path === '/bak/write';   // (a backup or the logs for a USB drive: see bakControl)
         var delPost = req.method === 'POST' && path === '/fsdel';   // (a file on a USB drive deleted: see fsDelete)
         var logPost = req.method === 'POST' && path === '/netlog';   // (the logs for a network folder: see netLog)
-        if (req.method !== 'GET' && !epgPost && !drmPost && !dlcPost && !givePost && !plugPost && !bakPost && !delPost && !logPost) { send(res, 405, 'text/plain', 'GET only'); return; }   // (before any work)
+        var ytaPostReq = req.method === 'POST' && path === '/ytacct';   // (your YouTube account: see ytaControl)
+        if (req.method !== 'GET' && !epgPost && !drmPost && !dlcPost && !givePost && !plugPost && !bakPost && !delPost && !logPost && !ytaPostReq) { send(res, 405, 'text/plain', 'GET only'); return; }   // (before any work)
         if (req.url.length > (/^\/(epg\/|iptv\/m3u$)/.test(path) ? 32768 : /^\/(fsdl\/add|live\/(open|master)|dav\/(list|walk|sub|mi|open)|smb\/[a-z]+|dlna\/[a-z]+)$/.test(path) ? 8192 : 2048)) { send(res, 414, 'text/plain', 'request too long'); return; }   // (a download's link can be long; a guide's channels, a bitset)
         // (StremioK gave up on it — a screen left, the player closed: what it still waits for is
         // dropped; 'close' before the response finished means that on every Node)
@@ -2861,6 +3141,21 @@ function handle(req, res) {
             req.setEncoding('utf8');
             req.on('data', function (c) { if (bover) { return; } bbody += c; if (bbody.length > BAK_MAX) { bover = true; send(res, 413, 'text/plain', 'too much'); } });
             req.on('end', function () { if (!bover) { bakControl(req, res, path, parts[1], bbody); } });
+            return;
+        }
+        if (path === '/ytacct') {   // (your YouTube account: see ytaControl)
+            if (!ytaPostReq) { send(res, 405, 'text/plain', 'POST only'); return; }
+            if (!entryAllowed(req, parts[1]) && !hasTicket(parts[1])) { send(res, 403, 'text/plain', 'not allowed (token)'); req.resume(); return; }
+            if (+(req.headers['content-length'] || 0) > YTA_BODY_MAX) { send(res, 413, 'text/plain', 'too much'); req.resume(); return; }
+            var ybody = '', yover = false;
+            req.setEncoding('utf8');
+            req.on('data', function (c) { if (yover) { return; } ybody += c; if (ybody.length > YTA_BODY_MAX) { yover = true; send(res, 413, 'text/plain', 'too much'); } });
+            req.on('end', function () { if (!yover) { ytaControl(req, res, parts[1], ybody, leaving); } });
+            return;
+        }
+        if (path === '/ytapp') {   // (a video StremioK couldn't play, to the TV's YouTube app: see ytAppOpen)
+            if (!entryAllowed(req, parts[1]) && !hasTicket(parts[1])) { send(res, 403, 'text/plain', 'not allowed (token)'); return; }
+            ytAppOpen(res, davQ(parts[1]).v || '');
             return;
         }
         if (path === '/netlog') {

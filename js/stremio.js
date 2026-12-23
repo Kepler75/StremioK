@@ -206,7 +206,8 @@ var Stremio = (function () {
             radioLayout: p.radioLayout === 'browser' || p.radioLayout === 'preview' ? p.radioLayout : 'rows',
             liveTabs: p.liveTabs === 'iptv' ? 'iptv' : 'own',   // Settings › Home › Sports and Radio: their own tabs, or inside IPTV (js/view-home.js catsForTab)
             hideWords: wordList(p.hideWords, 30, 40),     // Settings > Source ranking: sources with these words at the bottom
-            watchRegion: /^[A-Z]{2}$/.test(p.watchRegion || '') ? p.watchRegion : '' };   // Settings > Integrations ('' = automatic)
+            watchRegion: /^[A-Z]{2}$/.test(p.watchRegion || '') ? p.watchRegion : '',   // Settings > Integrations ('' = automatic)
+            detailsLang: p.detailsLang === 'off' || /^[a-z]{2,3}(-[A-Z]{2})?$/.test(p.detailsLang || '') ? p.detailsLang : '' };   // ...Details language ('' = StremioK's, 'off' = the addons' own)
     }
     // A kind's size limits, in GB (0: none): { min, max, perHour }.
     function sizeLimits(all, kind) {
@@ -1601,6 +1602,101 @@ var Stremio = (function () {
     }
     function ageUnlock(type, id) { var k = ratingKey(type, id); if (k) { _ageOpen[k] = true; } }
 
+    // ---- Details language (Settings › Integrations, with a TMDB key) ----
+    // A title's name, synopsis and genres from TMDB in the language picked there, instead of
+    // the addon's (Cinemeta's are English). Automatic: StremioK's own language (in English:
+    // the addons' own, nothing asked); 'off': the addons' own. The country's version (es-MX,
+    // pt-PT, fr-CA…): the one picked, else the Where to watch country's when TMDB has it,
+    // else the language's usual one. A title TMDB has no such text for keeps the addon's.
+    // Kept on the TV (LOCAL_KEY, the newest LOCAL_MAX, LOCAL_DAYS), so a page, Home's details
+    // and a season's episodes show them at once the next time.
+    var LOCAL_KEY = 'stremiok.localDetails', LOCAL_MAX = 1500, LOCAL_DAYS = 30;
+    var LOCAL_HOME = { es: 'ES', pt: 'PT', fr: 'FR', de: 'DE', it: 'IT', zh: 'CN', en: 'US', ar: 'SA', nl: 'NL', sv: 'SE', ko: 'KR', ja: 'JP', he: 'IL', hi: 'IN', uk: 'UA', ca: 'ES', fi: 'FI', pl: 'PL', ru: 'RU', tr: 'TR' };
+    var LATAM = /^(AR|BO|CL|CO|CR|CU|DO|EC|GT|HN|MX|NI|PA|PE|PR|PY|SV|US|UY|VE)$/;   // (Spanish there: TMDB's es-MX)
+    function detailsLang() {
+        var p = getPrefs().detailsLang;
+        if (p === 'off') { return ''; }
+        if (p) { return p; }
+        var l = (typeof I18N !== 'undefined' && I18N.lang) ? '' + I18N.lang() : 'en';
+        return /^en\b/i.test(l) ? '' : l;
+    }
+    function localKey(type, id) {
+        var lang = detailsLang(), k = lang && (type === 'movie' || type === 'series') ? ratingKey(type, id) : '';
+        return k ? lang + '|' + k : '';
+    }
+    // The text kept for a title (none: null) — what Home's details and a page show at once.
+    function localKnown(type, id) {
+        var key = localKey(type, id);
+        if (!key) { return null; }
+        var x = (U.store.get(LOCAL_KEY, {}) || {})[key];
+        return x && !x.none && Date.now() - (x.at || 0) < LOCAL_DAYS * 864e5 ? x : null;
+    }
+    // Worth asking TMDB for (a language, a key, a title it can look up, not kept or missed already).
+    function localWanted(type, id) {
+        var key = localKey(type, id);
+        if (!key || !tmdbKey() || _localMiss[key]) { return false; }
+        var x = (U.store.get(LOCAL_KEY, {}) || {})[key];
+        return !(x && Date.now() - (x.at || 0) < LOCAL_DAYS * 864e5);
+    }
+    function keepLocal(key, v) {
+        var all = U.store.get(LOCAL_KEY, {}) || {}, keys = Object.keys(all);
+        all[key] = v;
+        if (keys.length >= LOCAL_MAX) { keys.sort(function (x, y) { return (all[x].at || 0) - (all[y].at || 0); }).slice(0, keys.length - LOCAL_MAX + 1).forEach(function (x) { delete all[x]; }); }
+        U.store.set(LOCAL_KEY, all);
+    }
+    // TMDB's answer (asked in the bare language, its translations appended) -> { name, description, genres }.
+    function localPick(d, lang) {
+        var want = lang.split('-')[0].toLowerCase(), reg = (lang.split('-')[1] || '').toUpperCase();
+        var region = ('' + (watchRegion() || '')).toUpperCase();
+        var home = want === 'es' && LATAM.test(region) ? 'MX' : (LOCAL_HOME[want] || '');
+        var order = reg ? [reg, home] : [region, home];
+        function rank(t) { var i = order.indexOf(t.iso_3166_1); return i < 0 ? order.length : i; }
+        var list = (((d && d.translations && d.translations.translations) || [])).filter(function (t) { return t && t.data && ('' + t.iso_639_1).toLowerCase() === want; });
+        list.sort(function (a, b) { return rank(a) - rank(b); });
+        function first(f) { for (var i = 0; i < list.length; i++) { var v = f(list[i].data); if (v) { return v; } } return ''; }
+        var name = first(function (x) { return x.title || x.name || ''; });
+        var desc = first(function (x) { return x.overview || ''; });
+        if (d && ('' + d.original_language).toLowerCase() === want) {   // (its own language: TMDB lists no translation for it)
+            name = name || d.original_title || d.original_name || '';
+            desc = desc || d.overview || '';
+        }
+        var genres = ((d && d.genres) || []).map(function (g) { return g && g.name ? '' + g.name : ''; }).filter(Boolean);
+        return { name: ('' + name).slice(0, 200), description: ('' + desc).slice(0, 2000), genres: genres.slice(0, 5), at: Date.now() };
+    }
+    var _localMiss = {}, _localAsk = {};   // (not answered this run: not asked again; asked now: shared)
+    // -> { name, description, genres } in the details language (null: off, no key, not on TMDB…).
+    function localDetails(type, id, cancel) {
+        var key = localKey(type, id);
+        if (!key) { return Promise.resolve(null); }
+        var have = localKnown(type, id);
+        if (have || !localWanted(type, id)) { return Promise.resolve(have); }
+        if (_localAsk[key]) { return _localAsk[key]; }
+        var lang = key.split('|')[0], k = key.slice(lang.length + 1), kind = type === 'series' ? 'tv' : 'movie', base = k.slice(2);
+        var idP = /^tmdb:/.test(base) ? Promise.resolve(+base.slice(5)) : tmdbFind(base, kind, cancel);
+        var p = _localAsk[key] = idP.then(function (tid) {
+            if (!tid) { return null; }
+            return tmdbGet('/' + kind + '/' + tid, '&language=' + encodeURIComponent(lang.split('-')[0]) + '&append_to_response=translations', cancel).then(function (d) { return localPick(d, lang); });
+        }).then(function (v) {
+            delete _localAsk[key];
+            if (!v) { _localMiss[key] = true; return null; }
+            var none = !v.name && !v.description && !v.genres.length;
+            keepLocal(key, none ? { none: true, at: v.at } : v);
+            return none ? null : v;
+        }, function () { delete _localAsk[key]; _localMiss[key] = true; return null; });
+        return p;
+    }
+    // A title's details with the kept text over the addon's (a copy; as it was when none is kept).
+    function localized(m) {
+        if (!m) { return m; }
+        var x = localKnown(m.type, m.id);
+        if (!x) { return m; }
+        var out = Object.assign({}, m);
+        if (x.name) { out.name = x.name; }
+        if (x.description) { out.description = x.description; }
+        if (x.genres && x.genres.length) { out.genres = x.genres; }
+        return out;
+    }
+
     // A title's cast, recommendations and collection (Settings > Integrations > TMDB).
     //   type: 'movie' | 'series'; imdbId: tt...
     // -> { cast: [{id, name, character, photo}], similar: [item], collection: {name, parts: [item]} | null }
@@ -2090,11 +2186,12 @@ var Stremio = (function () {
     // One request per season → { episodeNumber: {still, rating, overview, name} }.
     function tmdbSeasonEpisodes(tvId, season, cancel) {
         if (!tmdbKey() || !tvId) { return Promise.resolve(null); }
-        return tmdbGet('/tv/' + tvId + '/season/' + season, '', cancel).then(function (r) {
+        var lang = detailsLang();   // (episodes' names and synopses in the details language: local)
+        return tmdbGet('/tv/' + tvId + '/season/' + season, lang ? '&language=' + encodeURIComponent(lang) : '', cancel).then(function (r) {
             var map = {};
             ((r && r.episodes) || []).forEach(function (ep) {
                 map[ep.episode_number] = { still: tmdbImg(ep.still_path, 'w300'),
-                    rating: ep.vote_average, overview: ep.overview, name: ep.name };
+                    rating: ep.vote_average, overview: ep.overview, name: ep.name, local: !!lang };
             });
             return map;
         }, function () { return null; });
@@ -2827,6 +2924,7 @@ var Stremio = (function () {
         getIntroSegments: getIntroSegments, tmdbFind: tmdbFind,
         tmdbValidate: tmdbValidate, mdblistValidate: mdblistValidate, omdbValidate: omdbValidate,
         tmdbFindTvId: tmdbFindTvId, tmdbSeasonEpisodes: tmdbSeasonEpisodes, tmdbImg: tmdbImg,
+        detailsLang: detailsLang, localDetails: localDetails, localKnown: localKnown, localWanted: localWanted, localized: localized,
         tmdbTitleExtras: tmdbTitleExtras, tmdbExtrasById: tmdbExtrasById, tmdbEpisodeCast: tmdbEpisodeCast, tmdbEpisodeTrailer: tmdbEpisodeTrailer, setHideWords: setHideWords, hideWordHit: hideWordHit, normalizeAddonUrl: normalizeManifestUrl, debridOf: debridOf, addonOrigin: addonOrigin, setAddonOrigin: setAddonOrigin, parseSetupList: parseSetupList, applySetupEntries: applySetupEntries, exportGroups: exportGroups, exportSetup: exportSetup, sizeLimitHit: sizeLimitHit, setSizeLimit: setSizeLimit, gbText: gbText, runtimeMinutes: runtimeMinutes, tmdbPeople: tmdbPeople, tmdbPerson: tmdbPerson, wikiPerson: wikiPerson, tmdbBrowse: tmdbBrowse, tmdbTitleTrailers: tmdbTitleTrailers, tmdbProviders: tmdbProviders, tmdbProvidersKept: tmdbProvidersKept, tmdbGenres: tmdbGenres, tmdbWhereToWatch: tmdbWhereToWatch, watchRegion: watchRegion, autoWatchRegion: autoWatchRegion, tmdbImdbId: tmdbImdbId, findFilm: findFilm, hasTmdb: function () { return !!tmdbKey(); },
         mdblistRatings: mdblistRatings,
         omdbSeasonRatings: omdbSeasonRatings,

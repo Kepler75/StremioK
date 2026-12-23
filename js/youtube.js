@@ -4,6 +4,9 @@
    the TV's own connection; videos play through it as any YouTube video does.
    Ids: ytk:v:<video> · ytk:c:<channel UC…> · ytk:p:<playlist>. A channel or playlist opens
    as a series of its videos (see view-detail's asEpisodeList).
+   Your YouTube account (signed in as YouTube's TV app does, through the service's /ytacct): a
+   Subscriptions catalog, and your channels and lists added as catalogs (a private list's source
+   is "account:<id>", read signed in). Only lists: videos play as they do signed out.
    Global namespace: YouTube */
 var YouTube = (function () {
     'use strict';
@@ -33,6 +36,7 @@ var YouTube = (function () {
         SB_CATS.forEach(function (k) { modes[k] = sbModesFor(k).indexOf(saved[k]) !== -1 ? saved[k] : SB_DEFAULTS[k]; });
         return {
             search: c.search !== false,   // (on unless turned off)
+            cw: c.cw !== false,   // (YouTube videos in Continue watching: on unless turned off)
             sb: c.sb !== false, sbModes: modes,
             titles: c.titles === 'english' ? 'english' : 'original',   // (video titles: as uploaded, or as YouTube translates them)
             dearrow: { titles: da.titles !== false, thumbs: da.thumbs !== false },
@@ -50,6 +54,11 @@ var YouTube = (function () {
     function catalogs() { return cfg().catalogs; }
     function searchOn() { return cfg().search; }
     function setSearch(on) { var c = cfg(); c.search = !!on; save(c); }
+    // Off: YouTube videos stay out of Continue watching (and your Stremio account's); each still
+    // resumes where you left it (js/player-store.js continueList)
+    function cwOn() { return cfg().cw; }
+    function setCw(on) { var c = cfg(); c.cw = !!on; U.store.set(KEY, c); }
+    function hiddenFromCw(id) { return /^ytk:/.test('' + (id || '')) && !cwOn(); }
     // SponsorBlock and DeArrow (asked through the service: see its /ytsb)
     function sbOn() { return cfg().sb; }
     function setSbOn(on) { var c = cfg(); c.sb = !!on; U.store.set(KEY, c); }
@@ -87,6 +96,7 @@ var YouTube = (function () {
     // What a source is, for its name and the hint: 'channel' | 'playlist' | 'search'.
     function sourceKind(src) {
         src = ('' + (src || '')).trim();
+        if (/^account:/i.test(src)) { return 'playlist'; }   // (a list of yours read signed in: private, Watch later, Liked videos)
         if (/^search:/i.test(src) || /\{term\}/.test(src)) { return 'search'; }
         if (/[?&]list=|^(PL|UU|OL|FL|RD)[A-Za-z0-9_-]{10,}$/.test(src)) { return 'playlist'; }
         if (/^@|youtube\.com\/(@|channel\/|c\/|user\/)|^UC[A-Za-z0-9_-]{22}$/.test(src)) { return 'channel'; }
@@ -141,10 +151,106 @@ var YouTube = (function () {
         return '';
     }
 
+    // ----- your YouTube account -----
+    // { refresh (the sign-in: never shown, exported or logged), name, email, subs: the
+    // Subscriptions catalog (on unless turned off), lost: YouTube no longer takes it }. Its own
+    // key, so it's in no export, backup or profile copy: each profile signs in for itself.
+    var ACCT_KEY = 'stremiok.youtube.account';
+    function acctRaw() { var a = U.store.get(ACCT_KEY, null); return (a && typeof a.refresh === 'string' && a.refresh) ? a : null; }
+    function account() { var a = acctRaw(); return a ? { name: a.name || '', email: a.email || '', subs: a.subs !== false, lost: !!a.lost } : null; }
+    function canSignIn() { return typeof YTPlay !== 'undefined' && !!YTPlay.ytAccount && YTPlay.installMode() !== 'browser'; }
+    function acctAsk(o) {
+        var a = acctRaw();
+        if (!a || !canSignIn()) { return Promise.reject(new Error(U.t('Not signed in to YouTube'))); }
+        var ask = { refresh: a.refresh };
+        Object.keys(o).forEach(function (k) { ask[k] = o[k]; });
+        return YTPlay.ytAccount(ask).then(function (r) {
+            if (r && r.signedOut) {   // (withdrawn at Google, the password changed…): said in Settings, kept until you sign out or in again
+                var cur = acctRaw();
+                if (cur && cur.refresh === a.refresh && !cur.lost) { cur.lost = true; U.store.set(ACCT_KEY, cur); }
+                throw new Error(U.t('YouTube signed StremioK out: sign in again in Settings › Content › YouTube'));
+            }
+            return r;
+        });
+    }
+    function setSubs(on) { var a = acctRaw(); if (!a) { return; } a.subs = !!on; U.store.set(ACCT_KEY, a); }
+    // The code to enter on a phone, then the wait for it. cb: onCode(code, url), onSuccess(name),
+    // onError(message). Returns cancel().
+    function signIn(cb) {
+        var stopped = false, timer = null;
+        function err(m) { if (!stopped && cb.onError) { cb.onError(m); } }
+        if (!canSignIn()) { err(U.t('Needs StremioK’s service (not in a desktop browser)')); return function () {}; }
+        YTPlay.ytAccount({ op: 'start' }).then(function (d) {
+            if (stopped) { return; }
+            if (!d || !d.code || !d.device) { err(U.t('YouTube gave no code: try again in a moment.')); return; }
+            if (cb.onCode) { cb.onCode(d.code, d.url || 'https://www.google.com/device'); }
+            var deadline = Date.now() + (d.expires || 1800) * 1000, wait = (d.interval || 5) * 1000;
+            function poll() {
+                if (stopped) { return; }
+                if (Date.now() > deadline) { err(U.t('Code expired — try again.')); return; }
+                YTPlay.ytAccount({ op: 'poll', device: d.device }).then(function (r) {
+                    if (stopped) { return; }
+                    if (r && r.pending) { timer = setTimeout(poll, wait); return; }
+                    if (r && r.refresh) {
+                        var was = acctRaw();
+                        U.store.set(ACCT_KEY, { refresh: r.refresh, name: ('' + (r.name || '')).slice(0, 100), email: ('' + (r.email || '')).slice(0, 100), subs: was ? was.subs !== false : true });
+                        _pages = {};
+                        U.log('youtube', 'Signed in to YouTube');
+                        if (cb.onSuccess) { cb.onSuccess(r.name || r.email || 'YouTube'); }
+                        return;
+                    }
+                    var why = r && r.why;
+                    err(why === 'denied' ? U.t('Sign-in was denied.') : why === 'expired' ? U.t('Code expired — try again.') : U.t('Could not connect.'));
+                }, function () { if (!stopped) { timer = setTimeout(poll, wait + 2000); } });   // (a moment without the service or the internet: asked again)
+            }
+            timer = setTimeout(poll, wait);
+        }, function (e) { err((e && e.message) ? U.t('Could not connect.') + '  (' + e.message + ')' : U.t('Could not connect.')); });
+        return function () { stopped = true; clearTimeout(timer); };
+    }
+    // Signed out: the sign-in withdrawn at Google (whatever it answers) and forgotten here. Your
+    // catalogs stay; private lists among them show nothing until you sign in again.
+    function signOut() {
+        var a = acctRaw();
+        U.store.remove(ACCT_KEY);
+        _pages = {};
+        U.log('youtube', 'Signed out of YouTube');
+        if (a && canSignIn()) { YTPlay.ytAccount({ op: 'out', refresh: a.refresh }).then(null, function () {}); }
+    }
+    // Your channels and lists added as catalogs (one each; those you have already are kept):
+    // -> { added, already, left (no room: MAX_CATALOGS), channels, lists }.
+    function importMine() {
+        return acctAsk({ op: 'mine' }).then(function (r) {
+            var out = { added: 0, already: 0, left: 0, channels: 0, lists: 0 };
+            function put(o) {
+                var before = catalogs().length, id = add(o);
+                if (!id) { out.left++; return; }
+                if (catalogs().length > before) { out.added++; } else { out.already++; }
+            }
+            U.listOf(r && r.channels, 400).forEach(function (c) {
+                if (!/^UC[A-Za-z0-9_-]{22}$/.test(c.id || '')) { return; }
+                out.channels++;
+                put({ src: 'https://www.youtube.com/channel/' + c.id, name: c.title || c.id });
+            });
+            U.listOf(r && r.lists, 400).forEach(function (l) {
+                if (!/^[A-Za-z0-9_-]{2,64}$/.test(l.id || '')) { return; }
+                out.lists++;
+                put({ src: l.private ? 'account:' + l.id : 'https://www.youtube.com/playlist?list=' + l.id, name: l.title || l.id });
+            });
+            return out;
+        });
+    }
+    // A list of yours read signed in (account:<id>): is this playlist one? (its catalog's)
+    function accountList(id) {
+        if (id === 'WL' || id === 'LL') { return true; }
+        return catalogs().some(function (x) { return x.src === 'account:' + id; });
+    }
+
     // ----- the built-in addon -----
-    function isEnabled() { return searchOn() || catalogs().some(function (x) { return !x.off; }); }
+    function subsOn() { var a = account(); return !!(a && a.subs && canSignIn()); }
+    function isEnabled() { return searchOn() || subsOn() || catalogs().some(function (x) { return !x.off; }); }
     function manifestCatalogs() {
         var out = [];
+        if (subsOn()) { out.push({ type: 'YouTube', id: 'ytk_subs', name: U.t('Subscriptions'), extra: [{ name: 'skip' }] }); }   // (your account's newest videos)
         catalogs().forEach(function (x) {
             if (x.off) { return; }
             var search = /\{term\}/.test(x.src);   // (a search catalog: the words you search for)
@@ -209,7 +315,10 @@ var YouTube = (function () {
         var q = (extra && extra.search) ? ('' + extra.search).trim() : '';
         var skip = (extra && +extra.skip) || 0, src, kind, sort, type = 'YouTube';
         var SEARCH_KINDS = { ytk_search_videos: 'videos', ytk_search_channels: 'channels', ytk_search_live: 'live' };
-        if (SEARCH_KINDS[catId]) {
+        if (catId === 'ytk_subs') {
+            if (!subsOn()) { return Promise.resolve([]); }
+            src = 'account:'; kind = 'auto'; sort = 'relevance';
+        } else if (SEARCH_KINDS[catId]) {
             src = 'search:{term}'; kind = SEARCH_KINDS[catId]; sort = 'relevance';
         } else {
             var x = null;
@@ -222,8 +331,9 @@ var YouTube = (function () {
         if (!st || skip === 0) { st = _pages[key] = { items: [], next: null }; }
         function fill() {
             if (st.items.length > skip || st.next === '') { return Promise.resolve(); }
-            var p = st.next ? { page: st.next } : { src: src, kind: kind, sort: sort, q: q };
-            return ask(p).then(function (r) {
+            var mine = /^account:/.test(src), p = st.next ? { page: st.next } : { src: src, kind: kind, sort: sort, q: q };
+            var asked = mine ? acctAsk({ op: 'feed', list: src.slice(8) || undefined, page: st.next || undefined }) : ask(p);   // (Subscriptions, or a list of yours: signed in)
+            return asked.then(function (r) {
                 var seen = {};
                 st.items.forEach(function (i) { seen[i.kind + i.id] = true; });
                 U.listOf(r && r.items, 200).forEach(function (i) { if (!seen[i.kind + i.id]) { st.items.push(i); } });
@@ -242,6 +352,18 @@ var YouTube = (function () {
         return m ? new Date(Date.now() - (+m[1]) * UNIT[m[2].toLowerCase()] * 1000).toISOString() : undefined;
     }
 
+    // A list of yours read signed in, as ask({ meta }) answers: its videos (4 pages at most).
+    function accountMeta(id) {
+        var items = [], title = '';
+        catalogs().forEach(function (x) { if (x.src === 'account:' + id) { title = x.name; } });
+        function page(token, n) {
+            return acctAsk({ op: 'feed', list: id, page: token || undefined }).then(function (r) {
+                U.listOf(r && r.items, 200).forEach(function (i) { items.push(i); });
+                return (r && r.next && n < 3) ? page(r.next, n + 1) : null;
+            });
+        }
+        return page('', 0).then(function () { return { head: { title: title || (id === 'WL' ? U.t('Watch later') : id === 'LL' ? U.t('Liked videos') : '') }, items: items }; });
+    }
     // A page: a video's (it plays from it straight away), a channel's or playlist's (its
     // videos as episodes, up to ~120).
     function meta(id) {
@@ -263,7 +385,8 @@ var YouTube = (function () {
                 return out;
             });
         }
-        return ask({ src: m[2], meta: '1' }).then(function (r) {
+        var read = (m[1] === 'p' && accountList(m[2])) ? accountMeta(m[2]) : ask({ src: m[2], meta: '1' });
+        return read.then(function (r) {
             var head = (r && r.head) || {}, vids = U.listOf(r && r.items, 200).filter(function (i) { return i.kind === 'video'; });
             // what it's streaming now: first (dated now, so the newest)
             var seen = {}, now = new Date().toISOString();
@@ -346,8 +469,9 @@ var YouTube = (function () {
 
     var api = { catalog: catalog, meta: meta, streams: streams };
     return {
-        catalogs: catalogs, searchOn: searchOn, setSearch: setSearch, add: add, update: update, remove: remove, move: move,
+        catalogs: catalogs, searchOn: searchOn, setSearch: setSearch, cwOn: cwOn, setCw: setCw, hiddenFromCw: hiddenFromCw, add: add, update: update, remove: remove, move: move,
         catalogFor: catalogFor, sourceKind: sourceKind, isEnabled: isEnabled, synthAddon: synthAddon,
+        account: account, canSignIn: canSignIn, signIn: signIn, signOut: signOut, setSubs: setSubs, importMine: importMine,
         catalog: catalog, meta: meta, streams: streams, agoToDate: agoToDate,
         originalTitles: originalTitles, setOriginalTitles: setOriginalTitles,
         sbOn: sbOn, setSbOn: setSbOn, sbMode: sbMode, sbModes: sbModes, setSbMode: setSbMode, sbModesFor: sbModesFor, dearrow: dearrow, setDearrow: setDearrow,

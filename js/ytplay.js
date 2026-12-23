@@ -101,6 +101,23 @@ var YTPlay = (function () {
             });
         });
     }
+    // Your YouTube account (js/youtube.js): an ask of the service's /ytacct (JSON { op, … }),
+    // POSTed as netLog is, so the sign-in it carries is never in an address -> its JSON answer.
+    function ytAccount(ask) {
+        if (MODE === 'browser') { return Promise.reject(new Error(U.t('Needs StremioK’s service (not in a desktop browser)'))); }
+        return ensureService().then(entryAuth).then(function (a) {
+            return (a.q ? Promise.resolve(a.q) : ticketOf(a)).then(function (cred) {
+                return U.postJSON(PROXY + '/ytacct' + (cred ? '?' + cred.replace(/^&/, '') : ''), JSON.stringify(ask), 30000, 4194304, a.h);
+            });
+        });
+    }
+    // The TV's YouTube app on a video (service/index.js ytAppOpen: through the TV's DIAL server).
+    function ytAppOpen(vid) {
+        if (MODE === 'browser') { return Promise.reject(new Error('no service')); }
+        return ensureService().then(entryAuth).then(function (a) {
+            return U.getText(PROXY + '/ytapp?v=' + encodeURIComponent(vid) + a.q, 8000, 4096, null, true, a.h);
+        });
+    }
     // The backup on a USB drive -> { text, at }; rejects when there's none.
     function bakRead(drive) {
         if (MODE === 'browser') { return Promise.reject(new Error('no service')); }
@@ -403,6 +420,9 @@ var YTPlay = (function () {
     // Resolve once the service answers /health. Sideloaded, launch our <tizen:service> if it
     // isn't up yet. Under TizenBrew it's TizenBrew's to start (it does on launching StremioK,
     // after downloading the file), so just wait a little longer.
+    // A 2016 TV (Tizen 2.x) starts the service slowly (131 s the first time, Tizen 2.4 probe 2):
+    // waited for up to 3 minutes there (360 checks, half a second apart), 20 s elsewhere.
+    var SLOW_START = typeof navigator !== 'undefined' && /Tizen 2\./.test(navigator.userAgent || '');
     function ensureService() {
         return new Promise(function (resolve, reject) {
             function poll(left) {
@@ -431,7 +451,7 @@ var YTPlay = (function () {
                         launched = true;
                     }
                 } catch (e) { /* fall through to polling */ }
-                poll(launched ? 40 : 10);
+                poll(launched ? (SLOW_START ? 360 : 40) : 10);
             });
         });
     }
@@ -464,6 +484,6 @@ var YTPlay = (function () {
         return MODE === 'tizenbrew' ? U.t('TizenBrew module') : MODE === 'wgt' ? U.t('Sideloaded app (.wgt)') : U.t('Browser (development)');
     }
 
-    return { ensureService: ensureService, resolverUrl: resolverUrl, infoUrl: infoUrl, canPlay: canPlay, liveOpen: liveOpen, fileOpen: fileOpen, mediaInfo: mediaInfo, linkProbe: linkProbe, speedTest: speedTest, pluginNet: pluginNet, hlsMaster: hlsMaster, aiomAddons: aiomAddons, stalkerList: stalkerList, stalkerVod: stalkerVod, drmLicense: drmLicense, dlcAsk: dlcAsk, stalkerPlayUrl: stalkerPlayUrl, stalkerArchiveUrl: stalkerArchiveUrl, stalkerGenres: stalkerGenres, stalkerLink: stalkerLink, xtvodAsk: xtvodAsk, iptvRead: iptvRead, iptvText: iptvText, iptvForget: iptvForget, epgLoad: epgLoad, epgGet: epgGet, epgFiles: epgFiles, epgClear: epgClear, entryOpen: entryOpen, imageBytes: imageBytes, entryGive: entryGive, bakWrite: bakWrite, bakRead: bakRead, fsDelete: fsDelete, netLog: netLog, entrySeen: entrySeen, entryPoll: entryPoll, entryClose: entryClose, subsUrl: subsUrl, audioLang: audioLang, setAudioLang: setAudioLang, installMode: function () { return MODE; },
+    return { ensureService: ensureService, resolverUrl: resolverUrl, infoUrl: infoUrl, canPlay: canPlay, liveOpen: liveOpen, fileOpen: fileOpen, mediaInfo: mediaInfo, linkProbe: linkProbe, speedTest: speedTest, pluginNet: pluginNet, hlsMaster: hlsMaster, aiomAddons: aiomAddons, stalkerList: stalkerList, stalkerVod: stalkerVod, drmLicense: drmLicense, dlcAsk: dlcAsk, stalkerPlayUrl: stalkerPlayUrl, stalkerArchiveUrl: stalkerArchiveUrl, stalkerGenres: stalkerGenres, stalkerLink: stalkerLink, xtvodAsk: xtvodAsk, iptvRead: iptvRead, iptvText: iptvText, iptvForget: iptvForget, epgLoad: epgLoad, epgGet: epgGet, epgFiles: epgFiles, epgClear: epgClear, entryOpen: entryOpen, imageBytes: imageBytes, entryGive: entryGive, bakWrite: bakWrite, bakRead: bakRead, fsDelete: fsDelete, netLog: netLog, ytAccount: ytAccount, ytAppOpen: ytAppOpen, entrySeen: entrySeen, entryPoll: entryPoll, entryClose: entryClose, subsUrl: subsUrl, audioLang: audioLang, setAudioLang: setAudioLang, installMode: function () { return MODE; },
         installLabel: installLabel, unavailableMessage: unavailableMessage, isRunning: isRunning, port: PORT };
 })();

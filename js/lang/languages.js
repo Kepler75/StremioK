@@ -18,5 +18,6 @@ var I18N_LANGS = [
     { code: "pt-BR", name: "Português (Brasil)", matches: ["pt"], plural: "zero-one" },
     { code: "ru", name: "Русский", matches: ["ru"], plural: "slavic" },
     { code: "tr", name: "Türkçe", matches: ["tr"], plural: "none" },
+    { code: "uk", name: "Українська", matches: ["uk"], plural: "slavic" },
     { code: "zh-CN", name: "简体中文", matches: ["zh"], plural: "none" }
 ];
