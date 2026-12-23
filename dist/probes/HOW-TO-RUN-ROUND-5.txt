@@ -1,0 +1,29 @@
+StremioK on a 2016 Samsung TV (Tizen 2.4), round 5
+==================================================
+
+Thank you for round 4: live channels work on this TV (only one rare stream format, "fMP4",
+doesn't), and StremioK 2.4.29 runs without errors. What's left is YouTube: videos don't start.
+This round has one test app, to find out why. Keep round 4's StremioK as it is.
+
+Install with Apps2Samsung's file upload:
+
+  StremioK-probe-7-youtube.wgt    (about 15 minutes)
+
+The other test apps ("SK Probe 1" to "SK Probe 6") can be deleted.
+
+
+Test app 7 ("SK Probe 7")
+-------------------------
+- First switch the TV off and on (so StremioK isn't running in the background), then open
+  "SK Probe 7" and leave the remote alone.
+- It waits for StremioK's background part to start: that can take up to 4 minutes, the status
+  line counts the seconds. That's expected.
+- Then it asks YouTube for two videos (that can take a minute each) and tries to play each one
+  in a few different ways, in a small picture at the top right. Some won't play: that's what
+  it measures.
+- If the app closes, freezes or the screen goes black for more than 2 minutes: press the
+  remote's Home/Exit button, and open "SK Probe 7" again. It carries on after that test.
+- At the end the report appears: take a photo of EVERY page (▲ ▼ change the page).
+
+
+Good photos: straight on, the whole screen, the text readable. Thank you!
