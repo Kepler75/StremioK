@@ -639,7 +639,7 @@ moves up above it.
 - **DTS tracks the TV leaves out** of its list are added to *Audio track* from the file, marked
   *DTS → PCM (converted on the TV)*. When your language's track is one of them, it's chosen and
   converted by itself.
-- **An audio file next to an MKV** (`Film.eng.ac3`, `.eac3` or `.aac` beside `Film.mkv`, on a USB
+- **An audio file next to an MKV** (`Film.eng.ac3`, `.eac3`, `.aac` or `.mka` beside `Film.mkv`, on a USB
   drive or a network folder) is one more track, *Next to the file*.
 - **Under TizenBrew** only a file's first audio track plays: see [Installing](INSTALL.md#tizenbrew-has-no-tv-player).
 

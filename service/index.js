@@ -6857,7 +6857,7 @@ function dlnaCueRelay(tid, t, rel, sub2, cues, q, req, res, aud, dts, dtsTrack) 
     });
 }
 // ---- Audio files next to an MKV, played as its own tracks (#40) ----
-// Film.mkv with Film.ac3 / Film.eng.eac3 / Film.aac beside it, on a share (SMB), a WebDAV folder
+// Film.mkv with Film.ac3 / Film.eng.eac3 / Film.aac / Film.eng.mka (AC-3 or E-AC-3 in it, 2.4.28.1) beside it, on a share (SMB), a WebDAV folder
 // or a USB drive (2.4.19.1: WebDAV, USB and AAC too): the player takes one file, so
 // the relay makes them one MKV as it passes. The video file's bytes are sent as they are; before
 // each stretch of it the Cues mark (a cluster a jump lands on), a cluster of the audio file's frames
@@ -6873,7 +6873,7 @@ function dlnaCueRelay(tid, t, rel, sub2, cues, q, req, res, aud, dts, dtsTrack) 
 // them all (the audio file's place: after the file's own). A file this can't lay out (no Cues,
 // frames of varying size, AC-3 at 44.1 kHz): played as it is, the audio file left out (logged).
 var _xaWhy = {};   // (a file whose audio files couldn't be laid out as it played: why, for its next /…/mi)
-var XA_EXT = /\.(ac3|eac3|ec3|aac)$/i, XA_AAC_MAX = 1610612736, XA_AAC_FRAMES = 4000000, XA_MAX = 4, XA_CLUSTER_FRAMES = 160, XA_IDLE_MS = 30 * 60000, _xa = {};
+var XA_EXT = /\.(ac3|eac3|ec3|aac|mka)$/i, XA_AAC_MAX = 1610612736, XA_AAC_FRAMES = 4000000, XA_MAX = 4, XA_CLUSTER_FRAMES = 160, XA_IDLE_MS = 30 * 60000, _xa = {};
 var AC3_WORDS = { 0: [64, 64, 80, 80, 96, 96, 112, 112, 128, 128, 160, 160, 192, 192, 224, 224, 256, 256, 320, 320, 384, 384, 448, 448, 512, 512, 640, 640, 768, 768, 896, 896, 1024, 1024, 1152, 1152, 1280, 1280],
     2: [96, 96, 120, 120, 144, 144, 168, 168, 192, 192, 240, 240, 288, 288, 336, 336, 384, 384, 480, 480, 576, 576, 672, 672, 768, 768, 960, 960, 1152, 1152, 1344, 1344, 1536, 1536, 1728, 1728, 1920, 1920] };
 var AC3_CHANS = [2, 1, 2, 3, 3, 4, 4, 5];
@@ -6945,8 +6945,79 @@ function aacIndex(key, readAt, size, cb) {
         cb(x);
     }
 }
+// An audio file that's Matroska inside (#53: ffmpeg saving an MKV's E-AC-3 track as Film.eng.eac3
+// wrote an audio-only MKV, an .mka, under that name): its frames read through once, as AAC's are —
+// { n, off (each frame's SimpleBlock), hls (from there to its sound), cum, first (the first frame's
+// bytes, for its header), why (none: why not) }. One frame a SimpleBlock, of its first track (no
+// lacing, no BlockGroups: as ffmpeg and mkvmerge write audio).
+var MKA_SEGMENT = 0x18538067, MKA_CLUSTER = 0x1F43B675, MKA_TOP = [0x114D9B74, 0x1549A966, 0x1654AE6B, 0x1C53BB6B, 0x1254C367, 0x1043A770, 0x1941A469, MKA_CLUSTER];
+function mkaIndex(key, readAt, size, cb, firstOnly) {   // (firstOnly: the first frame only, { n: 1, first }: for /…/mi)
+    if (!firstOnly && _aacIdx[key]) { _aacIdx[key].at = Date.now(); cb(_aacIdx[key].x); return; }
+    if (!(size > 0) || size > XA_AAC_MAX) { cb({ why: 'too big to read through' }); return; }
+    var cap = Math.min(XA_AAC_FRAMES, Math.ceil(size / 64) + 2), off = new Float64Array(cap + 1), cum = new Float64Array(cap + 1), hls = new Uint8Array(cap);
+    var n = 0, sum = 0, track = 0, first = null, lastEnd = 0, buf = null, bs = 0, CH = SMB_READ * 4;
+    function have(p, len) { return buf && p >= bs && p + len <= bs + buf.length; }
+    function fill(p, len, go) {
+        readAt(p, Math.max(CH, len), function (err, b) {
+            if (err || !b || !b.length) { cb({ why: 'it couldn\'t be read through' }); return; }
+            buf = b; bs = p; go();
+        });
+    }
+    // pos: where the next element starts; ends: [segment's end, cluster's end] (-1: unknown)
+    var pos = 0, segEnd = size, cluEnd = -1, inSeg = false, inClu = false;
+    (function step() {
+        for (;;) {
+            if (inClu && cluEnd >= 0 && pos >= cluEnd) { inClu = false; }
+            if (pos >= Math.min(size, segEnd)) { done(); return; }
+            if (!have(pos, 16)) { if (pos + 2 > size) { done(); return; } fill(pos, 16, step); return; }
+            var o = pos - bs, id = ebmlId(buf, o), sz = id && ebmlSize(buf, o + id.n);
+            if (!id || !sz) { cb({ why: 'its Matroska header couldn\'t be read' }); return; }
+            var d = pos + id.n + sz.n;
+            if (!inSeg) {
+                if (id.v === MKA_SEGMENT) { inSeg = true; segEnd = sz.v < 0 ? size : Math.min(size, d + sz.v); pos = d; continue; }
+                if (sz.v < 0) { cb({ why: 'its Matroska header couldn\'t be read' }); return; }
+                pos = d + sz.v; continue;
+            }
+            if (inClu && cluEnd < 0 && MKA_TOP.indexOf(id.v) >= 0) { inClu = false; }   // (a cluster of unknown size: until the next top element)
+            if (!inClu) {
+                if (id.v === MKA_CLUSTER) { inClu = true; cluEnd = sz.v < 0 ? -1 : d + sz.v; pos = d; continue; }
+                if (sz.v < 0) { done(); return; }
+                pos = d + sz.v; continue;
+            }
+            if (id.v === 0xA0) { cb({ why: 'its sound is in BlockGroups' }); return; }
+            if (id.v === 0xA3 && sz.v > 4) {
+                if (!have(d, 8)) { fill(pos, 16 + 8, step); return; }
+                var t = ebmlSize(buf, d - bs);   // (the track number: a vint)
+                if (!t) { cb({ why: 'a block couldn\'t be read' }); return; }
+                var flags = buf[d - bs + t.n + 2], hl = id.n + sz.n + t.n + 3, len = sz.v - t.n - 3;
+                if (!track) { track = t.v; }
+                if (t.v === track) {
+                    if (flags & 0x06) { cb({ why: 'its frames are laced several to a block' }); return; }
+                    if (n >= cap || hl > 255 || len <= 0) { cb({ why: 'too many frames' }); return; }
+                    if (!first) {
+                        if (!have(pos + hl, 16)) { fill(pos, hl + 16, step); return; }
+                        first = buf.slice(pos + hl - bs, pos + hl - bs + 16);
+                        if (firstOnly) { cb({ n: 1, first: first }); return; }
+                    }
+                    off[n] = pos; hls[n] = hl; cum[n] = sum; sum += len; n++; lastEnd = d + sz.v;
+                }
+            }
+            if (sz.v < 0) { cb({ why: 'a block of unknown size' }); return; }
+            pos = d + sz.v;
+        }
+    })();
+    function done() {
+        if (n < 10) { cb({ why: n ? 'too few frames' : 'no audio frames in it' }); return; }
+        off[n] = lastEnd; cum[n] = sum;
+        var x = { n: n, off: off, cum: cum, hls: hls, first: first };
+        var ks = Object.keys(_aacIdx);
+        if (ks.length >= AAC_IDX_KEEP) { ks.sort(function (a, b) { return _aacIdx[a].at - _aacIdx[b].at; }); delete _aacIdx[ks[0]]; }
+        _aacIdx[key] = { x: x, at: Date.now() };
+        cb(x);
+    }
+}
 // A frame's place in its file, and the sound bytes of frames f0 to f1 (as blocks: no headers).
-function xaOff(a, i) { return a.idx ? a.idx.off[i] : i * a.h.size; }
+function xaOff(a, i) { return a.idx ? a.idx.off[i] : (a.start || 0) + i * a.h.size; }   // (start: where its first frame is, past stray bytes)
 function xaPay(a, f0, f1) { return a.idx ? a.idx.cum[f1] - a.idx.cum[f0] : (f1 - f0) * a.h.size; }
 // Where the files come from (see above): a share, a WebDAV folder, a USB drive.
 function xaSmb(f, tid) {
@@ -7003,6 +7074,24 @@ function xaSidecars(src, rel, cb) {
         cb(out);
     });
 }
+// A raw AC-3 / E-AC-3 file's first frame: cb(start, header) — at 0 (b: its first bytes), else the
+// first place in its first XA_SCAN bytes where a frame's header is followed by another's; cb(0, null): none.
+var XA_SCAN = 65536;
+function xaFirstFrame(readAt, b, size, cb) {
+    var h0 = ac3Header(b, 0);
+    if (h0) { cb(0, h0); return; }
+    readAt(0, Math.min(size, XA_SCAN + 16), function (e, w) {
+        if (e || !w) { cb(0, null); return; }
+        for (var o = 1; o + 8 <= w.length && o < XA_SCAN; o++) {
+            if (w[o] !== 0x0B || w[o + 1] !== 0x77) { continue; }
+            var h = ac3Header(w, o);
+            if (!h) { continue; }
+            if (o + h.size + 8 <= w.length) { var h2 = ac3Header(w, o + h.size); if (h2 && h2.size === h.size) { cb(o, h); return; } continue; }
+            cb(o, h); return;   // (its second frame past what was read: the frame-size check that follows decides)
+        }
+        cb(0, null);
+    });
+}
 // Each one's frames: AC-3 / E-AC-3 checked to be one size all through (its first, second and last
 // headers); AAC read through for its frames' places (index: only when it's to be played — /…/mi
 // needs its first header only).
@@ -7028,16 +7117,34 @@ function xaProbe(src, list, cb, index, notes) {
                     });
                     return;
                 }
-                var h = !e && ac3Header(b, 0);
-                if (!h || !(size > h.size * 10)) { done(); leftOut(a, 'not AC-3 / E-AC-3 frames StremioK can place'); next(i + 1); return; }
-                var n = Math.floor(size / h.size);
-                readAt(h.size, 8, function (e2, b2) {
-                    readAt((n - 1) * h.size, 8, function (e3, b3) {
+                if (!e && b && b.length >= 4 && b[0] === 0x1A && b[1] === 0x45 && b[2] === 0xDF && b[3] === 0xA3) {   // (Matroska inside: an .mka under another name, #53)
+                    mkaIndex(src.key + '\n' + a.rel + '\n' + size, readAt, size, function (x) {
                         done();
-                        var h2 = !e2 && ac3Header(b2, 0), h3 = !e3 && ac3Header(b3, 0);
-                        if (!h2 || !h3 || h2.size !== h.size || h3.size !== h.size) { leftOut(a, 'its frames aren\'t all one size (' + h.size + ', ' + (h2 ? h2.size : '?') + ', ' + (h3 ? h3.size : '?') + ' bytes)'); next(i + 1); return; }
-                        out.push({ rel: a.rel, lang: a.lang, size: size, frames: n, h: h, dur: h.samples * 1e9 / h.rate });
+                        var mh = x && x.first && ac3Header(x.first, 0);
+                        if (!x || x.why || !x.n) { leftOut(a, 'a Matroska audio file (.mka) whose frames couldn\'t be read: ' + ((x && x.why) || '?')); next(i + 1); return; }
+                        if (!mh) { leftOut(a, 'a Matroska audio file (.mka) whose sound isn\'t AC-3 or E-AC-3 (its first frame starts ' + x.first.slice(0, 4).toString('hex') + ')'); next(i + 1); return; }
+                        if (!index) { out.push({ rel: a.rel, lang: a.lang, size: size, h: mh, dur: mh.samples * 1e9 / mh.rate }); next(i + 1); return; }
+                        log('file: ' + a.rel + ' is a Matroska audio file (' + mh.codec + ', ' + x.n + ' frames): its frames read from the blocks');
+                        out.push({ rel: a.rel, lang: a.lang, size: size, frames: x.n, idx: x, h: mh, dur: mh.samples * 1e9 / mh.rate });
                         next(i + 1);
+                    }, !index);
+                    return;
+                }
+                if (e) { done(); leftOut(a, 'it couldn\'t be read (' + (e.message || e.status || 'error') + ')'); next(i + 1); return; }
+                // (its first frame: at the start, else within its first XA_SCAN bytes — a few stray
+                // bytes before it, #53 — found where two frames follow one another)
+                xaFirstFrame(readAt, b, size, function (start, h) {
+                    if (!h || !(size - start > h.size * 10)) { done(); leftOut(a, 'not AC-3 / E-AC-3 frames StremioK can place' + (b && b.length >= 4 ? ' (it starts ' + b.slice(0, 4).toString('hex') + ', no frame in its first ' + Math.round(XA_SCAN / 1024) + ' KB)' : '')); next(i + 1); return; }
+                    if (start) { log('file: ' + a.rel + ': its first frame ' + start + ' bytes in (what comes before it left out)'); }
+                    var n = Math.floor((size - start) / h.size);
+                    readAt(start + h.size, 8, function (e2, b2) {
+                        readAt(start + (n - 1) * h.size, 8, function (e3, b3) {
+                            done();
+                            var h2 = !e2 && ac3Header(b2, 0), h3 = !e3 && ac3Header(b3, 0);
+                            if (!h2 || !h3 || h2.size !== h.size || h3.size !== h.size) { leftOut(a, 'its frames aren\'t all one size (' + h.size + ', ' + (h2 ? h2.size : '?') + ', ' + (h3 ? h3.size : '?') + ' bytes)'); next(i + 1); return; }
+                            out.push({ rel: a.rel, lang: a.lang, size: size, frames: n, h: h, dur: h.samples * 1e9 / h.rate, start: start });
+                            next(i + 1);
+                        });
                     });
                 });
             });

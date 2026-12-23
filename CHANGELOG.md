@@ -3,6 +3,16 @@
 What changed in each version of StremioK, newest first. How everything works is in the
 [user guide](docs/USER-GUIDE.md).
 
+## 2.4.29 — 2026-12-23
+Fixed:
+- **An audio file next to an MKV** (#53) that's really an audio-only MKV: ffmpeg saving a track
+  as `Film.eng.eac3` writes one under that name, and StremioK left it out. Its AC-3 or E-AC-3
+  sound now plays as one more track; `Film.eng.mka` works too. The first play reads the file
+  through once.
+- **A raw `.ac3` / `.eac3` with stray bytes before its sound** is no longer left out.
+- **After a DTS conversion** (#53) the audio menu showed the AC-3 track as chosen while the
+  converted DTS played, and the first switch to AC-3 stuttered. Both fixed.
+
 ## 2.4.28 — 2026-12-22
 New:
 - **Ukrainian** (Українська), translated by [voverloker](https://github.com/voverloker): 18

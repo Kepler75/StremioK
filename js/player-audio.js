@@ -135,6 +135,10 @@
     function applyPreferredAudio() {
         var tracks = getAudioTracks();
         _audioIdx = playingAudioIndex(tracks);
+        // (opened with a DTS track converted, #53: that's the choice, first in the file — not picked
+        // again by language and channels, which chose the 6-channel AC-3 over the stereo PCM, the TV
+        // refused the switch, and the menu marked a track that wasn't playing)
+        if (P.dtsLabel && P.dtsLabel()) { U.log('player', 'Audio: the converted DTS track kept (it plays first), not picked again'); return; }
         var pos = preferredPos(tracks);
         if (pos >= 0 && tracks[pos].index !== _audioIdx) { selectAudio(tracks[pos].index, U.t('Audio: {track}', { track: audioLabel(tracks[pos], pos) })); }
     }
@@ -266,7 +270,10 @@
         S.avCheckFrom = Date.now();   // (the sound settles first: see the player's checkLiveAV; not settleFrom, which times this switch's own reload)
         // (a file through StremioK's service: opened again where it is with that track first, not
         // switched in place — the TV's switch froze there, #37; the TV then starts on it)
-        if (P.useAV && index !== _audioIdx && P.audioReopen && P.audioReopen(index)) {
+        // (a converted DTS playing: any other track opens the file again, never in place — the
+        // service is still sending the converted sound, #53: the first switch stuttered)
+        var leaving = !!(P.dtsLabel && P.dtsLabel()) && index !== playingAudioIndex(getAudioTracks());
+        if (P.useAV && (index !== _audioIdx || leaving) && P.audioReopen && P.audioReopen(index)) {
             _held = null; _audioIdx = null; _audioPending = false;
             U.toast(message || U.t('Audio track changed'));
             return;

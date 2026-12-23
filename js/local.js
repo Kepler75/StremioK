@@ -499,7 +499,7 @@ var LocalMedia = (function () {
     // through the service (YTPlay.fsDelete), then out of the drive's index, so title pages stop
     // offering it, and a plain file's place in Continue Watching with it. -> { deleted: [names] }.
     // A network folder's files: never (canDelete).
-    var SIDE_RE = /\.(srt|vtt|ass|ssa|smi|sub|txt|ac3|eac3|ec3|aac)$/i;
+    var SIDE_RE = /\.(srt|vtt|ass|ssa|smi|sub|txt|ac3|eac3|ec3|aac|mka)$/i;
     function canDelete(drive) {
         return !!drive && !isNet(drive) && typeof YTPlay !== 'undefined' && !!YTPlay.fsDelete && YTPlay.installMode() !== 'browser' &&
             !(typeof Profiles !== 'undefined' && Profiles.kids && Profiles.kids());
@@ -897,7 +897,7 @@ var LocalMedia = (function () {
     // A USB drive's MKV with an audio file beside it, named like it (Film.eng.ac3, .eac3, .aac):
     // played through the service, which puts that sound in as one more audio track (#40). Looked at
     // once before it plays (its folder's list, from the service: prepare), kept for the file.
-    var _xaUsb = {}, XA_SIDE = /\.(ac3|eac3|ec3|aac)$/i;
+    var _xaUsb = {}, XA_SIDE = /\.(ac3|eac3|ec3|aac|mka)$/i;
     function usbSidecars(url) {
         var abs = realPath(url), dir = dirOf(abs), stem = nameOf(abs).replace(/\.[^.]+$/, '').toLowerCase();
         if (!/\.mkv$/i.test(abs) || _xaUsb[abs] !== undefined || !service()) { return null; }
