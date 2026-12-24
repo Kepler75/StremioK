@@ -459,6 +459,19 @@
         if (_d._focusPill === 'more') { _d._epFocus = p; _d._focusPill = null; }
         return p;
     }
+    // Read more: a description (or a person's biography) cut short on its page — the whole of it in a
+    // box (V.textBox); the pill added once the page is laid out, only when it is cut (that depends on
+    // the look and the zoom: whole lines, "…" where it's cut, see .detail-desc).
+    function readMorePill(row, label) {
+        setTimeout(function () {
+            var s = document.getElementById('screen-detail'), d = s && s.querySelector('.detail-desc');
+            if (!d || !row.parentNode || d.scrollHeight <= d.clientHeight + 2) { return; }
+            var p = U.el('div', 'pill focusable readmore-pill', label || U.t('Read more'));
+            var title = (s.querySelector('.detail-title') || {}).textContent || (_d.meta && (_d.meta.name || _d.meta.title)) || '';
+            p.__onselect = function () { V.textBox(title, d.textContent); };
+            row.appendChild(p);
+        }, 60);
+    }
     function ratingsPill() {
         var integ = Stremio.getIntegrations();
         if (!(integ.omdb || integ.tmdb) || !/^tt\d+$/.test(_d.id || '')) { return null; }
@@ -684,6 +697,7 @@
         body.appendChild(U.el('div', 'detail-title', (p && p.name) || _d.meta.name));
         body.appendChild(U.el('div', 'detail-meta', (p && p.meta) || ''));
         body.appendChild(U.el('div', 'detail-desc', (p && p.bio) || ''));
+        if (p && p.bio) { var bioRow = U.el('div', 'btn-row bio-row'); body.appendChild(bioRow); readMorePill(bioRow, U.t('Biography')); }
         if (p && p.bio && _d.wiki) { body.appendChild(U.el('div', 'detail-meta person-source', U.t('From Wikipedia (CC BY-SA)'))); }   // (its licence asks for the credit)
         s.appendChild(body);
         var panel = U.el('div', 'list-panel more-panel');
@@ -692,9 +706,13 @@
         s.appendChild(panel);
         var card = _d.wiki ? wikiCard : tmdbCard;
         if (p) {
+            // what they directed: its own row (TMDB's), first for someone known as a director
+            var directed = (p.directed || []).length ? buildRow(U.t('Directed'), p.directed.map(card)) : null;
+            if (directed && p.director) { rows.appendChild(directed); }
             if (p.movies.length) { rows.appendChild(buildRow(U.t('Movies'), p.movies.map(card))); }
             if (p.series.length) { rows.appendChild(buildRow(U.t('Series'), p.series.map(card))); }
-            if (!p.movies.length && !p.series.length) { rows.appendChild(U.el('div', 'row-empty', _d.wiki ? U.t('No titles listed on Wikidata.') : U.t('No titles listed on TMDB.'))); }
+            if (directed && !p.director) { rows.appendChild(directed); }
+            if (!p.movies.length && !p.series.length && !directed) { rows.appendChild(U.el('div', 'row-empty', _d.wiki ? U.t('No titles listed on Wikidata.') : U.t('No titles listed on TMDB.'))); }
         } else if (_d.notFound) {
             rows.appendChild(U.el('div', 'row-empty', U.t('Not found on Wikipedia.')));
         }
@@ -899,7 +917,7 @@
         var eps = orderedEpisodes(meta);
         var regular = eps.filter(function (v) { return v.season !== 0; });
         if (!regular.length) { regular = eps; }
-        var best = null, kind = _d.collection ? 'movie' : 'series';
+        var best = null, kind = (_d && _d.collection) ? 'movie' : 'series';   // (no title page yet: a poster's hold OK on Home)
         regular.forEach(function (v) {
             var p = Player.progressFor(kind, v.id);
             if (p && p.position > 0 && (!best || p.updated > best.p.updated)) { best = { v: v, p: p }; }
@@ -950,6 +968,7 @@
         if (mp) { row.appendChild(mp); }
         var rp = ratingsPill();
         if (rp) { row.appendChild(rp); }
+        readMorePill(row);
         return row;
     }
     function playUpButton(up) {
@@ -1889,7 +1908,9 @@
         drawDetail();
         U.spinner(true);
         var page = _d;
-        function here() { return _d === page && _d.mode === 'streams' && _d.streamId === videoId; }
+        // (and the title's page still on screen: BACK while its sources load leaves _d as it was, and
+        // drawing it then took focus away from the page you went back to; a person page and back: here again)
+        function here() { return _d === page && _d.mode === 'streams' && _d.streamId === videoId && (!App.current || App.current() === 'detail'); }
         // TMDB's where to watch, alongside the addons' sources
         var extra = [], shown = null, shownPending = 0;
         if (Stremio.tmdbWhereToWatch && (_d.type === 'movie' || _d.type === 'series')) {
@@ -2079,6 +2100,7 @@
             if (tp) { row.appendChild(tp); }
             var mp = morePill();
             if (mp) { row.appendChild(mp); }
+            readMorePill(row);
         } else if (shownEpisode()) {   // an episode's page: its trailer (TMDB's), its own Cast & more
             var etp = episodeTrailerPill(row, shownEpisode());
             if (etp) { row.appendChild(etp); }

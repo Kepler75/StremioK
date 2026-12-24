@@ -391,7 +391,7 @@
             return false;   // (more come as focus nears the end)
         };
         card.__goLEFT = function () { var k = at(); return (k % cols() === 0) ? false : _dv.cardEls[k - 1]; };
-        card.__goRIGHT = function () { var k = at(), c = cols(); return ((k + 1) % c === 0 || k + 1 >= _dv.cardEls.length) ? false : _dv.cardEls[k + 1]; };
+        card.__goRIGHT = function () { var k = at(); return k + 1 < _dv.cardEls.length ? _dv.cardEls[k + 1] : false; };   // (a row's last: the next row's first)
         return card;
     }
     function appendCards(metas) {

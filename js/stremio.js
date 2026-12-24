@@ -1835,7 +1835,7 @@ var Stremio = (function () {
         }).then(null, function () { return []; });
     }
 
-    // A person's page: { name, photo, bio, meta, movies: [item], series: [item] }
+    // A person's page: { name, photo, bio, meta, movies: [item], series: [item], directed: [item], director }
     // A person's page: name, photo, bio and their movies and series. TMDB lists their credits
     // in no useful order (movies before series, roughly as they were added), so they're put
     // in order of how many people rated each title on TMDB (what they're known for; TMDB's
@@ -1855,13 +1855,16 @@ var Stremio = (function () {
                 // their part in it: the character they played, or their job (a second one added:
                 // "Director, Writer"; a series' many episode credits come as one already)
                 var role = ('' + (r.character !== undefined ? r.character || '' : r.job || '')).replace(/\s+/g, ' ').trim().slice(0, 80);
+                var dir = r.character === undefined && r.job === 'Director';   // (their Directed row; any other part: Movies / Series)
                 if (seen[k]) {
                     var was = seen[k];
+                    if (dir) { was.directed = true; } else { was.other = true; }
                     if (role && was.role.split(', ').indexOf(role) === -1 && was.role.split(', ').length < 2) { was.role = was.role ? was.role + ', ' + role : role; }
                     return;
                 }
                 var it = tmdbItem(r, r.media_type);
                 it.role = role;
+                it.directed = dir; it.other = !dir;
                 seen[k] = it;
                 credits.push(it);
             });
@@ -1870,8 +1873,11 @@ var Stremio = (function () {
             if (p.birthday) { bits.push(U.t('Born {years}', { years: p.birthday.slice(0, 4) + (p.deathday ? ' – ' + p.deathday.slice(0, 4) : '') })); }
             if (p.place_of_birth) { bits.push(p.place_of_birth); }
             return { name: p.name || '', photo: tmdbImg(p.profile_path, 'w342'), bio: p.biography || '', meta: bits.join('   ·   '),
-                movies: credits.filter(function (c) { return c.kind === 'movie'; }).sort(byVotes).slice(0, PERSON_MAX),
-                series: credits.filter(function (c) { return c.kind === 'tv'; }).sort(byVotes).slice(0, PERSON_MAX) };
+                movies: credits.filter(function (c) { return c.kind === 'movie' && c.other; }).sort(byVotes).slice(0, PERSON_MAX),
+                series: credits.filter(function (c) { return c.kind === 'tv' && c.other; }).sort(byVotes).slice(0, PERSON_MAX),
+                // what they directed (films and series together), and whether that's what they're known for
+                directed: credits.filter(function (c) { return c.directed; }).sort(byVotes).slice(0, PERSON_MAX),
+                director: p.known_for_department === 'Directing' };
         });
     }
 

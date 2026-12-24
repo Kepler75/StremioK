@@ -161,8 +161,21 @@
             };
             recent.appendChild(it);
         });
+        // (all of them at once, asked first; focus back on the field)
+        if (list.length) {
+            var clear = U.el('div', 'recent-item recent-clear focusable', U.t('Clear recent searches'));
+            clear.__onselect = function () {
+                confirm(U.t('Clear all recent searches?'), U.t('Clear'), function () {
+                    U.store.set(SEARCH_HIST_KEY, []);
+                    renderRecent(-1);
+                    Focus.setFocus(_search.input);
+                });
+            };
+            recent.appendChild(clear);
+        }
         if (focusIdx >= 0) {
-            var items = recent.querySelectorAll('.recent-item');
+            var all = recent.querySelectorAll('.recent-item'), items = [];
+            for (var k = 0; k < all.length; k++) { if (all[k].className.indexOf('recent-clear') === -1) { items.push(all[k]); } }
             Focus.setFocus(items[Math.min(focusIdx, items.length - 1)] || _search.input);
         }
     }

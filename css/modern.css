@@ -134,9 +134,9 @@ body.look-modern .detail-desc { color: rgba(255,255,255,0.82); font-size: 23px; 
    synopsis, so two episodes show below it */
 body.look-modern .series-body { top: 112px; }
 body.look-modern.zoom-130 .series-body { max-height: 340px; }
-body.look-modern.zoom-130 .series-body .detail-desc { max-height: 96px; }
+body.look-modern.zoom-130 .series-body .detail-desc { max-height: 96px; -webkit-line-clamp: 3; }
 body.look-modern.zoom-140 .series-body { max-height: 292px; }
-body.look-modern.zoom-140 .series-body .detail-desc { max-height: 64px; }
+body.look-modern.zoom-140 .series-body .detail-desc { max-height: 64px; -webkit-line-clamp: 2; }
 body.look-modern.zoom-140 .series-body .detail-ratings { margin-bottom: 8px; }
 body.look-modern.zoom-140 .series-body .detail-meta { margin-bottom: 8px; }
 body.look-modern.zoom-120 .series-body .detail-title.has-logo { height: 64px; }
@@ -380,3 +380,5 @@ body.look-glass #player-bar .pb-btn, body.look-glass #skip-prompt .skip-btn {
     background-image: linear-gradient(180deg, rgba(255,255,255,0.16) 0%, rgba(255,255,255,0) 55%); text-shadow: 0 1px 4px rgba(0,0,0,0.85); }
 body.look-glass #player-bar .pb-btn.sel, body.look-glass #skip-prompt .skip-btn.sel { background: rgba(255,255,255,0.92); color: #0e1117; border-color: #fff; text-shadow: none; box-shadow: 0 0 24px rgba(255,255,255,0.35); }
 body.look-glass #player-osd { background: linear-gradient(rgba(0,0,0,0), rgba(0,0,0,0.72)); }
+
+body.look-modern .text-box-body { font-size: 23px; line-height: 34px; color: rgba(255,255,255,0.86); }   /* Read more's box */

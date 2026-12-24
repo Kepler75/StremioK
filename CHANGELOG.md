@@ -3,6 +3,33 @@
 What changed in each version of StremioK, newest first. How everything works is in the
 [user guide](docs/USER-GUIDE.md).
 
+## 2.4.30 — 2026-12-24
+New:
+- **Read more:** a long description is cut in whole lines ending in "…", and *Read more* shows
+  all of it in a box (▲ ▼ scroll it); a person's page has *Biography* for theirs.
+- **Directors' pages** have a *Directed* row with the films and series they directed, first for
+  someone known as a director.
+- **Clear recent searches:** a button under Recent searches clears them all, after asking.
+- **Channels without a logo** get letter tiles: the channel's initials on a color of its own.
+- **RIGHT at the end of a row goes on to the next row** in Discover, Watching and Local's grids.
+- **A show with nothing out to watch goes straight to Upcoming** when added to Continue
+  Watching, instead of waiting at the top for the next check of its episodes.
+
+Fixed:
+- **24-bit PCM sound** (#53) in an SMB share's MKV, which the TV refused the whole file for,
+  plays: that track is made 16 bit on the TV, as DTS is converted, so every audio track can be
+  picked.
+- **An audio file beside a network folder's video** (#53) is read before the video opens: the
+  first play no longer takes 20 seconds and says the stream didn't start, and it starts on your
+  language.
+- **Files through StremioK's service start and jump faster:** the connection to the host is kept
+  open between pieces (it was slow on 2017 TVs).
+- **The audio menu names tracks the TV leaves blank**, from the file itself.
+- **BACK while a film's sources load** no longer leaves the page you go back to without focus.
+- **A file still in the Downloads list** is no longer offered for deleting; *Remove from the
+  list* instead.
+- **A long file name stays inside its popup** (downloading to USB).
+
 ## 2.4.29 — 2026-12-23
 Fixed:
 - **An audio file next to an MKV** (#53) that's really an audio-only MKV: ffmpeg saving a track

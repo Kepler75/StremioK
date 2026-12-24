@@ -1039,7 +1039,7 @@
         var info = S.ctx.formatInfo || (typeof Stremio !== 'undefined' && Stremio.streamInfo ? Stremio.streamInfo({ url: S.ctx.url, name: S.ctx.name }) : null);
         var tags = (info && Stremio.formatTags) ? Stremio.formatTags(info, S.actual) : '';
         if (tags) { lines.push([U.t('Format'), tags]); }
-        var dts = P.dtsLabel ? P.dtsLabel() : '';
+        var dts = (P.dtsLabel ? P.dtsLabel() : '') || (P.pcmLabel ? P.pcmLabel() : '');
         if (dts) { lines.push([U.t('Audio'), dts]); }
     }
     // What the file's header says (S.mi: player-core's startFileInfo): its container and video,

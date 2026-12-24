@@ -72,6 +72,7 @@ html, body {
 }
 .card .poster { width: 100%; height: 100%; display: block; background-size: cover; background-position: center; }
 .card .fallback { display: flex; align-items: center; justify-content: center; height: 100%; padding: 10px; font-size: 20px; color: #8b93a5; text-align: center; white-space: normal; }
+.card .fallback.letter-tile { font-size: 56px; font-weight: 700; color: #fff; letter-spacing: 2px; border-radius: inherit; }   /* a channel with no logo: its initials, see letterTile */
 .card .cap { position: absolute; bottom: 0; left: 0; right: 0; padding: 26px 10px 8px 10px; font-size: 18px; background: linear-gradient(transparent, rgba(0,0,0,0.85)); white-space: normal; line-height: 1.2; max-height: 70px; overflow: hidden; }
 .card .prog { position: absolute; bottom: 0; left: 0; height: 6px; background: #818cf8; }
 
@@ -294,6 +295,7 @@ body.zoom-140 #sub-menu { max-height: 482px; } body.zoom-140 #sub-menu .sm-list 
 .recent-title { font-size: 18px; color: #8b93a5; margin-bottom: 12px; }
 .recent-item { padding: 12px 14px; margin-bottom: 10px; background: #161b26; border-radius: 8px; font-size: 20px; border: 4px solid transparent; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .recent-item.focusable.focused { background: #818cf8; color: #0e1117; border-color: #fff; }
+.recent-clear { margin-top: 18px; background: transparent; color: #8b93a5; font-size: 18px; text-align: center; }
 
 /* --- Stream info overlay (player menu) --- */
 #stream-info { position: absolute; top: 50px; right: 60px; z-index: 26; min-width: 460px; max-width: 760px; background: rgba(14,17,23,0.9); border: 2px solid #2a3346; border-radius: 12px; padding: 16px 22px; font-size: 20px; }
@@ -495,7 +497,7 @@ body.iptv-pip .home-bg { display: none !important; }
 .pf-badge.small { width: 32px; height: 32px; line-height: 32px; font-size: 16px; }
 .header .hchip.pf-chip { padding: 4px; }
 .modal-box { width: 820px; background: #161b26; border: 2px solid #2a3346; border-radius: 16px; padding: 44px 48px; text-align: center; }
-.modal-msg { font-size: 30px; line-height: 1.4; color: #e6e9ef; margin-bottom: 36px; }
+.modal-msg { font-size: 30px; line-height: 1.4; color: #e6e9ef; margin-bottom: 36px; word-wrap: break-word; overflow-wrap: break-word; }   /* (a file name with no spaces, "Film.2024.2160p.WEB-DL….mkv": broken where it must, not out of the box) */
 .modal-row { display: flex; justify-content: center; flex-wrap: wrap; }   /* (more buttons than fit: a second line, none squeezed) */
 .modal-btn { min-width: 200px; text-align: center; flex-shrink: 0; }
 /* Watching's, an addon's and a playlist's menus: as wide as their buttons (each sized to its words, on one
@@ -606,6 +608,16 @@ body.fx-full .row-loading .row-scroller { -webkit-animation: ph-pulse 1.6s ease-
 .more-body .detail-desc { max-height: 64px; margin-bottom: 0; }
 .person-body { right: 360px; }   /* clear of the photo */
 .person-body .detail-desc { max-height: 128px; }
+/* Read more (V.textBox): a description in whole lines, "…" where it's cut, and its box */
+.detail-desc { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 6; max-height: none; }
+.series-body .detail-desc, .person-body .detail-desc { -webkit-line-clamp: 4; max-height: none; }
+.more-body .detail-desc { -webkit-line-clamp: 2; max-height: none; }
+.more-body.person-body .detail-desc { -webkit-line-clamp: 4; }
+.bio-row { margin-top: 14px; }
+.text-box { width: 1180px; text-align: left; padding: 40px 52px 34px; }
+.text-box-title { font-size: 30px; font-weight: 600; color: #fff; margin-bottom: 18px; }
+.text-box-body { font-size: 24px; line-height: 36px; color: #dfe3ea; max-height: 540px; overflow: hidden; white-space: pre-line; margin-bottom: 30px; }
+.text-box-scrolls .modal-row::before { content: '▲ ▼'; color: #8b93a7; font-size: 22px; margin-right: 22px; vertical-align: middle; }
 .ratings-body .detail-desc { display: none; }
 /* full width like the Home rows: the row padding leaves room for the focused (scaled,
    ringed) first card, which a panel starting at 60px would clip */

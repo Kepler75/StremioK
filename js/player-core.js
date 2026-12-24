@@ -353,7 +353,7 @@ var PlayerParts = {};
             t = Stremio.formatTags(S.ctx.formatInfo || (Stremio.streamInfo ? Stremio.streamInfo({ url: S.ctx.url, name: S.ctx.name }) : null), S.actual);
         }
         if ((S.speed || 1) !== 1) { t = (t ? t + '   ' : '') + speedName(S.speed); }   // (not at 1×: the speed)
-        var dl = P.dtsLabel ? P.dtsLabel() : '';
+        var dl = (P.dtsLabel ? P.dtsLabel() : '') || (P.pcmLabel ? P.pcmLabel() : '');
         if (dl) { t = (t ? t + '   ' : '') + dl; }   // (its DTS converted on the TV: dtsCheck)
         if (el.textContent !== t) { el.textContent = t; }
     }
@@ -513,7 +513,7 @@ var PlayerParts = {};
     // is what's learned from it (s.stream, through ctx.learnFor); the title, its episodes and
     // whether it's private stay.
     var SOURCE_FIELDS = ['url', 'variantUrl', 'initialQualityHeight', 'yt', 'ytLang', '_headers', 'localSubs', 'localFile', 'subExtra', 'sourceSubs', 'formatInfo', 'onStarted', 'onFailed', 'stream',
-        '_reported', 'fromStart', 'resumeSec', 'switching', 'viaService', '_relay', '_relayFor', '_relayCc', '_relayFix', '_ownUrl', '_av', '_played', '_svcTried', '_svcRetry', '_gaveUp',
+        '_reported', 'fromStart', 'resumeSec', 'switching', 'viaService', '_relay', '_relayFor', '_relayCc', '_relayFix', '_ownUrl', '_av', '_played', '_svcTried', '_svcRetry', '_fmp4', '_gaveUp',
         '_blank', '_blankOf', '_blankChecked', '_audioOrder', '_sub2', '_audioServed', '_dts', '_dtsTrack', '_dtsTried', '_dtsDone', '_dtsServer', '_dtsWatch'];   // (_ownUrl: each copy its own link, see formatStart; _played: this source has played a second, reloads or not; _blank…: Leave out other subtitle tracks, each file its own — the next source read anew; _dts…: its DTS converted on the TV, see dtsCheck)
     // keep: a source that didn't start gives way to the next (nextSourceOnFail): the same place to
     // resume, and Play from the start as it was.
@@ -713,8 +713,10 @@ var PlayerParts = {};
             var bj = !ctx._blank && fileInfoAsk(ctx, true), bmi = bj && _miSeen.get(bj.key);   // (its tracks known: see blankFits)
             if (bmi && blankFits(ctx, bmi)) { setBlank(ctx, bmi); }
             sub2Preset(ctx);
-            if (fileViaService(ctx)) { startFileRelay(ctx, settle); return; }
-            if (useAV) { startLive(ctx, settle); } else { startHTML5(ctx.url); }
+            xaBefore(ctx, function () {
+                if (fileViaService(ctx)) { startFileRelay(ctx, settle); return; }
+                if (useAV) { startLive(ctx, settle); } else { startHTML5(ctx.url); }
+            });
         }); }); };
         // (a network folder's file that plays through the service — Digest sign-in: its ticket
         // first, LocalMedia.prepare; asked or not, it then plays)
@@ -1821,7 +1823,10 @@ var PlayerParts = {};
     // plays a file's first track whatever it flags, #40)
     function audioWanted(ctx) {
         var c = P.getAudioCfg ? P.getAudioCfg() : {};
-        return !!(c.lang && c.lang !== 'default' && !ctx._audioOrder && useAV && maybeMkv(ctx) && (netSub2(ctx) || audioSvc(ctx)));
+        // (a 2016 TV, Tizen 2.x: every https file goes through the service anyway, and its player names no
+        // track's language, so the pick can't be made by it once playing — the header read first, yours
+        // put first: an idea sent in for 2016 TVs)
+        return !!(c.lang && c.lang !== 'default' && !ctx._audioOrder && useAV && maybeMkv(ctx) && (netSub2(ctx) || audioSvc(ctx) || (oldTls(ctx.url) && !S.isLive)));
     }
     function sub2Before(ctx, then) {
         if (!sub2Wanted(ctx) && !audioWanted(ctx)) { then(); return; }
@@ -1836,8 +1841,48 @@ var PlayerParts = {};
         setTimeout(on, blankAskMs());
         job.ask(U.cancelToken()).then(function (m) {
             if (m && m.container) { _miSeen.set(job.key, m); if (S.ctx === ctx && S.active && !S.mi) { fileInfoIn(ctx, m); } }
+            if (done && m && m.container) { lateOrder(ctx, m); }   // (after it was opened: your language put first now)
             on();
         }, function () { on(); });
+    }
+    // The file's tracks known only after it was opened (#53: its header read slowly the first
+    // time, while the audio file beside it was read through): the TV started on the file's first
+    // track, Russian, and a switch before it played was refused. Your language first now: opened
+    // again once with it (not yet opened — the audio files read first, xaBefore —: taken as it opens).
+    function lateOrder(ctx, m) {
+        if (S.ctx !== ctx || !S.active || ctx._audioOrder || ctx._lateOrder || ctx._dts || ctx._gaveUp || m.container !== 'mkv' || !(netSub2(ctx) || fileViaService(ctx))) { return; }
+        var ao = audioOrder(ctx, m);
+        if (!ao.length || ao[0] === 0) { return; }
+        ctx._lateOrder = true; ctx._audioOrder = ao;
+        if (ctx._xaWaiting) { U.log('player', 'Audio: the file\'s track ' + (ao[0] + 1) + ' put first by StremioK\'s service (its tracks read late), so the TV starts on it'); return; }
+        U.log('player', 'Audio: the file\'s tracks known only after it opened: opened again with its track ' + (ao[0] + 1) + ' first, so the TV starts on it');
+        reopen(U.t('Opening stream…'));
+    }
+    // A share's or WebDAV folder's MKV with audio files beside it (#40): those read through before
+    // it opens (/net/<ticket>/xa) — an .mka's or AAC's frames take a while the first time (#53: some
+    // 20 s over SMB), the TV gave up on the file meanwhile ("didn't start", then played on the retry).
+    // Kept by the service: its opening is then quick, and the next time there's nothing to wait for.
+    // Once a playback; XA_PREP_MS at most; then() whatever comes.
+    var XA_PREP_MS = 90000, XA_NOTE_MS = 1500;
+    function xaBefore(ctx, then) {
+        var job = fileInfoAsk(ctx, true), mi = S.mi || (job && _miSeen.get(job.key)) || null, u = '' + opened(ctx.url);
+        if (ctx._xaRead || !useAV || S.isLive || !netSub2(ctx) || /^dlna:/i.test(ctx.localFile.abs || '') || ctx._dts || ctx._pcmLeftOut || !/\.mkv$/i.test(netPath(u)) ||
+            (mi && mi.audio && !mi.audio.some(function (a) { return a.sidecar; }))) { then(); return; }
+        ctx._xaRead = true; ctx._xaWaiting = true;
+        var done = false, noted = false, t0 = Date.now();
+        var note = setTimeout(function () { if (!done && S.ctx === ctx && S.active && !S.behind) { noted = true; spinner(true, U.t('Reading the audio file beside it (only the first time)…')); } }, XA_NOTE_MS);
+        var timer = setTimeout(function () { go('no answer in ' + Math.round(XA_PREP_MS / 1000) + ' s: opened anyway'); }, XA_PREP_MS);
+        function go(why) {
+            if (done) { return; }
+            done = true; ctx._xaWaiting = false; clearTimeout(note); clearTimeout(timer);
+            if (why) { U.log('player', 'Audio files beside it: ' + why); }
+            if (S.ctx !== ctx || !S.active || ctx._gaveUp) { return; }
+            if (noted && !S.behind) { spinner(true, U.t('Opening stream…')); }
+            then();
+        }
+        U.getJSON(u.replace(/\/f\?/, '/xa?'), XA_PREP_MS, 4096).then(function (r) {
+            go(r && r.tracks && Date.now() - t0 > XA_NOTE_MS ? r.tracks + ' read through first (' + Math.round((Date.now() - t0) / 1000) + ' s), so it opens at once' : '');
+        }, function (e) { go('not read first (' + ((e && e.message) || e) + ')'); });
     }
     function sub2Preset(ctx) {
         var job0 = fileInfoAsk(ctx, true), mi0 = job0 && _miSeen.get(job0.key);
@@ -1928,22 +1973,48 @@ var PlayerParts = {};
     // (its own address — smb://… — is turned into the service's when it's opened: opened)
     function audioSvc(ctx) { return !!(ctx && ctx.localFile && useAV && !S.isLive && FS_XA.test('' + opened(ctx.url || ''))); }   // (its audio order on the link too: #40)
     function netSub2(ctx) { return !!(ctx && ctx.localFile && useAV && !S.isLive && NET_FILE.test('' + opened(ctx.url || ''))); }
-    // A share's (SMB) MKV the TV refused before it played, with PCM sound and another audio track:
-    // Samsung's player won't take PCM in an MKV, and one such track is enough to refuse the whole
-    // file (#53: a trailer with PCM and AC-3). Opened again once, its PCM tracks left out by the
-    // service (made Void as the file passes: nothing moves). true: done.
+    // A share's (SMB) MKV the TV refused before it played, with PCM sound (#53: a trailer with PCM
+    // and AC-3): Samsung's player won't take 24-bit PCM in an MKV, and one such track is enough to
+    // refuse the whole file, while 16 bit plays. First: opened again once with that track made 16 bit
+    // by the service, as DTS is (one of them — yours first, else the first —, the others left out);
+    // refused again, or no 24/32-bit one, and another audio track there: its PCM tracks left out
+    // (made Void as the file passes: nothing moves). true: done.
     function pcmRetry() {
         var ctx = S.ctx, mi = S.mi;
-        if (!ctx || ctx._pcmLeftOut || !netSub2(ctx) || !/^smb:/i.test(ctx.localFile.abs || '') || !/\.mkv$/i.test(netPath(opened(ctx.url)))) { return false; }
+        if (!ctx || ctx._pcmDone || !netSub2(ctx) || !/^smb:/i.test(ctx.localFile.abs || '') || !/\.mkv$/i.test(netPath(opened(ctx.url)))) { return false; }
         if (!mi || mi.container !== 'mkv' || !mi.audio) { return false; }
-        var pcm = [], other = 0;
-        mi.audio.forEach(function (a, i) { if (a.sidecar) { return; } if (a.codec === 'pcm') { pcm.push(i); } else { other++; } });
-        if (!pcm.length || !other) { return false; }
+        var pcm = [], wide = [], other = 0;
+        mi.audio.forEach(function (a, i) { if (a.sidecar) { return; } if (a.codec === 'pcm') { pcm.push(i); if (a.bits === 24 || a.bits === 32) { wide.push(i); } } else { other++; } });
+        if (!pcm.length) { return false; }
+        if (ctx._pcmConv === undefined && wide.length) {
+            var fi = (ctx._audioOrder || []).filter(function (x) { return wide.indexOf(x) !== -1; })[0];
+            if (fi === undefined) { fi = wide[0]; }
+            var rest = pcm.filter(function (x) { return x !== fi; });
+            ctx._pcmConv = fi; ctx._pcmBits = mi.audio[fi].bits;
+            ctx._dts = 'pcm'; ctx._dtsTrack = fi; ctx._dtsDone = ''; ctx._dtsWatch = null; ctx._dtsTried = true;
+            ctx._pcmLeftOut = rest.length ? rest : null;
+            if (ctx._audioOrder && rest.length) { ctx._audioOrder = ctx._audioOrder.filter(function (x) { return rest.indexOf(x) === -1; }); if (!ctx._audioOrder.length) { ctx._audioOrder = null; } }
+            U.log('player', 'The TV refused the file: opened again with its ' + ctx._pcmBits + '-bit PCM sound (audio track ' + (fi + 1) + ') made 16 bit by StremioK\'s service' + (rest.length ? ', its other PCM track(s) ' + rest.map(function (x) { return x + 1; }).join(', ') + ' left out' : ''));
+            reopen(U.t('Opening stream…'));
+            return true;
+        }
+        return pcmLeaveOut(ctx, pcm, other, 'The TV refused the file');
+    }
+    // Its PCM tracks left out (the conversion refused too, or not possible): only with another audio track.
+    function pcmLeaveOut(ctx, pcm, other, why) {
+        if (!other) { return false; }
+        ctx._pcmDone = true;
+        if (ctx._pcmConv !== undefined) { ctx._dts = ''; ctx._dtsTrack = -1; ctx._dtsDone = ''; ctx._dtsWatch = null; }
         ctx._pcmLeftOut = pcm;
         if (ctx._audioOrder) { ctx._audioOrder = ctx._audioOrder.filter(function (x) { return pcm.indexOf(x) === -1; }); if (!ctx._audioOrder.length) { ctx._audioOrder = null; } }
-        U.log('player', 'The TV refused the file: opened again without its PCM sound (audio track ' + pcm.map(function (x) { return x + 1; }).join(', ') + '), left out by StremioK\'s service');
+        U.log('player', why + ': opened again without its PCM sound (audio track ' + pcm.map(function (x) { return x + 1; }).join(', ') + '), left out by StremioK\'s service');
         reopen(U.t('Opening stream…'));
         return true;
+    }
+    function pcmTracks(mi) {
+        var pcm = [], other = 0;
+        ((mi && mi.audio) || []).forEach(function (a, i) { if (a.sidecar) { return; } if (a.codec === 'pcm') { pcm.push(i); } else { other++; } });
+        return { pcm: pcm, other: other };
     }
     P.canSub2 = function () { return canDelay(S.ctx) || netSub2(S.ctx); };
     P.sub2Open = function (i) {
@@ -2017,7 +2088,10 @@ var PlayerParts = {};
     function dtsName(mode) { return mode === 'ac351' ? 'AC-3 5.1' : mode === 'ac3' ? 'AC-3' : 'PCM'; }
     function dtsLog(text) { U.log('dts', '[dts] ' + text); }
     function dtsLabel(mode) { return mode === 'ac351' ? U.t('DTS → AC-3 5.1 (converted on the TV)') : mode === 'ac3' ? U.t('DTS → AC-3 (converted on the TV)') : U.t('DTS → PCM (converted on the TV)'); }
-    P.dtsLabel = function () { var c = S.ctx; return c && c._dts && c._dtsDone !== 'failed' ? dtsLabel(c._dts) : ''; };
+    P.dtsLabel = function () { var c = S.ctx; return c && c._dts && c._dtsDone !== 'failed' && c._pcmConv === undefined ? dtsLabel(c._dts) : ''; };
+    // (a 24/32-bit PCM track made 16 bit: pcmRetry — not DTS's: it keeps its place, picked as any other)
+    P.pcmLabel = function () { var c = S.ctx; return c && c._dts && c._pcmConv !== undefined && !c._pcmDone && c._dtsDone !== 'failed' ? U.t('PCM {bits} bit → 16 bit (converted on the TV)', { bits: c._pcmBits || 24 }) : ''; };
+    P.pcmConverted = function () { var c = S.ctx; return c && P.pcmLabel() ? c._pcmConv : -1; };
     function dtsCheckSoon(token) {
         var ctx = S.ctx;
         if (!ctx) { return; }
@@ -2155,6 +2229,7 @@ var PlayerParts = {};
     // A track chosen from the menu (P.audioReopen): its DTS converted when it's DTS (convertible
     // here), else none; true when that changed.
     function dtsFor(ctx, mi, fi) {
+        if (ctx._pcmConv !== undefined && !ctx._pcmDone) { return false; }   // (a 24-bit PCM track made 16 bit: kept whichever track plays)
         var want = useAV && !S.isLive && tizenMajor() >= 4 && dtsMode() !== 'off' && mi.audio[fi] && mi.audio[fi].codec === 'dts' && (canDelay(ctx) || netDts(ctx)) ? dtsMode() : '';
         if ((ctx._dts || '') === want && (!want || ctx._dtsTrack === fi)) { return false; }
         ctx._dts = want; ctx._dtsTrack = want ? fi : -1; ctx._dtsDone = ''; ctx._dtsWatch = null; ctx._dtsTried = true;
@@ -2169,6 +2244,11 @@ var PlayerParts = {};
     }
     function dtsFail(ctx, why) {
         if (ctx._dtsDone === 'failed') { return; }
+        if (ctx._pcmConv !== undefined && !ctx._pcmDone) {
+            var pt = pcmTracks(S.mi);
+            dtsLog('PCM made 16 bit: given up (' + why + ')');
+            if (pcmLeaveOut(ctx, pt.pcm, pt.other, 'Its PCM made 16 bit didn\'t play')) { return; }
+        }
         ctx._dtsDone = 'failed';
         dtsLog('Given up: ' + why);
         renderOSD();
@@ -2201,7 +2281,7 @@ var PlayerParts = {};
                 if (S.playing && !soundAt && now - startAt > DTS_SOUND_MS) {
                     soundAt = now;
                     var sum = streamTracksSummary();
-                    dtsLog('Playing with ' + (sum.hasAudio ? 'a sound track' : 'NO sound track') + ' active (' + (st.mode !== 'pcm' ? 'AC-3 ' + (st.ch === 6 ? '5.1 ' : 'stereo ') + st.kbps + ' kb/s' + (st.why51 ? ', not 5.1: ' + st.why51 : '') : 'PCM ' + st.outRate + ' Hz') + ', from DTS ' + st.srcChannels + ' ch ' + Math.round(st.srcBitRate / 1000) + ' kb/s' + (st.hd ? ', DTS-HD core' : '') + ')');
+                    dtsLog('Playing with ' + (sum.hasAudio ? 'a sound track' : 'NO sound track') + ' active (' + (st.src === 'pcm' ? 'PCM 16 bit ' + st.outRate + ' Hz, from PCM ' + st.bits + ' bit' : (st.mode !== 'pcm' ? 'AC-3 ' + (st.ch === 6 ? '5.1 ' : 'stereo ') + st.kbps + ' kb/s' + (st.why51 ? ', not 5.1: ' + st.why51 : '') : 'PCM ' + st.outRate + ' Hz') + ', from DTS ' + st.srcChannels + ' ch ' + Math.round(st.srcBitRate / 1000) + ' kb/s' + (st.hd ? ', DTS-HD core' : '')) + ')');
                     if (!sum.hasAudio && sum.hasVideo) { dtsFail(ctx, U.t('DTS conversion: the TV plays no sound from it')); return; }
                     if (ctx._dtsDone !== 'ok') { ctx._dtsDone = 'ok'; renderOSD(); }
                 }
@@ -2407,6 +2487,15 @@ var PlayerParts = {};
             toast(notice ? notice.text : why, notice ? 8000 : undefined);
             exitLater();
         }
+        // (a 2016 TV, an HLS stream in fMP4 pieces: said so, the next source — a live channel's too)
+        if (OLD_TLS && c && !c.yt && c._fmp4 !== false) {
+            fmp4Look(c, function (f) {
+                if (f) { finish({ kind: 'fmp4', service: '', tag: '', account: false, text: fmp4Text() }); return; }
+                if (!st || c.localFile || (S.isLive && !st._catchup) || !/^https?:\/\//i.test(st.url || '')) { finish(null); return; }
+                noticeOf(st, finish);
+            });
+            return;
+        }
         if (!c || !st || c.yt || c.localFile || (S.isLive && !st._catchup) || !/^https?:\/\//i.test(st.url || '')) { finish(null); return; }
         noticeOf(st, finish);
     }
@@ -2590,10 +2679,32 @@ var PlayerParts = {};
     // lower quality or the next source, whatever the setting: a host that wants headers the TV's
     // player can't send, or refuses it. That not starting either (relayFailed, or the service not
     // answering): failed(), the way it went on before, not the stream as it is again.
+    // A 2016 TV (Tizen 2.x) and an HLS stream in fMP4 pieces (EXT-X-MAP): its player can't play those,
+    // straight or through the service (Tizen 2.4 probe 6: CONNECTION_FAILED, NOT_SUPPORTED_FILE).
+    // Asked of the service's look once a start failed: cb(true) when so; kept on the source.
+    var FMP4_LOOK_MS = 8000;
+    function fmp4Look(c, cb) {
+        if (!OLD_TLS || !c || c._fmp4 === false || !hlsServiceOk(c)) { cb(false); return; }
+        if (c._fmp4) { cb(true); return; }
+        var done = false, end = function (v) { if (done) { return; } done = true; c._fmp4 = !!v; cb(!!v); };
+        setTimeout(function () { end(false); }, FMP4_LOOK_MS);
+        YTPlay.liveOpen(c.url, c._headers, false).then(function (r) { end(r && r.fmp4); }, function () { end(false); });
+    }
+    function fmp4Text() { return U.t('This stream comes in fMP4 pieces, which 2016 Samsung TVs can’t play'); }
     function serviceRetry(failed) {
         var c = S.ctx;
         if (S.playing || !c || c._played || c._relay || c._svcTried || _reco.tries || !hlsServiceOk(c)) { return false; }
         c._svcTried = c._svcRetry = true;
+        if (OLD_TLS && c._fmp4 === undefined) {   // (a 2016 TV: fMP4 doesn't play through the service either — said, not tried)
+            var tk = _playToken;
+            spinner(true);
+            fmp4Look(c, function (f) {
+                if (S.ctx !== c || !S.active || tk !== _playToken) { return; }
+                if (f) { spinner(false); U.log('player', 'Didn’t open: fMP4 pieces, which this TV (Tizen 2.x) can’t play (' + where(c.url) + ')'); failed(); return; }
+                c._svcTried = false; serviceRetry(failed);
+            });
+            return true;
+        }
         U.log('player', 'Didn’t open: trying it through StremioK’s service, with the source’s headers (' + where(c.url) + ')');
         spinner(true, U.t('Trying it through StremioK’s service…'));
         var live = !!S.isLive, token = _playToken;

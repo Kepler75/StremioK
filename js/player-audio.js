@@ -98,19 +98,20 @@
     // Position in `tracks` of a remembered choice, or -1: the same track on the same
     // source, else a track in the same language (same channel count preferred).
     function rememberedAudioPos(tracks, mem) {
-        var i, info, lang = langKey(mem.lang);
+        var i, info, lang = langKey(mem.lang), own = P.fileTracks ? P.fileTracks('audio', tracks) : null;
+        var ownOf = function (k) { return own ? own[k] || null : null; };   // (the file's header: a 2016 TV names no language)
         if (mem.url === (S.ctx && S.ctx.url)) {
             for (i = 0; i < tracks.length; i++) {
                 info = trackInfo(tracks[i]);
-                if (tracks[i].index === mem.index && langKey(infoLang(info)) === lang) { return i; }
+                if (tracks[i].index === mem.index && langKey(trackLangOf(info, ownOf(i))) === lang) { return i; }
             }
         }
         if (!lang || lang === 'und') { return -1; }
         var sameLang = -1;
         for (i = 0; i < tracks.length; i++) {
             info = trackInfo(tracks[i]);
-            if (langKey(infoLang(info)) !== lang) { continue; }
-            if ('' + (info.channels || info.channel || '') === '' + (mem.ch || '')) { return i; }
+            if (langKey(trackLangOf(info, ownOf(i))) !== lang) { continue; }
+            if ('' + (trackChOf(info, ownOf(i)) || '') === '' + (mem.ch || '')) { return i; }
             if (sameLang < 0) { sameLang = i; }
         }
         return sameLang;
@@ -236,28 +237,42 @@
         return tracks.length ? tracks[0].index : null;
     }
 
+    // A track's language and channels: the TV's, else the file's header's (own) — a 2016 TV (Tizen
+    // 2.4) states neither, its channels "0" (an idea sent in for 2016 TVs; probe 5).
+    function trackLangOf(info, own) {
+        var tl = info ? infoLang(info) : '';
+        if (tl && tl !== 'und') { return tl; }
+        return own && own.lang && own.lang !== 'und' ? own.lang : '';
+    }
+    function trackChOf(info, own) {
+        var n = parseInt('' + ((info && (info.channels || info.channel)) || ''), 10);
+        if (n > 0) { return n; }
+        n = own ? parseInt('' + (own.channels || ''), 10) : 0;
+        return n > 0 ? n : 0;
+    }
+    function ownAt(n) { return P.fileTrack ? P.fileTrack('audio', getAudioTracks(), n) : null; }
     function audioLabel(tr, n) {
-        var info = trackInfo(tr);
-        var lang = info && infoLang(info);
-        var ch = info && (info.channels || info.channel);
-        var parts = [];
-        parts.push((lang && lang !== 'und' && lang !== '') ? lang : U.t('Audio {n}', { n: n + 1 }));
+        var info = trackInfo(tr), own = ownAt(n);
+        var lang = trackLangOf(info, own), ch = trackChOf(info, own);
+        var parts = [lang || U.t('Audio {n}', { n: n + 1 })];
         if (ch) { parts.push(ch + 'ch'); }
         return parts.join('  ·  ');
     }
     // Menu wording: "English  ·  6ch  ·  EAC3  (eng)"; the raw tag keeps regional
     // variants apart (es-419 vs es-ES).
     function audioMenuLabel(tr, n, own) {
-        var info = trackInfo(tr), lang = infoLang(info);
-        var ch = info.channels || info.channel, codec = info.fourCC || info.codec || '';
-        var parts = [lang && lang !== 'und' ? langName(lang) : U.t('Audio {n}', { n: n + 1 })];
+        var info = trackInfo(tr), lang = trackLangOf(info, own);
+        var ch = trackChOf(info, own), codec = info.fourCC || info.codec || '';
+        var parts = [lang ? langName(lang) : U.t('Audio {n}', { n: n + 1 })];
         if (ch) { parts.push(ch + 'ch'); }
-        if (codec) { parts.push(('' + codec).toUpperCase()); }
+        if (codec || (own && own.codec)) { parts.push(('' + (codec || own.codec)).toUpperCase()); }   // (the TV's codec, else the file's)
         var label = parts.join('  ·  ');
-        label = (lang && lang !== 'und' && langName(lang).toLowerCase() !== ('' + lang).toLowerCase()) ? label + '  (' + lang + ')' : label;
+        label = (lang && langName(lang).toLowerCase() !== ('' + lang).toLowerCase()) ? label + '  (' + lang + ')' : label;
         var note = own && P.fileTrackNote ? P.fileTrackNote(own) : '';   // (its own name, from the file's header: "Commentary with the director")
         // (the file's DTS track, the TV handed it converted: said so — the TV's codec is the new one)
         var conv = own && own.codec === 'dts' && !/dts/i.test('' + codec) && P.dtsLabel ? P.dtsLabel() : '';
+        // (the file's 24-bit PCM track the TV plays made 16 bit, #53: said so on that one)
+        if (!conv && own && own.codec === 'pcm' && P.pcmConverted && S.mi && S.mi.audio && S.mi.audio.indexOf(own) === P.pcmConverted()) { conv = P.pcmLabel(); }
         if (conv) { label += '  ·  ' + conv; }
         return note ? label + '  ·  ' + note : label;
     }
@@ -410,8 +425,8 @@
                     if (stuck) { closeMenu(); U.toast(cantSwitchText(), 6000); return; }
                     // re-picking the checked track re-applies it (see selectAudio)
                     selectAudio(tr.index, U.t('Audio: {track}', { track: audioLabel(tr, x.n) }), tr.index === _audioIdx);
-                    var info = trackInfo(tr);
-                    var sel = { url: S.ctx.url, index: tr.index, lang: infoLang(info), ch: info.channels || info.channel || '' };
+                    var info = trackInfo(tr), fOwn = own && own[x.n];
+                    var sel = { url: S.ctx.url, index: tr.index, lang: trackLangOf(info, fOwn), ch: trackChOf(info, fOwn) || '' };
                     rememberAudio(S.ctx.id, sel);
                     if (seriesOf(S.ctx)) { rememberAudio(seriesOf(S.ctx), { url: sel.url, index: sel.index, lang: sel.lang, ch: sel.ch }); }
                     closeMenu();

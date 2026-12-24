@@ -998,6 +998,28 @@ var ViewParts = {};
 
     // Accent color › From the artwork: the focused title's poster (U.artFocus: once focus rests)
     Focus.onFocus(function (node) { if (node && node.__meta && U.artFocus) { U.artFocus(node.__meta); } });
+    // A channel's tile with no logo: up to two letters from its name (its words' first letters, or a
+    // single word's first two; "(720p)", "[HD]", quality words left out) on a colour from the name,
+    // the same every time.
+    var TILE_SKIP = /^(hd|fhd|uhd|sd|4k|8k|hevc|h265|720p|1080p|2160p|\d+p)$/i;
+    function tileLetters(name) {
+        // (emoji and symbols left out: "⚽ Sports", "💾 …" — half of one would show as a stray mark)
+        var words = String(name || '').replace(/[\uD800-\uDBFF][\uDC00-\uDFFF]|[\u2000-\u2BFF\uFE0F\u200D]/g, ' ').replace(/[(\[{][^)\]}]*[)\]}]/g, ' ').split(/[\s\-_.:|\/•·]+/).filter(function (w) { return w && !TILE_SKIP.test(w); });
+        if (!words.length) { return '?'; }
+        var t = words.length > 1 ? words[0].charAt(0) + words[1].charAt(0) : words[0].slice(0, 2);
+        return t.toUpperCase();
+    }
+    function tileHue(name) {
+        var h = 0, s = String(name || '');
+        for (var i = 0; i < s.length; i++) { h = (h * 31 + s.charCodeAt(i)) % 360; }
+        return h;
+    }
+    function letterTile(name) {
+        var d = U.el('div', 'fallback letter-tile', tileLetters(name));
+        d.style.background = 'hsl(' + tileHue(name) + ', 45%, 34%)';
+        return d;
+    }
+    V.tileLetters = tileLetters;
     function posterCard(meta, fallbackType) {
         var landscape = Stremio.getPrefs().posterShape === 'landscape';
         var c = U.el('div', 'card focusable' + (landscape ? ' landscape' : ''));
@@ -1008,7 +1030,7 @@ var ViewParts = {};
             var img = U.el('img', 'poster');
             img.onerror = function () {
                 if (meta._posterAlt && !img.__alt) { img.__alt = true; U.deferImage(img, U.cardImage(meta._posterAlt, landscape ? 'landscape' : 'poster')); return; }   // (a second picture to try)
-                img.style.display = 'none'; c.classList.remove('art'); c.classList.add('name-only'); c.appendChild(U.el('div', 'fallback', meta.name || meta.title || ''));
+                img.style.display = 'none'; c.classList.remove('art'); c.classList.add('name-only'); c.appendChild(nameTile());
             };
             // (#46: a poster carries its own title: Cinema leaves the name off it on Home, where the
             // focused one's is above the row; a channel's or a station's logo keeps it)
@@ -1017,8 +1039,11 @@ var ViewParts = {};
             U.deferImage(img, src);
         } else {
             c.className += ' name-only';   // (no picture: its name on the tile; see .local-video.name-only)
-            c.appendChild(U.el('div', 'fallback', meta.name || meta.title || ''));
+            c.appendChild(nameTile());
         }
+        // (a channel with no logo, or one that didn't load: its initials on a tile of its own colour)
+        // (not Local's drives, folders and files: 'local' isn't a channel, though isLive counts it)
+        function nameTile() { return fallbackType !== 'local' && isLive() ? letterTile(meta.name || meta.title || '') : U.el('div', 'fallback', meta.name || meta.title || ''); }
         c.appendChild(U.el('div', 'cap', meta.name || meta.title || ''));
         c.__meta = meta;   // shown above the rows on Home while focused
         var kind = meta.type || fallbackType;
@@ -1373,6 +1398,16 @@ var ViewParts = {};
         });
     }
     function inNowPlaying(type, id) { return nowPlayingEntries(type, id).length > 0; }
+    // A show's episode after its last listed one (its next season's or episode's id, not listed yet),
+    // or null.
+    function pastLastEpisode(m) {
+        var last = null;
+        (m.videos || []).forEach(function (v) {
+            var sn = v.season === undefined ? 1 : v.season, en = v.episode || v.number || 0;
+            if (sn > 0 && en > 0 && (!last || sn > last.season || (sn === last.season && en > last.episode))) { last = { season: sn, episode: en }; }
+        });
+        return last ? { id: m.id + ':' + last.season + ':' + (last.episode + 1), season: last.season, episode: last.episode + 1 } : null;
+    }
     function toggleNowPlaying(type, m) {
         var present = nowPlayingEntries(type, m.id);
         if (present.length) {
@@ -1386,6 +1421,10 @@ var ViewParts = {};
             U.toast(U.t('Added to Continue Watching'));
         } else {
             var v = nextUp(m).v;
+            // (everything out watched and no next episode listed yet: the one after the last, which
+            // Upcoming shows with no date — not the first episode again)
+            if (v && Player.isWatched('series', v.id)) { v = pastLastEpisode(m) || v; }
+            if (V.noteShowInfo) { V.noteShowInfo(m); }   // (its episodes' dates kept now: a next one not out goes straight to Upcoming)
             Player.addToContinue({ id: v.id, type: 'series', name: (m.name || '') + '  ' + epCode(v), poster: m.poster, background: m.background, parent: m.id });
             U.toast(U.t('Added to Continue Watching'));
         }
@@ -1467,6 +1506,37 @@ var ViewParts = {};
     V.profilePicker = profilePicker; V.switchProfile = switchProfile; V.profileBadge = profileBadge; V.PROFILE_COLORS = PROFILE_COLORS;
     V.closeModal = closeModal;
     V.confirm = confirm;
+    // A long text in a box (Read more: a synopsis or a biography cut short on its page): as many whole
+    // lines as fit the screen at its zoom (laid out 1080 / zoom tall), ▲ ▼ scroll it a screenful at a
+    // time less a line (one line seen again), OK / BACK close it.
+    function textBox(title, text) {
+        var existing = document.querySelector('.modal-overlay');
+        if (existing) { existing.parentNode.removeChild(existing); }
+        var overlay = U.el('div', 'modal-overlay');
+        var box = U.el('div', 'modal-box text-box');
+        if (title) { box.appendChild(U.el('div', 'text-box-title', title)); }
+        var body = U.el('div', 'text-box-body', text);
+        box.appendChild(body);
+        var row = U.el('div', 'modal-row');
+        var close = U.el('div', 'pill focusable modal-btn', U.t('Close'));
+        close.__onselect = function () { closeModal(); };
+        var page = 1;
+        var step = function (dir) { body.scrollTop = Math.max(0, body.scrollTop + dir * page); return false; };
+        close.__goUP = function () { return step(-1); };
+        close.__goDOWN = function () { return step(1); };
+        row.appendChild(close);
+        box.appendChild(row);
+        overlay.appendChild(box);
+        document.body.appendChild(overlay);
+        showModal(overlay, close);
+        var lh = parseFloat(window.getComputedStyle ? window.getComputedStyle(body).lineHeight : '') || 36;
+        var tall = (document.body && document.body.clientHeight) || 1080;
+        var lines = Math.max(4, Math.min(15, Math.floor((tall - 300) / lh)));   // (room left by the title, Close and the box's padding)
+        body.style.maxHeight = (lines * lh) + 'px';
+        page = (lines - 1) * lh;
+        if (body.scrollHeight > body.clientHeight + 2) { box.className += ' text-box-scrolls'; }
+    }
+    V.textBox = textBox;
     V.qrModal = qrModal; V.phoneGive = phoneGive;
     V.phoneEntry = phoneEntry;
     V.header = header;

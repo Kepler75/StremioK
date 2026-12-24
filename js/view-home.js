@@ -590,15 +590,9 @@
                 var now = Downloads.items().filter(function (y) { return y.key === x.key; })[0] || x, opts = [];
                 if (now.state === 'failed') { opts.push(['retry', U.t('Retry')]); }
                 if (now.state === 'queued' || now.state === 'downloading' || now.state === 'waiting') { opts.push(['cancel', U.t('Cancel (its partial file deleted)')]); }
+                // (no Delete while it's on the list: removed from it, its folder offers that)
                 opts.push(['clear', now.state === 'done' ? U.t('Remove from the list (the file stays)') : U.t('Remove from the list')]);
-                var dd = now.state === 'done' && LocalMedia.knownDrives().filter(function (y) { return !y.dav && (now.dir === y.root || now.dir.indexOf(y.root + '/') === 0); })[0];
-                if (dd && LocalMedia.canDelete(dd)) { opts.push(['delete', U.t('🗑  Delete the file from the USB drive…')]); }
                 pickList(now.title || now.name, opts, null, function (k) {
-                    if (k === 'delete') {
-                        var rel = (now.dir === dd.root ? '' : now.dir.slice(dd.root.length + 1) + '/') + now.name;
-                        confirmDelete(dd, { name: now.name, rel: rel, size: now.size || 0 }, function () { Downloads.clear(now); });
-                        return;
-                    }
                     if (k === 'retry') { Downloads.retry(now); }
                     else if (k === 'cancel') { confirm(U.t('Cancel “{name}”? What’s been downloaded is deleted.', { name: now.title || now.name }), U.t('Cancel it'), function () { Downloads.cancel(now); }, { noLabel: U.t('Keep going') }); }
                     else { Downloads.clear(now); }
@@ -682,10 +676,13 @@
         opts.push(['match', m ? U.t('Match to another title…') : U.t('Match to a title…')]);
         if (m) { opts.push(['none', U.t('Not a movie or episode (a plain file)')]); }
         if (m && m.fixed) { opts.push(['auto', U.t('Back to the automatic match')]); }
-        if (LocalMedia.canDelete(d)) { opts.push(['delete', U.t('🗑  Delete from the USB drive…')]); }
+        var listed = onDownloadList(d, x);
+        if (listed) { opts.push(['unlist', U.t('Remove from the downloads list')]); }
+        else if (LocalMedia.canDelete(d)) { opts.push(['delete', U.t('🗑  Delete from the USB drive…')]); }
         pickList(x.name, opts, null, function (k) {
             _local.focusRel = x.rel;
             if (k === 'delete') { confirmDelete(d, x); return; }
+            if (k === 'unlist') { Downloads.clear(listed); U.toast(U.t('Removed from the downloads list: the file stays')); return; }
             if (k === 'play') { LocalMedia.play(d, x, _local.listing.entries, function () { renderHome(); }); }
             else if (k === 'page') { App.openDetail(m.type, m.id, { id: m.id, type: m.type, name: m.name, poster: m.poster }, m.type === 'series' ? m.vid : null); }
             else if (k === 'watched') { Player.setWatched(pType, pId, !watched); renderHome(); }
@@ -693,6 +690,13 @@
             else if (k === 'auto') { LocalMedia.setMatch(x.rel, x.size, null); LocalMedia.matchFolder(d, [x]).then(function () { renderHome(); }); }
             else if (k === 'match') { matchByHand(d, x); }
         });
+    }
+    // The Downloads list's entry for a file in a folder (the same drive, folder and name), or null: while
+    // it's there, the file isn't offered for deleting — only taken off the list.
+    function onDownloadList(d, x) {
+        if (typeof Downloads === 'undefined' || !Downloads.items) { return null; }
+        var full = d.root + '/' + x.rel;
+        return Downloads.items().filter(function (y) { return y.kind === 'video' && y.dir + '/' + y.name === full; })[0] || null;
     }
     // Delete a video from the USB drive (#44): asked first, naming it, its size and the subtitle /
     // audio files beside it that go with it; BACK or No keeps it. Then the folder's listing without them.
@@ -843,6 +847,31 @@
         });
         return Object.keys(at).sort(function (a, b) { return at[b] - at[a]; });
     }
+    // What's kept of a show (its details: m): its recent and coming episodes (the year ahead too: a
+    // next season's, for the home bar's tiles), the ones with no date yet (not out: see playableNow),
+    // and its last listed one — a next one past it (Trakt's or Stremio's S3E1 when the addon ends at
+    // S2) isn't out either (see notOutYet).
+    function showInfoOf(m, now) {
+        var all = (m.videos || []).map(function (v) {
+            var r = Date.parse(v.released || v.firstAired || '');
+            return { id: v.id, s: v.season === undefined ? 1 : v.season, e: v.episode || v.number || 0,
+                     t: v.title || v.name || '', r: r };
+        });
+        var eps = all.filter(function (x) { return x.r && x.s > 0 && x.r > now - 60 * DAY && x.r < now + 400 * DAY; });
+        var tba = all.filter(function (x) { return !x.r && x.s > 0 && x.id; }).map(function (x) { return x.id; }).slice(0, 200);
+        var last = null;
+        all.forEach(function (x) { if (x.s > 0 && (!last || x.s > last[0] || (x.s === last[0] && x.e > last[1]))) { last = [x.s, x.e]; } });
+        return { at: Date.now(), name: m.name || '', poster: m.poster || '', eps: eps, tba: tba, last: last };
+    }
+    // A show just put in Continue Watching (its details at hand): kept at once, so a next episode
+    // that isn't out goes straight to Upcoming rather than waiting for the next refresh.
+    function noteShowInfo(m) {
+        if (!m || !/^tt\d+$/.test(m.id || '') || !(m.videos || []).length) { return; }
+        var all = showInfoAll();
+        all[m.id] = showInfoOf(m, Date.now());
+        U.store.set(SHOWINFO_KEY, all);
+    }
+    V.noteShowInfo = noteShowInfo;
     function refreshShowInfo(entries, done) {
         if (_showRefreshing) { if (done) { setTimeout(function () { refreshShowInfo(entries, done); }, 2000); } return; }
         var info = showInfoAll(), now = Date.now(), seen = {};
@@ -856,20 +885,7 @@
         U.settleAll(stale.map(function (id) {
             return function () {
                 return Stremio.getMeta('series', id).then(function (m) {
-                    var all = (m.videos || []).map(function (v) {
-                        var r = Date.parse(v.released || v.firstAired || '');
-                        return { id: v.id, s: v.season === undefined ? 1 : v.season, e: v.episode || v.number || 0,
-                                 t: v.title || v.name || '', r: r };
-                    });
-                    // the recent and coming ones (the year ahead too: a next season's, for the home
-                    // bar's tiles), and the episodes with no date yet (not out: see playableNow)
-                    var eps = all.filter(function (x) { return x.r && x.s > 0 && x.r > now - 60 * DAY && x.r < now + 400 * DAY; });
-                    var tba = all.filter(function (x) { return !x.r && x.s > 0 && x.id; }).map(function (x) { return x.id; }).slice(0, 200);
-                    // its last listed episode: a next one past it (Trakt's or Stremio's S3E1 when the
-                    // addon ends at S2) isn't out either (see notOutYet)
-                    var last = null;
-                    all.forEach(function (x) { if (x.s > 0 && (!last || x.s > last[0] || (x.s === last[0] && x.e > last[1]))) { last = [x.s, x.e]; } });
-                    got[id] = { at: Date.now(), name: m.name || '', poster: m.poster || '', eps: eps, tba: tba, last: last };
+                    got[id] = showInfoOf(m, now);
                 }, function () {   // try again at the next refresh, not on every redraw
                     var was = info[id] || {};
                     got[id] = { at: Date.now(), name: was.name || '', poster: was.poster || '', eps: was.eps || [], tba: was.tba || [], last: was.last || null };
@@ -2110,7 +2126,17 @@
         var row = U.el('div', side ? 'row' : 'row grid-row');
         row.appendChild(U.el('div', 'row-title', title));
         var grid = U.el('div', side ? 'row-scroller' : 'card-grid');
-        cards.forEach(function (c) { grid.appendChild(c); });
+        cards.forEach(function (c) {
+            grid.appendChild(c);
+            // RIGHT on a row's last card: the next row's first (the next card in the grid), not DOWN and LEFT
+            if (!side && !c.__goRIGHT) {
+                c.__goRIGHT = function () {
+                    var n = c.nextElementSibling;
+                    while (n && !/(^|\s)focusable(\s|$)/.test(n.className || '')) { n = n.nextElementSibling; }
+                    return n || undefined;   // (the grid's last: as before)
+                };
+            }
+        });
         row.appendChild(grid);
         return row;
     }

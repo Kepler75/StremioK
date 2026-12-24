@@ -632,15 +632,17 @@ moves up above it.
   newer TVs play no DTS. An MKV whose sound is DTS (no other track in your language) is opened
   again through StremioK's service, which converts the DTS on the TV itself: stereo PCM (the
   default), AC-3, or *AC-3 5.1* for a soundbar or receiver on HDMI ARC. The player's tags say
-  *DTS → PCM (converted on the TV)*. Only the DTS core is used (DTS-HD's extras left out); a
-  768 kb/s DTS leaves PCM at 22 kHz (AC-3 sounds better) and turns AC-3 5.1 into stereo AC-3. If
-  it fails or the TV is too slow, you're told and the next source plays. Internet MKV links, SMB
-  shares and media servers; not USB drives, WebDAV folders or TizenBrew.
+  *DTS → PCM (converted on the TV)*. Only the DTS core is used; a 768 kb/s DTS gives 22 kHz
+  PCM or stereo AC-3. If
+  it fails or the TV is too slow, the next source plays. Internet MKV links, SMB shares and media
+  servers only.
 - **DTS tracks the TV leaves out** of its list are added to *Audio track* from the file, marked
   *DTS → PCM (converted on the TV)*. When your language's track is one of them, it's chosen and
   converted by itself.
+- **24-bit PCM** (SMB shares), which the TV refuses, is made 16 bit the same way.
 - **An audio file next to an MKV** (`Film.eng.ac3`, `.eac3`, `.aac` or `.mka` beside `Film.mkv`, on a USB
-  drive or a network folder) is one more track, *Next to the file*.
+  drive or a network folder) is one more track, *Next to the file*. Network folders read it through once
+  first.
 - **Under TizenBrew** only a file's first audio track plays: see [Installing](INSTALL.md#tizenbrew-has-no-tv-player).
 
 ## IPTV and radio
@@ -866,7 +868,8 @@ Home's **Local** tab shows the USB drives plugged into the TV.
 - **Hold OK on a video:** *Play*, *Title page*, *Mark watched / not watched*, *Match to a title…*
   (movie or series, the name to search, then one of the results; a show's episodes all follow),
   *Not a movie or episode*, *Back to the automatic match*, *🗑 Delete from the USB drive…*
-  (asked first; its subtitle and audio files beside it go too; not on a network folder).
+  (asked first; its subtitle and audio files beside it go too; not on a network folder; while
+  it's in the Downloads list, *Remove from the downloads list*).
 
 ### Indexing a drive
 
@@ -909,7 +912,7 @@ drive*, or UP › *⬇ Download* while it plays.
   else; closing StremioK may stop it, and it picks up where it stopped when you start again.
 - The **Downloads** list is at the top of the Local tab while it has anything: each with its
   progress, speed and time left, or done, or what went wrong. OK on one: *Cancel* (its partial
-  file deleted), *Retry*, *Remove from the list*, or, done, *Delete the file from the USB drive*.
+  file deleted), *Retry*, or *Remove from the list* (the file stays).
 - Done, it's at once a source on its title page ("💾 USB drive"), matched to the title it was
   downloaded for, with its subtitle file.
 
