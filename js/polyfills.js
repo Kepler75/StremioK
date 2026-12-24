@@ -2,6 +2,34 @@
 (function () {
     'use strict';
 
+    // setInterval as a chain of setTimeouts on a TV: the 2017 TV (Tizen 3) never ticks an interval
+    // made before StremioK was hidden once it's back in front (its timeouts carry on): saving the
+    // session, the screen dimming, the clock, the syncs and Home Assistant stopped after that.
+    // Each tick schedules the next before it runs (a clearInterval inside it still ends it); the
+    // handles are numbers of their own (from 100000000, never a timeout's), cleared by either clear.
+    if (typeof window !== 'undefined' && window.tizen && !window.__intervalsAsTimeouts) {
+        window.__intervalsAsTimeouts = true;
+        var nativeSetTimeout = window.setTimeout, nativeClearTimeout = window.clearTimeout, nativeClearInterval = window.clearInterval;
+        var live = {}, nextId = 100000000;
+        window.setInterval = function (fn, ms) {
+            var args = Array.prototype.slice.call(arguments, 2), id = ++nextId, every = Math.max(4, +ms || 0);
+            if (typeof fn !== 'function') { return 0; }
+            function tick() {
+                if (!live.hasOwnProperty(id)) { return; }
+                live[id] = nativeSetTimeout(tick, every);
+                fn.apply(window, args);
+            }
+            live[id] = nativeSetTimeout(tick, every);
+            return id;
+        };
+        var clear = function (id) {
+            if (live.hasOwnProperty(id)) { nativeClearTimeout(live[id]); delete live[id]; return true; }
+            return false;
+        };
+        window.clearInterval = function (id) { if (!clear(id)) { nativeClearInterval(id); } };
+        window.clearTimeout = function (id) { if (!clear(id)) { nativeClearTimeout(id); } };
+    }
+
     if (typeof Object.assign !== 'function') {
         Object.assign = function (target) {
             for (var i = 1; i < arguments.length; i++) {

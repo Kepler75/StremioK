@@ -257,8 +257,11 @@
 
     // ---------- picture mode ----------
     // [id, label, AVPlay display method, CSS object-fit for the desktop <video>]; remembered.
+    // Auto: Stretch for a video close to the screen's 16:9 (within AUTO_NEAR: 16:10 to about 2:1,
+    // 1.85:1 among them), where stretching hardly shows; else Fit (player-controls' aspectFor).
     var PLAYERCFG_KEY = 'stremiok.playercfg';
     var ASPECTS = [
+        ['auto', U.t('Auto (Stretch when close to 16:9, else Fit)'), null, null],
         ['fit', U.t('Fit (whole picture)'), 'PLAYER_DISPLAY_MODE_LETTER_BOX', 'contain'],
         ['zoom', U.t('Zoom (fill the screen, trims edges)'), 'PLAYER_DISPLAY_MODE_CROPPED_FULL', 'cover'],
         ['stretch', U.t('Stretch'), 'PLAYER_DISPLAY_MODE_FULL_SCREEN', 'fill']

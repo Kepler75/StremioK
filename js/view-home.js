@@ -1417,6 +1417,7 @@
     }
 
     // Switch the active home tab (from the shared top menu) and show it.
+    V.homeTab = function () { return _homeTab; };   // (the tab shown: Home Assistant's Screen, js/homeassistant.js)
     function setHomeTab(key) { _homeTab = key || _homeTab; _focusFirstCard = 'new'; _wantTab = null; _wantGuide = null; }
     // A tab asked for whose rows are still coming (a first playlist's IPTV tab): shown when they
     // come, if Home is still on the tab it showed instead. { key, instead }

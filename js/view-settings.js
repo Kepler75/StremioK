@@ -2582,9 +2582,100 @@
             wrap.appendChild(U.el('div', 'hint', U.t('Connect your Stremio account (sign in on your phone): its Continue Watching, watched marks and Library then sync with StremioK, both ways.')));
         }
 
+        // Home Assistant, over MQTT (js/homeassistant.js; the connection is the service's)
+        if (typeof HomeAssistant !== 'undefined' && HomeAssistant.available()) { haSection(wrap); }
+
         wrap.appendChild(U.el('div', 'hint',
             U.t('Keys are stored on this TV only. OMDb gives real IMDb per-episode ratings (used first when set); TMDB adds episode images & ratings.')));
-        focusSettings();
+        var haWant = _haFocus && wrap.querySelector('[data-ha="' + _haFocus + '"]');
+        _haFocus = null;
+        if (haWant) { Focus.setScope(scr('settings'), haWant); } else { focusSettings(); }
+    }
+    var _haFocus = null;   // (the Home Assistant row to come back to after an entry: data-ha)
+
+    // Home Assistant: on / off, the MQTT broker (Home Assistant's Mosquitto add-on: its address,
+    // port 1883), a user and password if it asks for them, the name this TV shows there; how it's going.
+    function haSection(wrap) {
+        var c = HomeAssistant.cfg();
+        wrap.appendChild(U.el('h2', null, 'Home Assistant'));
+        function row(key, title, value, sub, onOk) {
+            var r = U.el('div', 'addon-item focusable');
+            r.setAttribute('data-ha', key);
+            r.appendChild(U.el('div', 'a-name', title + (value ? ':  ' + value : '')));
+            if (sub) { r.appendChild(U.el('div', 'a-url', sub)); }
+            r.__onselect = onOk;
+            return r;
+        }
+        // An entry, then back on its row (then: false keeps the entry open; next: another entry follows)
+        function entry(key, title, hint, value, placeholder, then, next) {
+            App.openEntry({ title: title, hint: hint, value: value, placeholder: placeholder, onConfirm: function (v) {
+                if (then(String(v || '').trim()) === false) { return; }
+                App.back();
+                if (next) { setTimeout(next, 0); return; }
+                _haFocus = key; renderSettings();
+            } });
+        }
+        function parseBroker(v) { var m = /^\[?([^\]\s]+?)\]?(?::(\d{1,5}))?$/.exec(v); return m ? { host: m[1], port: m[2] ? +m[2] : 1883 } : null; }
+        var BROKER_HINT = U.t('Its address on your home network, and its port if not 1883 (Home Assistant\'s Mosquitto add-on: your Home Assistant\'s address).');
+        function brokerNow() { return c.host ? c.host + (c.port !== 1883 ? ':' + c.port : '') : ''; }
+        // Turned on with nothing set: the broker, a user (and its password), the TV's name; then on.
+        function setUp() {
+            var got = {};
+            function done() { got.on = true; HomeAssistant.set(got); _haFocus = 'on'; renderSettings(); }
+            function name() { entry('on', U.t('This TV\'s name there'), U.t('One for each TV, such as StremioK Bedroom. Leave blank for StremioK.'), c.name, 'StremioK', function (v) { got.name = (v || 'StremioK').slice(0, 40); }, done); }
+            function pass() { entry('on', U.t('Password'), U.t('Leave blank for none.'), c.pass, '', function (v) { got.pass = v; }, name); }
+            function user() { entry('on', U.t('User'), U.t('Only if your broker asks for one') + '. ' + U.t('Leave blank for none.'), c.user, '', function (v) { got.user = v; }, function () { if (got.user) { pass(); } else { got.pass = ''; name(); } }); }
+            entry('on', U.t('MQTT broker'), BROKER_HINT, brokerNow(), '192.168.1.20:1883', function (v) {
+                var b = parseBroker(v);
+                if (!b) { U.toast(U.t('That isn\'t an address')); return false; }
+                got.host = b.host; got.port = b.port;
+            }, user);
+        }
+        wrap.appendChild(row('on', U.t('Home Assistant (MQTT)'), c.on ? U.t('On') : U.t('Off'),
+            U.t('What StremioK is playing, shown in Home Assistant') + '   ·   ' + (c.on ? U.t('OK to turn off') : U.t('OK to turn on')), function () {
+                if (!c.on && !c.host) { setUp(); return; }
+                HomeAssistant.set({ on: !c.on }); _haFocus = 'on'; renderSettings();
+            }));
+        wrap.appendChild(row('broker', U.t('MQTT broker'), c.host ? c.host + ':' + c.port : U.t('not set'), U.t('OK to change'), function () {
+            entry('broker', U.t('MQTT broker'), BROKER_HINT, brokerNow(), '192.168.1.20:1883', function (v) {
+                var b = v ? parseBroker(v) : null;
+                if (v && !b) { U.toast(U.t('That isn\'t an address')); return false; }
+                HomeAssistant.set(b ? { host: b.host, port: b.port } : { host: '', on: false });
+            });
+        }));
+        wrap.appendChild(row('user', U.t('User'), c.user || U.t('none'), U.t('Only if your broker asks for one'), function () {
+            entry('user', U.t('User'), U.t('Leave blank for none.'), c.user, '', function (v) { HomeAssistant.set(v ? { user: v } : { user: '', pass: '' }); });
+        }));
+        if (c.user) {
+            wrap.appendChild(row('pass', U.t('Password'), c.pass ? maskKey(c.pass) : U.t('none'), '', function () {
+                entry('pass', U.t('Password'), U.t('Leave blank for none.'), c.pass, '', function (v) { HomeAssistant.set({ pass: v }); });
+            }));
+        }
+        wrap.appendChild(row('name', U.t('This TV\'s name there'), c.name, U.t('Home Assistant shows it as “{name}”', { name: c.name }), function () {
+            entry('name', U.t('This TV\'s name there'), U.t('One for each TV, such as StremioK Bedroom. Leave blank for StremioK.'), c.name, 'StremioK', function (v) { HomeAssistant.set({ name: (v || 'StremioK').slice(0, 40) }); });
+        }));
+        wrap.appendChild(row('cmd', U.t('Accept commands'), c.cmd ? U.t('On') : U.t('Off'),
+            U.t('Home Assistant\'s buttons, the audio track and subtitle language, and Open (a search) work this TV; StremioK comes to the front for them') + '   ·   ' + (c.cmd ? U.t('OK to turn off') : U.t('OK to turn on')), function () {
+                HomeAssistant.set({ cmd: !c.cmd }); _haFocus = 'cmd'; renderSettings();
+            }));
+        if (c.cmd) {
+            wrap.appendChild(row('links', U.t('Play links'), c.links ? U.t('On') : U.t('Off'),
+                U.t('Open plays a web address sent from Home Assistant, as a private playback (never in a Kids profile)') + '   ·   ' + (c.links ? U.t('OK to turn off') : U.t('OK to turn on')), function () {
+                    HomeAssistant.set({ links: !c.links }); _haFocus = 'links'; renderSettings();
+                }));
+        }
+        var line = U.el('div', 'hint ha-status', c.on ? U.t('Checking…') : '');
+        wrap.appendChild(line);
+        function show(st) {
+            if (!line.parentNode || !c.on) { return; }
+            line.textContent = !st ? U.t('StremioK\'s service didn\'t answer') : st.connected ? U.t('Connected: Home Assistant shows this TV as “{name}”. Its topics: {topics}', { name: c.name, topics: HomeAssistant.topicBase() + '/…' })
+                : st.why ? U.t('Not connected: {why}', { why: st.why }) : U.t('Connecting…');
+        }
+        if (c.on) {
+            HomeAssistant.status(show).then(show);
+            var again = setInterval(function () { if (!line.parentNode) { clearInterval(again); return; } HomeAssistant.status(show); }, 4000);
+        }
+        wrap.appendChild(U.el('div', 'hint', U.t('StremioK appears in Home Assistant as a device (with MQTT discovery): what it\'s playing, its poster, how far in, and which screen it\'s on. Home Assistant needs its MQTT integration; nothing is sent anywhere else.')));
     }
 
     // The country TMDB's "where to watch" services are for (a title's sources). Automatic:

@@ -3107,7 +3107,7 @@ function handle(req, res) {
         // The app's own guide POSTs: a browser sends an Origin with every POST (the app's page is
         // file://: "null"); let through with the token, or the guide ticket (for an app that can't
         // read the token: see /epg/ticket), which no web page has (/epg/ only).
-        if (who === 'origin' && req.method === 'POST' && /^\/(epg\/(load|get|clear)|drm\/license|dlc\/ask|entry\/give|plug\/fetch|bak\/write|fsdel|netlog|ytacct)$/.test(path) && /^(null|file:\/\/)$/.test(String(req.headers.origin || '')) && (hasToken(parts[1]) || hasTicket(parts[1]))) { who = null; }   // (and a DRM license's: see drmControl)
+        if (who === 'origin' && req.method === 'POST' && /^\/(epg\/(load|get|clear)|drm\/license|dlc\/ask|entry\/give|plug\/fetch|bak\/write|fsdel|netlog|ytacct|ha)$/.test(path) && /^(null|file:\/\/)$/.test(String(req.headers.origin || '')) && (hasToken(parts[1]) || hasTicket(parts[1]))) { who = null; }   // (and a DRM license's: see drmControl)
         if (who) { send(res, 403, 'text/plain', 'not allowed (' + who + ')'); return; }
         if (req.method === 'OPTIONS') { if (isFs) { send(res, 403, 'text/plain', 'not allowed'); return; } res.writeHead(200); res.end(); return; }
         var epgPost = req.method === 'POST' && /^\/epg\/(load|get|clear)$/.test(path);   // (a guide's channels: in the body, see epgControl)
@@ -3119,7 +3119,8 @@ function handle(req, res) {
         var delPost = req.method === 'POST' && path === '/fsdel';   // (a file on a USB drive deleted: see fsDelete)
         var logPost = req.method === 'POST' && path === '/netlog';   // (the logs for a network folder: see netLog)
         var ytaPostReq = req.method === 'POST' && path === '/ytacct';   // (your YouTube account: see ytaControl)
-        if (req.method !== 'GET' && !epgPost && !drmPost && !dlcPost && !givePost && !plugPost && !bakPost && !delPost && !logPost && !ytaPostReq) { send(res, 405, 'text/plain', 'GET only'); return; }   // (before any work)
+        var haPost = req.method === 'POST' && path === '/ha';   // (Home Assistant over MQTT: see haControl)
+        if (req.method !== 'GET' && !epgPost && !drmPost && !dlcPost && !givePost && !plugPost && !bakPost && !delPost && !logPost && !ytaPostReq && !haPost) { send(res, 405, 'text/plain', 'GET only'); return; }   // (before any work)
         if (req.url.length > (/^\/(epg\/|iptv\/m3u$)/.test(path) ? 32768 : /^\/(fsdl\/add|live\/(open|master)|dav\/(list|walk|sub|mi|open)|smb\/[a-z]+|dlna\/[a-z]+)$/.test(path) ? 8192 : 2048)) { send(res, 414, 'text/plain', 'request too long'); return; }   // (a download's link can be long; a guide's channels, a bitset)
         // (StremioK gave up on it — a screen left, the player closed: what it still waits for is
         // dropped; 'close' before the response finished means that on every Node)
@@ -3172,6 +3173,16 @@ function handle(req, res) {
             req.setEncoding('utf8');
             req.on('data', function (c) { if (lover) { return; } lbody += c; if (lbody.length > BAK_MAX) { lover = true; send(res, 413, 'text/plain', 'too much'); } });
             req.on('end', function () { if (!lover) { netLogControl(req, res, parts[1], lbody, leaving); } });
+            return;
+        }
+        if (path === '/ha') {
+            if (!haPost) { send(res, 405, 'text/plain', 'POST only'); req.resume(); return; }
+            if (!entryAllowed(req, parts[1]) && !hasTicket(parts[1])) { send(res, 403, 'text/plain', 'not allowed (token)'); req.resume(); return; }
+            if (+(req.headers['content-length'] || 0) > HA_BODY_MAX) { send(res, 413, 'text/plain', 'too much'); req.resume(); return; }
+            var hbody = '', hover = false;
+            req.setEncoding('utf8');
+            req.on('data', function (c) { if (hover) { return; } hbody += c; if (hbody.length > HA_BODY_MAX) { hover = true; send(res, 413, 'text/plain', 'too much'); } });
+            req.on('end', function () { if (!hover) { haControl(res, hbody); } });
             return;
         }
         if (/^\/entry\//.test(path)) { entryControl(req, res, path, parts[1]); return; }
@@ -9468,6 +9479,254 @@ function entryIdle(token) {
     clearTimeout(e.idle);
     e.idle = setTimeout(function () { entryDrop(token); }, ENTRY_IDLE_MS);
 }
+// ---- Home Assistant over MQTT (Settings › Content › Integrations › Home Assistant) ----
+// The app hands its settings (/ha { op: 'config' }) and what it's doing (/ha { op: 'state' }); this
+// keeps one connection to the MQTT broker (Mosquitto, the Home Assistant add-on: port 1883, a
+// user or none) and publishes, retained, under stremiok/<id>/: status (online / offline, also
+// the connection's last will, so Home Assistant shows offline the moment it drops), state (JSON:
+// what's playing, where, how far), poster (its picture's address). And Home Assistant's device
+// discovery (homeassistant/device/stremiok_<id>/config): one device (named as set: StremioK unless changed), its sensors and picture,
+// published again when Home Assistant says it's back (homeassistant/status online).
+// The app quiet for HA_QUIET_MS (closed, or in the background where the TV stops its timers):
+// offline, until it says something again. A small MQTT 3.1.1 client of its own (QoS 0, no
+// packages: the 2016 TVs' Node 4 too).
+var HA_BODY_MAX = 16384, HA_KEEPALIVE = 30, HA_QUIET_MS = 90000, HA_CONNECT_MS = 10000, HA_RETRY_MIN = 5000, HA_RETRY_MAX = 60000;
+var _ha = { cfg: null, sock: null, up: false, why: '', retry: HA_RETRY_MIN, timer: null, ping: null, quiet: null, state: null, poster: '', online: false, buf: null, at: 0,
+    tracks: null, cmds: [], waiter: null, waitTimer: null, waitAt: 0, shown: true, frontAt: 0 };
+// Commands (phase 2, Accept commands on): Home Assistant's buttons, selects and text publish to
+// stremiok/<id>/cmd/<what>; kept here (HA_CMD_MAX, each for HA_CMD_MS) until the app takes them
+// (/ha { op: 'wait' }, held open HA_WAIT_MS). StremioK hidden, or not waiting (closed): brought
+// to the front first (haFront), the commands taken once it's back.
+var HA_WAIT_MS = 25000, HA_CMD_MAX = 8, HA_CMD_MS = 60000, HA_KEYS = ['PLAYPAUSE', 'STOP', 'BACK', 'PREV', 'NEXT', 'REW', 'FF', 'RED', 'GREEN', 'YELLOW', 'BLUE', 'HOME'];
+var HA_BUTTONS = [['PLAYPAUSE', 'Play/Pause', 'mdi:play-pause'], ['STOP', 'Stop', 'mdi:stop'], ['BACK', 'Back', 'mdi:arrow-left'], ['HOME', 'Home', 'mdi:home'],
+    ['PREV', 'Previous', 'mdi:skip-previous'], ['NEXT', 'Next', 'mdi:skip-next'], ['REW', 'Rewind', 'mdi:rewind'], ['FF', 'Fast forward', 'mdi:fast-forward'],
+    ['RED', 'Red', 'mdi:circle'], ['GREEN', 'Green', 'mdi:circle'], ['YELLOW', 'Yellow', 'mdi:circle'], ['BLUE', 'Blue', 'mdi:circle']];
+var HA_NONE = '—';   // (a select with nothing to choose: nothing playing)
+// status: online (the app's there), standby (the app quiet: hidden or closed, the service still
+// connected), offline (the service gone: its last will). The sensors are there only with the app,
+// the commands as long as the service is (to bring StremioK forward).
+var HA_AVAIL_APP = '{{ \'online\' if value == \'online\' else \'offline\' }}', HA_AVAIL_SVC = '{{ \'offline\' if value == \'offline\' else \'online\' }}';
+function haStr(x) { var b = toBuffer(String(x)); var l = allocBuffer(2); l.writeUInt16BE(b.length, 0); return Buffer.concat([l, b]); }
+function haLen(n) { var out = []; do { var d = n % 128; n = Math.floor(n / 128); if (n > 0) { d |= 128; } out.push(d); } while (n > 0); return bufFrom(out); }
+function haPacket(type, body) { return Buffer.concat([bufFrom([type]), haLen(body.length), body]); }
+function haTopic(c, x) { return 'stremiok/' + c.id + '/' + x; }
+function haSend(pkt) { if (!_ha.sock) { return false; } try { _ha.sock.write(pkt); return true; } catch (e) { return false; } }
+function haPublish(topic, payload, retain) { return _ha.up && haSend(haPacket(0x30 | (retain ? 1 : 0), Buffer.concat([haStr(topic), toBuffer(String(payload))]))); }
+// The device and its entities, for Home Assistant's discovery (one message, its components).
+function haDiscovery(c) {
+    var st = haTopic(c, 'state'), uid = 'stremiok_' + c.id;
+    function sensor(name, key, extra) { var x = { p: 'sensor', name: name, unique_id: uid + '_' + key, value_template: '{{ value_json.' + key + ' | default(\'\') }}' }; for (var k in extra || {}) { x[k] = extra[k]; } return x; }
+    var d = {
+        dev: { ids: [uid], name: c.name, mf: 'StremioK', mdl: c.model || 'Samsung TV', sw: c.version || '' },
+        o: { name: 'StremioK', sw: c.version || '', url: 'https://github.com/Kepler75/StremioK' },
+        cmps: {
+            state: sensor('State', 'state', { json_attributes_topic: st, icon: 'mdi:television-play' }),
+            title: sensor('Title', 'title', { icon: 'mdi:movie-open' }),
+            screen: sensor('Screen', 'screen', { icon: 'mdi:page-layout-body' }),
+            position: sensor('Position', 'position', { unit_of_measurement: 's', icon: 'mdi:timer-outline' }),
+            video: sensor('Video', 'video', { icon: 'mdi:video' }),   // (the stream info, BLUE: the rest are the State's attributes)
+            audio: sensor('Audio', 'audio', { icon: 'mdi:volume-high' }),
+            subtitles: sensor('Subtitles', 'subtitles', { icon: 'mdi:subtitles' }),
+            source: sensor('Source', 'source', { icon: 'mdi:download-network' }),
+            poster: { p: 'image', name: 'Poster', unique_id: uid + '_poster', url_topic: haTopic(c, 'poster') }
+        },
+        state_topic: st
+    };
+    for (var k in d.cmps) { d.cmps[k].availability = [{ topic: haTopic(c, 'status'), value_template: HA_AVAIL_APP }]; }
+    return d;
+}
+function haCommands(c, cmps) {   // (Accept commands on: the buttons, the two track selects, Open)
+    var uid = 'stremiok_' + c.id, t = _ha.tracks || {};
+    HA_BUTTONS.forEach(function (b) { cmps['key_' + b[0].toLowerCase()] = { p: 'button', name: b[1], unique_id: uid + '_key_' + b[0].toLowerCase(), command_topic: haTopic(c, 'cmd/key'), payload_press: b[0], icon: b[2] }; });
+    function svc(x) { x.availability = [{ topic: haTopic(c, 'status'), value_template: HA_AVAIL_SVC }]; return x; }
+    [['audio', 'Audio track', 'mdi:account-voice'], ['subtitles', 'Subtitle language', 'mdi:subtitles-outline']].forEach(function (x) {
+        var opts = t[x[0]] && t[x[0]].length ? t[x[0]] : [HA_NONE];
+        cmps['pick_' + x[0]] = { p: 'select', name: x[1], unique_id: uid + '_pick_' + x[0], command_topic: haTopic(c, 'cmd/' + x[0]), state_topic: haTopic(c, 'tracks'),
+            value_template: '{{ value_json.' + x[0] + '_now | default(\'' + HA_NONE + '\') }}', options: opts, icon: x[2], availability: [{ topic: haTopic(c, 'status'), value_template: HA_AVAIL_APP }] };   // (only with the app: its tracks)
+    });
+    cmps.pick_screen = svc({ p: 'select', name: 'Go to', unique_id: uid + '_pick_screen', command_topic: haTopic(c, 'cmd/screen'), state_topic: haTopic(c, 'tracks'),   // (usable while quiet: it brings StremioK forward)
+        value_template: '{{ value_json.screen_now | default(\'None\') }}', options: t.screens && t.screens.length ? t.screens : [HA_NONE], icon: 'mdi:television-guide' });
+    cmps.open = svc({ p: 'text', name: 'Open', unique_id: uid + '_open', command_topic: haTopic(c, 'cmd/open'), max: 255, icon: 'mdi:magnify' });
+    HA_BUTTONS.forEach(function (b) { svc(cmps['key_' + b[0].toLowerCase()]); });
+}
+function haAnnounce() {
+    var c = _ha.cfg;
+    if (!c || !_ha.up) { return; }
+    var d = haDiscovery(c);
+    if (c.cmd) { haCommands(c, d.cmps); }
+    haPublish('homeassistant/device/stremiok_' + c.id + '/config', JSON.stringify(d), true);
+    if (c.cmd) { haPublish(haTopic(c, 'tracks'), JSON.stringify(haTracksNow()), true); }
+    haPublish(haTopic(c, 'status'), _ha.online ? 'online' : 'standby', true);
+    if (_ha.state) { haPublish(haTopic(c, 'state'), JSON.stringify(_ha.state), true); }
+    if (_ha.poster) { haPublish(haTopic(c, 'poster'), _ha.poster, true); }
+}
+function haSetOnline(on) {
+    if (_ha.online === on) { return; }
+    _ha.online = on;
+    if (_ha.cfg && _ha.up) { haPublish(haTopic(_ha.cfg, 'status'), on ? 'online' : 'standby', true); }
+}
+function haDrop(why, again) {
+    clearInterval(_ha.ping); _ha.ping = null; clearTimeout(_ha.timer); _ha.timer = null;
+    var s0 = _ha.sock; _ha.sock = null; _ha.up = false; _ha.buf = null;
+    if (s0) { try { s0.removeAllListeners(); s0.on('error', function () {}); s0.destroy(); } catch (e) {} }
+    if (why) { _ha.why = why; log('Home Assistant: ' + why); }
+    if (again && _ha.cfg && _ha.cfg.on) {
+        _ha.timer = setTimeout(haConnect, _ha.retry);
+        _ha.retry = Math.min(HA_RETRY_MAX, _ha.retry * 2);
+    }
+}
+function haConnect() {
+    var c = _ha.cfg;
+    clearTimeout(_ha.timer); _ha.timer = null;
+    if (!c || !c.on || _ha.sock) { return; }
+    var flags = 0x02 | 0x04 | 0x20 | (c.user ? 0x80 : 0) | (c.user && c.pass ? 0x40 : 0);   // (clean session; a will, retained)
+    var keep = allocBuffer(2); keep.writeUInt16BE(HA_KEEPALIVE, 0);
+    var body = Buffer.concat([haStr('MQTT'), bufFrom([4, flags]), keep, haStr('stremiok-' + c.id), haStr(haTopic(c, 'status')), haStr('offline')]
+        .concat(c.user ? [haStr(c.user)] : []).concat(c.user && c.pass ? [haStr(c.pass)] : []));
+    var sock = _ha.sock = net.createConnection({ host: c.host, port: c.port });
+    _ha.buf = allocBuffer(0);
+    var giveUp = setTimeout(function () { if (_ha.sock === sock && !_ha.up) { haDrop('no answer from ' + c.host + ':' + c.port + ' in ' + (HA_CONNECT_MS / 1000) + ' s', true); } }, HA_CONNECT_MS);
+    sock.setNoDelay(true);
+    sock.on('connect', function () { if (_ha.sock === sock) { sock.write(haPacket(0x10, body)); } });
+    sock.on('data', function (d) { if (_ha.sock === sock) { _ha.heard = Date.now(); _ha.buf = Buffer.concat([_ha.buf, d]); haRead(sock, giveUp); } });
+    sock.on('error', function (e) { if (_ha.sock === sock) { clearTimeout(giveUp); haDrop('can\'t reach ' + c.host + ':' + c.port + ' (' + (e.code || e.message) + ')', true); } });
+    sock.on('close', function () { if (_ha.sock === sock) { clearTimeout(giveUp); haDrop(_ha.up ? 'the broker closed the connection' : _ha.why || 'the broker closed the connection', true); } });
+}
+var HA_REFUSED = { 1: 'it doesn\'t speak this MQTT (3.1.1)', 2: 'it refused the client name', 3: 'it isn\'t taking connections', 4: 'wrong user or password', 5: 'not allowed: it wants a user and password' };
+function haRead(sock, giveUp) {
+    for (;;) {
+        var b = _ha.buf;
+        if (b.length < 2) { return; }
+        var len = 0, mul = 1, i = 1;
+        for (; i < 5; i++) { if (i >= b.length) { return; } len += (b[i] & 127) * mul; mul *= 128; if (!(b[i] & 128)) { break; } }
+        if (i >= 5) { haDrop('a broken packet from the broker', true); return; }
+        var end = i + 1 + len;
+        if (b.length < end) { return; }
+        var type = b[0] >> 4, body = b.slice(i + 1, end);
+        _ha.buf = b.slice(end);
+        if (type === 2) {   // CONNACK
+            clearTimeout(giveUp);
+            if (body[1] !== 0) { haDrop('the broker refused: ' + (HA_REFUSED[body[1]] || 'code ' + body[1]), true); return; }
+            _ha.up = true; _ha.why = ''; _ha.retry = HA_RETRY_MIN; _ha.at = Date.now();
+            log('Home Assistant: connected to ' + _ha.cfg.host + ':' + _ha.cfg.port);
+            var sid = allocBuffer(2); sid.writeUInt16BE(1, 0);
+            haSend(haPacket(0x82, Buffer.concat([sid, haStr('homeassistant/status'), bufFrom([0])].concat(_ha.cfg.cmd ? [haStr(haTopic(_ha.cfg, 'cmd/+')), bufFrom([0])] : []))));
+            _ha.heard = Date.now();
+            _ha.ping = setInterval(function () {   // (a ping; nothing heard for 2.5 keep-alives: gone without a word, connected again)
+                if (Date.now() - _ha.heard > HA_KEEPALIVE * 2500) { haDrop('no answer from the broker for ' + Math.round((Date.now() - _ha.heard) / 1000) + ' s', true); return; }
+                haSend(bufFrom([0xC0, 0]));
+            }, HA_KEEPALIVE * 1000 * 0.8);
+            haAnnounce();
+        } else if (type === 3) {   // PUBLISH (QoS 0: subscribed so)
+            var tl = body.readUInt16BE(0), topic = body.slice(2, 2 + tl).toString('utf8'), msg = body.slice(2 + tl).toString('utf8');
+            if (topic === 'homeassistant/status' && msg === 'online') { haAnnounce(); }   // (Home Assistant started again: everything once more)
+            else if (_ha.cfg && _ha.cfg.cmd && topic.indexOf(haTopic(_ha.cfg, 'cmd/')) === 0) { haCommand(topic.slice(haTopic(_ha.cfg, 'cmd/').length), msg); }
+        }
+    }
+}
+function haQuietLater() {
+    clearTimeout(_ha.quiet);
+    _ha.quiet = setTimeout(function () { haSetOnline(false); }, HA_QUIET_MS);
+}
+// A command from Home Assistant (cmd/<what>): checked, kept for the app; StremioK brought
+// forward when it's hidden or not waiting.
+function haCommand(what, msg) {
+    msg = String(msg || '').slice(0, 1000);
+    var cmd = null;
+    if (what === 'key' && HA_KEYS.indexOf(msg) !== -1) { cmd = { key: msg }; }
+    else if ((what === 'audio' || what === 'subtitles') && msg && msg !== HA_NONE) { cmd = { pick: what, label: msg }; }
+    else if (what === 'open' && msg.trim()) { cmd = { open: msg.trim() }; }
+    else if (what === 'screen' && msg && msg !== HA_NONE) { cmd = { go: msg.slice(0, 40) }; }
+    if (!cmd) { log('Home Assistant: a command left out (' + what + ')'); return; }
+    cmd.at = Date.now();
+    _ha.cmds.push(cmd);
+    while (_ha.cmds.length > HA_CMD_MAX) { _ha.cmds.shift(); }
+    if (_ha.waiter && _ha.shown) { haFlush(); return; }
+    if (Date.now() - _ha.frontAt > 5000) {   // (once for a burst of them)
+        _ha.frontAt = Date.now();
+        haFront(_ha.cfg && _ha.cfg.app, function (r) { log('Home Assistant: StremioK brought forward: ' + (r.ok ? 'yes' : r.why)); });
+    }
+}
+function haFlush() {
+    var now = Date.now();
+    _ha.cmds = _ha.cmds.filter(function (c) { return now - c.at < HA_CMD_MS; });
+    if (_ha.waiter && _ha.cmds.length) { var out = _ha.cmds; _ha.cmds = []; haAnswerWait(out); }
+}
+function haAnswerWait(cmds) {
+    var w = _ha.waiter;
+    clearTimeout(_ha.waitTimer); _ha.waiter = null;
+    if (w) { try { send(w, 200, 'application/json', JSON.stringify({ cmds: cmds })); } catch (e) {} }
+}
+// The playing video's audio tracks and subtitle languages, from the app ({ audio: [..], audio_now,
+// subtitles: [..], subtitles_now }): their selects' options (the discovery again when they change), and what's chosen.
+function haTracks(t) {
+    function list(x) { return Array.isArray(x) ? x.slice(0, 40).map(function (v) { return String(v).slice(0, 100); }).filter(function (v) { return v; }) : []; }
+    var nt = { audio: list(t.audio), subtitles: list(t.subtitles), audio_now: String(t.audio_now || '').slice(0, 100), subtitles_now: String(t.subtitles_now || '').slice(0, 100),
+        screens: list(t.screens), screen_now: String(t.screen_now || '').slice(0, 40) };
+    var old = _ha.tracks || { audio: [], subtitles: [], screens: [] }, lists = JSON.stringify([nt.audio, nt.subtitles, nt.screens]) !== JSON.stringify([old.audio, old.subtitles, old.screens || []]);
+    if (JSON.stringify(nt) === JSON.stringify(_ha.tracks)) { return; }
+    _ha.tracks = nt;
+    if (!_ha.cfg || !_ha.cfg.cmd) { return; }
+    if (lists) { haAnnounce(); } else { haPublish(haTopic(_ha.cfg, 'tracks'), JSON.stringify(haTracksNow()), true); }
+}
+function haTracksNow() { var t = _ha.tracks || {}; return { audio_now: t.audio_now || HA_NONE, subtitles_now: t.subtitles_now || HA_NONE, screen_now: t.screen_now || undefined }; }   // (no screen of its list (a title page, the player): None, unknown to Home Assistant)
+// StremioK brought to the front by its service (a command while it's in the background):
+// Tizen's application API in the service's own runtime -> { ok, how, why }
+function haFront(appId, cb) {
+    var t = typeof tizen !== 'undefined' ? tizen : null;
+    if (!t || !t.application) { cb({ ok: false, why: 'no tizen.application here (' + typeof tizen + ')' }); return; }
+    var id = /^[A-Za-z0-9]{10}\.[A-Za-z0-9_]{1,50}$/.test(appId) ? appId : '';
+    if (!id) { try { id = t.application.getCurrentApplication().appInfo.packageId + '.StremioK'; } catch (e) { cb({ ok: false, why: 'no app id: ' + e.message }); return; } }
+    try { t.application.launch(id, function () { cb({ ok: true, how: 'launch', id: id }); }, function (e) { cb({ ok: false, why: 'launch: ' + (e && (e.name + ' ' + e.message)), id: id }); }); }
+    catch (e2) { cb({ ok: false, why: 'launch threw: ' + e2.message, id: id }); }
+}
+var HA_HOST = /^[A-Za-z0-9]([A-Za-z0-9.\-]{0,252})$|^\[?[0-9A-Fa-f:]{2,39}\]?$/;
+function haControl(res, body) {
+    var q = null;
+    try { q = JSON.parse(body); } catch (e) {}
+    if (!q || typeof q !== 'object') { send(res, 400, 'text/plain', 'not JSON'); return; }
+    function answer() { send(res, 200, 'application/json', JSON.stringify({ on: !!(_ha.cfg && _ha.cfg.on), connected: _ha.up, why: _ha.why, since: _ha.up ? _ha.at : 0, config: !!_ha.cfg })); }
+    if (q.op === 'config') {
+        var c = q.cfg || {}, port = +c.port || 1883;
+        var nc = { on: !!c.on, host: String(c.host || '').trim(), port: port, user: String(c.user || ''), pass: String(c.pass || ''), cmd: !!c.cmd, app: String(c.app || ''),
+            id: String(c.id || ''), name: String(c.name || 'StremioK').slice(0, 40), model: String(c.model || '').slice(0, 40), version: String(c.version || '').slice(0, 20) };
+        if (nc.on && (!HA_HOST.test(nc.host) || !(port >= 1 && port <= 65535) || !/^[a-z0-9]{4,16}$/.test(nc.id))) { send(res, 400, 'text/plain', 'bad settings'); return; }
+        var old = _ha.cfg, same = old && JSON.stringify(old) === JSON.stringify(nc);
+        if (!same) {
+            if (old && _ha.up) { haPublish(haTopic(old, 'status'), 'offline', true); try { _ha.sock.write(bufFrom([0xE0, 0])); } catch (e) {} }   // (a clean goodbye: offline)
+            haDrop('', false);
+            _ha.cfg = nc; _ha.why = ''; _ha.retry = HA_RETRY_MIN;
+            if (nc.on) { _ha.online = true; haQuietLater(); haConnect(); }
+        }
+        answer();
+        return;
+    }
+    if (q.op === 'state') {
+        if (!_ha.cfg) { answer(); return; }   // (the service started again: the app sends its settings first)
+        var st = q.state && typeof q.state === 'object' ? q.state : {};
+        var poster = /^https?:\/\/[^\s]{1,1500}$/.test(String(st.poster || '')) ? String(st.poster) : '';
+        delete st.poster;
+        haSetOnline(true); haQuietLater(); _ha.shown = true;   // (its timers run: it's in front)
+        var js = JSON.stringify(st);
+        if (js !== JSON.stringify(_ha.state)) { _ha.state = st; haPublish(haTopic(_ha.cfg, 'state'), js, true); }
+        if (poster && poster !== _ha.poster) { _ha.poster = poster; haPublish(haTopic(_ha.cfg, 'poster'), poster, true); }
+        if (q.tracks && typeof q.tracks === 'object') { haTracks(q.tracks); }
+        answer();
+        return;
+    }
+    if (q.op === 'status') { answer(); return; }
+    if (q.op === 'wait') {   // (the app waiting for Home Assistant's commands: answered with them, or none after HA_WAIT_MS)
+        if (_ha.waiter) { haAnswerWait([]); }
+        _ha.waiter = res; _ha.waitAt = Date.now(); _ha.shown = true;
+        _ha.waitTimer = setTimeout(function () { haAnswerWait([]); }, HA_WAIT_MS);
+        res.on('close', function () { if (_ha.waiter === res) { clearTimeout(_ha.waitTimer); _ha.waiter = null; } });
+        haFlush();
+        return;
+    }
+    if (q.op === 'shown') { _ha.shown = !!q.visible; if (!_ha.shown) { haAnswerWait([]); } answer(); return; }   // (hidden: commands bring it forward first)
+    send(res, 400, 'text/plain', 'unknown op');
+}
+
 function entryControl(req, res, path, query, body) {
     if (!entryAllowed(req, query) && !(path === '/entry/give' && hasTicket(query))) { send(res, 403, 'text/plain', 'not allowed'); return; }   // (the export's POST: the guide ticket too)
     var tm = /(?:^|&)t=([0-9a-f]{32})(?:&|$)/.exec(query || ''), token = tm ? tm[1] : '';

@@ -366,5 +366,6 @@
     V.renderSearch = renderSearch;
     V.leaveSearch = leaveSearch;
     // Search for these words, as if typed (a person named by an addon, from a title page).
+    V.playLink = playLink;   // (Home Assistant's Open: a link, with Play links on)
     V.searchFor = function (q) { var i = U.byId('search-input'); if (i) { i.value = q; } runSearch(q); };
 })(ViewParts);

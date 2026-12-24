@@ -117,5 +117,11 @@ var Keys = (function () {
         document.addEventListener('tizenhwkey', onHwKey, false);
     }
 
-    return { init: init, setHandler: setHandler, CODE: CODE };
+    // A key pressed from elsewhere (Home Assistant, js/homeassistant.js): the screen woken if dimmed, then the key's.
+    function press(action) {
+        if (typeof U !== 'undefined' && U.idleKey) { U.idleKey(); }
+        if (_handler) { _handler(action, {}); }
+    }
+
+    return { init: init, setHandler: setHandler, press: press, CODE: CODE };
 })();

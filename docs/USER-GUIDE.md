@@ -495,7 +495,7 @@ where it applies. It goes round and closes after 5 seconds without a key.
   qualities can't be read.
 - *Playback* (restart, rewind / forward).
 - *Speed*: 1×, or 2× and 4× without sound; under TizenBrew 0.5× to 2×. For this title; another source keeps it.
-- *Picture*: Fit, Zoom or Stretch, remembered (a live channel keeps its own).
+- *Picture*: Auto, Fit, Zoom or Stretch, remembered (a live channel keeps its own). Auto stretches a video close to 16:9, such as 1.85:1, and fits any other shape.
 - *Format* (an Xtream channel): MPEG-TS or HLS, kept for that channel.
 - *Stream info*.
 - *Reload*: opened again (a live channel at the live edge, a video where it is).

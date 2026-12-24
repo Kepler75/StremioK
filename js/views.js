@@ -12,9 +12,9 @@ var Views = (function (V) {
         // pages, a search's rows) stopped
         leaveScreen: function (name) { var f = { detail: V.leaveDetail, discover: V.leaveDiscover, search: V.leaveSearch }[name]; if (f) { f(); } }, backInLocal: V.backInLocal, setHomeTab: V.setHomeTab,
         renderLive: V.renderLive,
-        renderSearch: V.renderSearch, searchFor: function (q) { V.searchFor(q); }, renderDiscover: V.renderDiscover, renderEntry: V.renderEntry, backInDetail: V.backInDetail,
+        renderSearch: V.renderSearch, searchFor: function (q) { V.searchFor(q); }, playLink: function (t) { V.playLink(t); }, renderDiscover: V.renderDiscover, renderEntry: V.renderEntry, backInDetail: V.backInDetail,
         homeDirty: V.homeDirty, watchedChanged: V.watchedChanged, refreshHomeIfStale: V.refreshHomeIfStale, alertNewEpisodes: V.alertNewEpisodes, checkVersion: V.checkVersion, previewTiles: V.previewTiles, withShowInfo: V.withShowInfo,
         isModalOpen: V.isModalOpen, closeModal: V.closeModal, confirm: V.confirm, moveKey: V.moveKey, playKey: V.playKey, availableTabs: V.availableTabs,
-        liveZapGroups: V.liveZapGroups, menuItems: V.menuItems, menuOrder: V.menuOrder, moveMenuItem: V.moveMenuItem
+        homeTab: V.homeTab, liveZapGroups: V.liveZapGroups, menuItems: V.menuItems, menuOrder: V.menuOrder, moveMenuItem: V.moveMenuItem
     };
 })(ViewParts);

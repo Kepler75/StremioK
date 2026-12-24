@@ -3,6 +3,24 @@
 What changed in each version of StremioK, newest first. How everything works is in the
 [user guide](docs/USER-GUIDE.md).
 
+## 2.4.31 — 2026-12-24
+New:
+- **Home Assistant** (over MQTT, the Mosquitto add-on as it comes): StremioK shows up as a device
+  with what it's playing, the poster, how far in, the stream info and the screen it's on. Set it
+  up in *Settings › Content › Integrations › Home Assistant*; see
+  [Home Assistant](docs/HOME-ASSISTANT.md). Nothing is sent during Private viewing.
+- **Home Assistant commands**, with *Accept commands* on: the remote's buttons, the playing
+  video's audio track and subtitle language, *Go to* (a Home tab, Search, Discover or Settings),
+  and *Open* to search. StremioK wakes and comes to the front for them. *Play links*, its own switch, lets
+  *Open* play a web address.
+- **Picture: Auto** in the player: Stretch for a video close to 16:9 (such as 1.85:1), Fit for
+  any other shape. Fit stays the default.
+
+Fixed:
+- **2017 TVs: timers after the background.** Once StremioK had been in the background, its
+  repeating timers stopped: saving where you were, the screen dimming, the clock and the syncs.
+  They now carry on.
+
 ## 2.4.30 — 2026-12-24
 New:
 - **Read more:** a long description is cut in whole lines ending in "…", and *Read more* shows

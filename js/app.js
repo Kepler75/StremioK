@@ -339,6 +339,7 @@ var App = (function () {
         // ...and a Nuvio account's profile, both ways (js/nuvio-sync.js; at launch, every 15 minutes).
         if (typeof NuvioSync !== 'undefined' && NuvioSync.isConnected()) { NuvioSync.start(function () { if (_current === 'home' && !Player.isActive()) { Views.renderHome(); } }); }
         if (typeof HubPreview !== 'undefined') { HubPreview.start(); }   // (the home bar's tiles: the profile in use's)
+        if (typeof HomeAssistant !== 'undefined') { HomeAssistant.start(); }   // (what's on, for Home Assistant: when it's set up)
         // A configuration file imported as this new profile (Settings › Import): listed to tick now.
         var pending = U.store.get('stremiok.importpending', null);
         if (typeof pending === 'string' && pending) { U.store.remove('stremiok.importpending'); if (Views.importText) { setTimeout(function () { Views.importText(pending); }, 500); } }

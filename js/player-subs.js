@@ -1219,13 +1219,14 @@
             var na = langName(a), nb = langName(b);
             return na < nb ? -1 : na > nb ? 1 : 0;
         });
-        var items = [{ label: U.t('Off'), sel: !_subOn && _embSub == null, run: function () { subsOff(); secondOff(); rememberSub(S.ctx.id, { off: true }); closeMenu(); } }];
+        var items = [{ label: U.t('Off'), lang: true, sel: !_subOn && _embSub == null, run: function () { subsOff(); secondOff(); rememberSub(S.ctx.id, { off: true }); closeMenu(); } }];
         order.forEach(function (k) {
             var list = groups[k], n = list.length, emb = list.filter(function (x) { return x.emb; }).length;
             items.push({ label: langName(k),
                 detail: U.tn(n, '{n} option', '{n} options') + (emb ? ', ' + (emb === n ? inFile() : emb + ' ' + inFile()) : ''),
                 sel: (k === curKey),
-                run: function () { pushMenu(langTracksMenu(k, list)); } });
+                run: function () { pushMenu(langTracksMenu(k, list)); },
+                lang: true, choose: function () { var m = langTracksMenu(k, list), it = m.items[m.idx] || m.items[0]; if (it) { it.run(); } } });   // (Home Assistant: the language's chosen track, or its first)
         });
         if (hidden) { items.push({ label: U.t('Other languages'), detail: U.t('{n} more', { n: hidden }), run: function () { pushMenu(langMenu(true)); } }); }
         var sec = getSubCfg().second;

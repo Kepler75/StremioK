@@ -860,7 +860,7 @@
             items.push({ label: U.t('Speed'), detail: P.speedName(P.speed()), run: function () { pushMenu(speedMenu()); } });
         }
         if (secondOk()) { items.push({ label: U.t('Second channel'), detail: Second.active() ? Second.name() : U.t('In a small picture'), run: function () { if (Second.active()) { pushMenu(secondMenu()); } else { closeMenu(); openChannels(true); } } }); }
-        items.push({ label: U.t('Picture'), detail: aspectDef(P.aspectNow())[1].split(' (')[0], run: function () { pushMenu(pictureMenu()); } });
+        items.push({ label: U.t('Picture'), detail: pictureNow(), run: function () { pushMenu(pictureMenu()); } });
         if (P.liveFormat()) { items.push({ label: U.t('Format'), detail: P.liveFormat() === 'hls' ? 'HLS' : 'MPEG-TS', run: function () { pushMenu(formatMenu()); } }); }
         items.push({ label: streamInfoOn() ? U.t('Hide stream info') : U.t('Stream info'), run: function () { toggleStreamInfo(); closeMenu(); } });
         items.push({ label: U.t('Reload'), detail: S.isLive ? U.t('Open the channel again') : U.t('Open it again, where it is'), run: function () { closeMenu(); P.reload(); } });
@@ -972,8 +972,25 @@
     // ---------- picture mode ----------
     // Apply the saved mode (a live channel's own, else the usual one: player-store's aspectNow); a
     // mode this TV rejects falls back to Fit (quiet = at stream start).
+    var AUTO_NEAR = 0.1, _autoTries = 0;
+    // The mode to use: Auto's, from the video's shape (null: not known yet)
+    function aspectFor(id) {
+        if (id !== 'auto') { return aspectDef(id); }
+        var v = playingTracks().video, w = v ? +(v.Width || v.width) : 0, h = v ? +(v.Height || v.height) : 0;
+        if (!(w > 0 && h > 0)) { return null; }
+        var r = (w / h) / (16 / 9);
+        return aspectDef(r >= 1 - AUTO_NEAR && r <= 1 + AUTO_NEAR ? 'stretch' : 'fit');
+    }
+    function pictureNow() {   // ("Auto · Stretch")
+        var id = P.aspectNow(), name = aspectDef(id)[1].split(' (')[0], a = id === 'auto' ? aspectFor(id) : null;
+        return a ? name + '  ·  ' + a[1].split(' (')[0] : name;
+    }
     function applyAspect(quiet) {
-        var a = aspectDef(P.aspectNow());
+        var id = P.aspectNow(), a = aspectFor(id);
+        if (!a) {   // (Auto before the video's size is known: Fit meanwhile, and again shortly)
+            a = aspectDef('fit');
+            if (_autoTries++ < 10) { setTimeout(function () { if (S.active && P.aspectNow() === 'auto') { applyAspect(true); } }, 1500); }
+        } else { _autoTries = 0; }
         if (!P.useAV) { if (S.videoEl) { S.videoEl.style.objectFit = a[3]; } return true; }
         try { avplay.setDisplayMethod(a[2]); return true; } catch (e) {
             try { avplay.setDisplayMethod(aspectDef('fit')[2]); } catch (e2) {}
@@ -985,7 +1002,7 @@
         var cur = P.aspectNow(), idx = 0;
         var items = P.ASPECTS.map(function (a, i) {
             if (a[0] === cur) { idx = i; }
-            return { label: a[1], sel: a[0] === cur, run: function () {
+            return { label: a[1], sel: a[0] === cur, detail: a[0] === 'auto' && cur === 'auto' ? pictureNow().split('  ·  ')[1] : undefined, run: function () {
                 var prev = P.aspectNow();
                 P.setAspectNow(a[0]);
                 if (!applyAspect(false)) { P.setAspectNow(prev === a[0] ? 'fit' : prev); applyAspect(true); }
@@ -1143,12 +1160,9 @@
         if (ab > 0) { parts.push(U.t('audio {rate}', { rate: rate(ab) })); }
         return parts.join('  ·  ');
     }
-    function renderStreamInfo() {
-        var el = U.byId('stream-info');
-        if (!el || !S.ctx) { return; }
-        var lines = [], video = null, audio = null;
-        sourceLines(lines);
-        fileLines(lines);
+    // The video and audio playing, as the TV's player (or the web player) says: { video, audio }
+    function playingTracks() {
+        var video = null, audio = null;
         if (P.useAV) {
             try {
                 var now = avplay.getCurrentStreamInfo() || [];
@@ -1160,25 +1174,51 @@
         } else if (S.videoEl && S.videoEl.videoWidth) {
             video = { Width: S.videoEl.videoWidth, Height: S.videoEl.videoHeight };
         }
-        if (video) {
-            var w = video.Width || video.width, h = video.Height || video.height;
-            lines.push([U.t('Video'), [w && h ? w + '×' + h : '', video.fourCC || video.codec || ''].filter(Boolean).join('  ·  ') || '—']);
-        }
-        if (audio) {
-            lines.push([U.t('Audio'), [infoLang(audio), audio.channels ? audio.channels + 'ch' : '', audio.fourCC || audio.codec || '']
-                .filter(function (x) { return x && x !== 'und'; }).join('  ·  ') || '—']);
-        }
+        return { video: video, audio: audio };
+    }
+    function videoText(video) { var w = video.Width || video.width, h = video.Height || video.height; return [w && h ? w + '×' + h : '', video.fourCC || video.codec || ''].filter(Boolean).join('  ·  '); }
+    function audioText(audio) { return [infoLang(audio), audio.channels ? audio.channels + 'ch' : '', audio.fourCC || audio.codec || ''].filter(function (x) { return x && x !== 'und'; }).join('  ·  '); }
+    function bandwidthNow() { if (!P.useAV) { return 0; } try { return +avplay.getStreamingProperty('CURRENT_BANDWIDTH') || 0; } catch (e) { return 0; } }
+    // The stream info (BLUE) for Home Assistant (js/homeassistant.js, through Player.nowPlaying):
+    // the same facts, by name, on one line each ('' left out); bandwidth apart (it changes all the time).
+    function streamFacts() {
+        if (!S.ctx) { return null; }
+        var lines = [], o = {}, names = {};
+        names[U.t('Source')] = 'source'; names[U.t('File')] = 'file'; names[U.t('Size')] = 'size'; names[U.t('Details')] = 'details'; names[U.t('Format')] = 'format';
+        names[U.t('Audio')] = 'audio_converted'; names[U.t('In the file')] = 'in_file'; names[U.t('Dolby Vision')] = 'dolby_vision'; names[U.t('Audio tracks')] = 'audio_tracks'; names[U.t('Subtitle tracks')] = 'subtitle_tracks';
+        try { sourceLines(lines); fileLines(lines); } catch (e) {}
+        lines.forEach(function (l) { if (names[l[0]] && l[1] && l[1] !== '—') { o[names[l[0]]] = String(l[1]).replace(/\s+/g, ' '); } });
+        var tr = playingTracks();
+        if (tr.video) { o.video = videoText(tr.video).replace(/\s+/g, ' '); }
+        if (tr.audio) { o.audio = audioText(tr.audio).replace(/\s+/g, ' '); }
+        o.subtitles = String(subtitleSummary() || '').replace(/\s+/g, ' ');
+        if (hasQualities()) { o.quality = qualityLabel(); }
+        var br = bitrateText(tr.video, tr.audio);
+        if (br) { o.bitrate = br.replace(/\s+/g, ' '); }
+        var host = (('' + (S.ctx.url || '')).match(/^https?:\/\/([^\/:?#]+)/) || [])[1];
+        if (host && host !== 'localhost') { o.server = host; }
+        o.plays = howItPlays();
+        var bw = bandwidthNow();
+        if (bw > 0) { o.bandwidth_mbps = Math.round(bw / 1e5) / 10; }
+        for (var k in o) { if (o.hasOwnProperty(k) && (o[k] === '' || o[k] === undefined)) { delete o[k]; } }
+        return o;
+    }
+    P.streamFacts = streamFacts;
+    function renderStreamInfo() {
+        var el = U.byId('stream-info');
+        if (!el || !S.ctx) { return; }
+        var lines = [], tr = playingTracks(), video = tr.video, audio = tr.audio;
+        sourceLines(lines);
+        fileLines(lines);
+        if (video) { lines.push([U.t('Video'), videoText(video) || '—']); }
+        if (audio) { lines.push([U.t('Audio'), audioText(audio) || '—']); }
         lines.push([U.t('Subtitles'), subtitleSummary()]);
         var sec = P.secondSummary ? P.secondSummary() : '';
         if (sec) { lines.push([U.t('Second subtitle'), sec]); }   // (at the top, while one shows: #37's built-in one too)
         if (hasQualities()) { lines.push([U.t('Quality'), qualityLabel() + '  ' + U.t('({n} available)', { n: qualityCount() })]); }
         else if (qualityUnread()) { lines.push([U.t('Quality'), U.t('Auto (this stream’s qualities couldn’t be read)')]); }
-        if (P.useAV) {
-            try {
-                var bw = +avplay.getStreamingProperty('CURRENT_BANDWIDTH');
-                if (bw > 0) { lines.push([U.t('Bandwidth'), (bw / 1e6).toFixed(1) + ' Mbps']); }
-            } catch (e2) {}
-        }
+        var bw = bandwidthNow();
+        if (bw > 0) { lines.push([U.t('Bandwidth'), (bw / 1e6).toFixed(1) + ' Mbps']); }
         var br = bitrateText(video, audio);
         if (br) { lines.push([U.t('Bitrate'), br]); }
         if (P.speed() !== 1) { lines.push([U.t('Speed'), P.speedName(P.speed())]); }

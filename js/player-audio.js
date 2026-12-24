@@ -432,6 +432,7 @@
                     closeMenu();
                 } };
         });
+        items.forEach(function (it) { it.track = true; });   // (the tracks themselves: Home Assistant's list, js/homeassistant.js)
         // A live channel: its sound straight from the server, or repacked by StremioK's service
         // (player-core's setLiveSound), after its tracks.
         var ls = P.liveSound ? P.liveSound() : null;
