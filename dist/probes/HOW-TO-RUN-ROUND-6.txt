@@ -1,0 +1,34 @@
+StremioK on a 2016 Samsung TV (Tizen 2.4), round 6
+==================================================
+
+Thank you for round 5, and great news about your PC's Stremio server: with it on your network
+and "Convert videos the TV can't play" on, 1080p episodes and movies play on this TV.
+
+Round 5 didn't settle YouTube. Every time the app froze and you opened it again, the test app
+forgot what it had set up before, so the tests after it couldn't run properly. That's fixed in
+this round's test app, which also checks whether the TV can play one video right after another
+(the freezes may come from that, not from YouTube). Keep round 4's StremioK as it is.
+
+Install with Apps2Samsung's file upload:
+
+  StremioK-probe-7b-youtube.wgt    (about 20 minutes)
+
+"SK Probe 7" can be deleted.
+
+
+Test app 7b ("SK Probe 7b")
+---------------------------
+- First switch the TV off and on (so StremioK isn't running in the background), then open
+  "SK Probe 7b" and leave the remote alone.
+- It waits for StremioK's background part to start: that can take up to 4 minutes, the status
+  line counts the seconds. That's expected. After the app is opened again it may wait again.
+- It plays a short test video twice, then asks YouTube for two videos and tries each one in a
+  few different ways, in a small picture at the top right. Some won't play: that's what it
+  measures. Between tests the page reloads by itself ("Next test in a fresh page…").
+- If the app closes, freezes or the screen goes black for more than 2 minutes: press the
+  remote's Home/Exit button, and open "SK Probe 7b" again. It carries on after that test.
+  Please count how many times you had to do that.
+- At the end the report appears: take a photo of EVERY page (▲ ▼ change the page).
+
+
+Good photos: straight on, the whole screen, the text readable. Thank you!
