@@ -1,0 +1,51 @@
+StremioK on a 2016 Samsung TV (Tizen 2.4), round 7
+==================================================
+
+Thank you for round 6: it found why YouTube doesn't play on this TV. YouTube's videos play, but
+its sound comes in a format ("packed audio") this TV's player doesn't take, and a video that
+points to that sound freezes or closes the app. This round tests two ways round it, and whether
+one StremioK package can serve every TV, the 2016 ones included.
+
+Install with Apps2Samsung's file upload:
+
+  StremioK-probe-7c-youtube.wgt    the YouTube tests (about 25 minutes)
+  StremioK-2.4.30-single.wgt       StremioK itself, as one package for every TV
+
+"SK Probe 7b" can be deleted.
+
+
+1. Test app 7c ("SK Probe 7c")
+------------------------------
+- First switch the TV off and on (so StremioK isn't running in the background), then open
+  "SK Probe 7c" and leave the remote alone.
+- It waits for StremioK's background part to start: that can take up to 4 minutes, the status
+  line counts the seconds. That's expected. After the app is opened again it may wait again.
+- It plays a short test video three times with its sound packaged differently each time, then
+  tries three YouTube videos in a few different ways, in a small picture at the top right. Some
+  won't play: that's what it measures. Between tests the page reloads by itself.
+- Please listen as well: for each video that plays, note whether you HEAR its sound (the report
+  can't tell).
+- If the app closes, freezes or the screen goes black for more than 2 minutes: press the
+  remote's Home/Exit button, and open "SK Probe 7c" again. It carries on after that test.
+  Please count how many times you had to do that.
+- At the end the report appears: take a photo of EVERY page (▲ ▼ change the page).
+
+
+2. StremioK as one package ("StremioK-2.4.30-single.wgt")
+---------------------------------------------------------
+This is StremioK 2.4.30 exactly as newer TVs get it, plus the small changes this TV needs. It
+replaces the StremioK you have (your settings stay).
+
+- If Apps2Samsung or the TV refuses to install it: please note the exact message (a photo is
+  best). Your current StremioK stays as it is then. That's a useful result too.
+- If it installs: open StremioK. A red box at the bottom lists any errors (8: full report,
+  9: hide it). Please check and photograph:
+    - Home appears, with posters.
+    - A film or episode plays (with your PC's Stremio server, as before).
+    - Settings › About: the version says 2.4.30.
+    - Any red box or error message.
+- Then press the remote's Home button and look at the TV's home bar with StremioK selected:
+  does a row of StremioK's titles appear above it? (On newer TVs it does.) A photo, please.
+
+
+Good photos: straight on, the whole screen, the text readable. Thank you!
