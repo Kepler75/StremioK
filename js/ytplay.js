@@ -22,6 +22,9 @@ var YTPlay = (function () {
     var PORT = MODE === 'tizenbrew' ? 28098 : 28099;   // (the service picks the same, see service/index.js; 8099/8098 before 2.4.26)
     var PROXY = 'http://localhost:' + PORT;
 
+    // A 2016 TV (Tizen 2.4): its player takes YouTube's H.264 versions only, and its sound only as
+    // MPEG-TS (the service's /yta, /yts)
+    var OLD_TV = typeof navigator !== 'undefined' && /Tizen 2\./.test(navigator.userAgent || '');
     // The playable HLS URL for a YouTube page (served by the service).
     //   height : cap the master to a single video rung of this pixel height (0/omit = full ladder)
     //   fresh  : bypass the service's resolve cache so googlevideo's live URLs are current
@@ -32,6 +35,7 @@ var YTPlay = (function () {
         if (height) { u += '&h=' + height; }
         if (fresh) { u += '&fresh=1'; }
         if (lang) { u += '&lang=' + encodeURIComponent(lang); }
+        if (OLD_TV) { u += '&old=1'; }   // (a 2016 TV: H.264 only, its sound made MPEG-TS by the service)
         return u;
     }
     // A video's audio languages and links (end screen, cards): { audio: [{ lang, name,

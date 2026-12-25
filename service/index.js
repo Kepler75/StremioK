@@ -3337,12 +3337,14 @@ function handle(req, res) {
             });
             return;
         }
+        if (path === '/yta' || path === '/yts') { oldTvSound(res, path, parts[1]); return; }   // (a 2016 TV's YouTube sound: see oldTvMaster)
         if (path !== '/yt' && path !== '/ytinfo' && path !== '/ytsubs') { send(res, 404, 'text/plain', 'not found'); return; }
         var info = path === '/ytinfo', subs = path === '/ytsubs', subAuto = /(?:^|&)auto=1(?:&|$)/.test(parts[1] || '');
 
-        var page = '', height = 0, fresh = false, lang = '';
+        var page = '', height = 0, fresh = false, lang = '', old = false;
         (parts[1] || '').split('&').forEach(function (kv) {
             if (kv.indexOf('u=') === 0) { try { page = decodeURIComponent(kv.slice(2)); } catch (e) {} }
+            else if (kv === 'old=1') { old = true; }   // (a 2016 TV: see oldTvMaster)
             else if (kv.indexOf('h=') === 0) { height = parseInt(kv.slice(2), 10) || 0; }
             else if (kv.indexOf('fresh=') === 0) { fresh = kv.slice(6) === '1'; }
             else if (kv.indexOf('lang=') === 0) { lang = /^[A-Za-z]{2,3}(-[A-Za-z0-9]{1,8}){0,2}$/.test(kv.slice(5)) ? kv.slice(5) : ''; }
@@ -3375,7 +3377,8 @@ function handle(req, res) {
                         captions: ((links && links.captions) || []).map(function (t) { return { lang: t.lang, name: t.name, auto: t.auto }; }) }));
                     return;
                 }
-                send(res, 200, 'application/vnd.apple.mpegurl', filterMaster(keepOriginalAudio(liveNoCaptions(body), lang), height));
+                var m = keepOriginalAudio(liveNoCaptions(body), lang);
+                send(res, 200, 'application/vnd.apple.mpegurl', old ? oldTvMaster(filterMaster(avcOnly(m), height)) : filterMaster(m, height));
             }, videoHost));
         }));
     } catch (e) {
@@ -9897,6 +9900,130 @@ var server = http.createServer(handle);
 server.maxConnections = MAX_CONNECTIONS;
 server.on('error', function (err) { log('listen error: ' + (err && (err.code || err.message))); });
 server.on('clientError', function (err, socket) { try { socket.destroy(); } catch (e) {} });
+// ---------- YouTube on 2016 TVs (Tizen 2.4) ----------
+// Their player (tried there, probes 7b and 7c) plays YouTube's H.264 versions but not its VP9 ones,
+// and freezes or closes on YouTube's sound playlists: their segments are HLS "packed audio" (an ID3
+// tag with the start time, then raw AAC ADTS frames), which it doesn't take, while it plays a
+// separate sound playlist of MPEG-TS. So for such a TV (/yt?…&old=1, from the app) the master keeps
+// its H.264 versions only (all of them when it has none), and its sound playlist comes through here
+// (/yta), each segment rewrapped as MPEG-TS as it passes (/yts, packedToTs). YouTube's own links
+// only; no token, as /yt (nothing but YouTube's files is fetched).
+function avcOnly(text) {
+    var lines = text.split(/\r?\n/), out = [], kept = 0, i = 0;
+    while (i < lines.length) {
+        if (lines[i].indexOf('#EXT-X-STREAM-INF') === 0) { if (/CODECS="avc1/.test(lines[i])) { out.push(lines[i], lines[i + 1] || ''); kept++; } i += 2; continue; }
+        out.push(lines[i]); i++;
+    }
+    return kept ? out.join('\n') : text;
+}
+function oldTvMaster(text) {
+    return text.split('\n').map(function (l) {   // (YouTube puts URI= before TYPE=)
+        if (l.indexOf('#EXT-X-MEDIA:') !== 0 || !/TYPE=AUDIO/.test(l)) { return l; }
+        return l.replace(/URI="([^"]+)"/, function (all, u) { return 'URI="http://127.0.0.1:' + PORT + '/yta?u=' + encodeURIComponent(u) + '"'; });
+    }).join('\n');
+}
+function oldTvSound(res, path, query) {
+    var u = '';
+    (query || '').split('&').forEach(function (kv) { if (kv.indexOf('u=') === 0) { try { u = decodeURIComponent(kv.slice(2)); } catch (e) {} } });
+    if (!/^https:\/\/[a-z0-9.-]+\.(googlevideo|youtube)\.com\//.test(u)) { send(res, 400, 'text/plain', 'not YouTube\'s'); return; }
+    if (path === '/yta') {   // the sound playlist: its segments through /yts
+        liveGet(u, { ua: TV_UA }, 2097152, function (err, body, at) {
+            if (err || !body) { send(res, (err && err.status) || 502, 'text/plain', 'playlist: ' + ((err && err.message) || 'empty')); return; }
+            send(res, 200, 'application/vnd.apple.mpegurl', body.toString('utf8').split(/\r?\n/).map(function (l) {
+                if (!l || l.charAt(0) === '#') { return l; }
+                return 'http://127.0.0.1:' + PORT + '/yts?u=' + encodeURIComponent(urllib.resolve(at || u, l));
+            }).join('\n'));
+        });
+        return;
+    }
+    liveGet(u, { ua: TV_UA }, 16777216, function (err, body) {
+        if (err || !body) { send(res, (err && err.status) || 502, 'text/plain', 'segment: ' + ((err && err.message) || 'empty')); return; }
+        var ts = body[0] === 0x47 ? body : packedToTs(body);   // (already TS: as it is)
+        if (!ts) { send(res, 502, 'text/plain', 'not packed audio'); return; }
+        send(res, 200, 'video/mp2t', ts);
+    });
+}
+// Packed audio -> MPEG-TS: PAT, PMT (one AAC ADTS stream, PID 0x101, its PCR), PES packets of up to
+// 4 frames each, timed from the ID3 timestamp (com.apple.streaming.transportStreamTimestamp, 90 kHz).
+var ATS_RATES = [96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025, 8000, 7350];
+function atsCrc(bytes) {
+    var c = 0xFFFFFFFF;
+    for (var i = 0; i < bytes.length; i++) {
+        c ^= bytes[i] << 24;
+        for (var k = 0; k < 8; k++) { c = (c & 0x80000000) ? ((c << 1) ^ 0x04C11DB7) : (c << 1); }
+        c >>>= 0;
+    }
+    return [(c >>> 24) & 255, (c >>> 16) & 255, (c >>> 8) & 255, c & 255];
+}
+function atsId3(b) {   // -> { end: where the frames start, pts: the 90 kHz start or null }
+    if (b.length < 10 || b[0] !== 0x49 || b[1] !== 0x44 || b[2] !== 0x33) { return { end: 0, pts: null }; }
+    var ver = b[3], size = ((b[6] & 127) << 21) | ((b[7] & 127) << 14) | ((b[8] & 127) << 7) | (b[9] & 127), end = 10 + size, pts = null, o = 10;
+    while (o + 10 <= end && o + 10 <= b.length) {
+        var id = b.toString('binary', o, o + 4);
+        var fs = ver === 4 ? ((b[o + 4] & 127) << 21) | ((b[o + 5] & 127) << 14) | ((b[o + 6] & 127) << 7) | (b[o + 7] & 127) : b.readUInt32BE(o + 4);
+        if (!fs || /\0/.test(id)) { break; }
+        if (id === 'PRIV') {
+            var body = b.slice(o + 10, Math.min(o + 10 + fs, b.length)), z = -1;
+            for (var i = 0; i < body.length; i++) { if (body[i] === 0) { z = i; break; } }
+            if (z > 0 && body.toString('binary', 0, z) === 'com.apple.streaming.transportStreamTimestamp' && body.length >= z + 9) {
+                pts = (body[z + 4] & 1) * 4294967296 + body.readUInt32BE(z + 5);
+            }
+        }
+        o += 10 + fs;
+    }
+    return { end: end, pts: pts };
+}
+function atsPts(p, mark) {   // 5 bytes: '0010' (PTS only), 33 bits with markers
+    var hi = Math.floor(p / 1073741824) % 8, mid = Math.floor(p / 32768) % 32768, lo = p % 32768;
+    return [mark | (hi << 1) | 1, (mid >> 7) & 255, ((mid & 127) << 1) | 1, (lo >> 7) & 255, ((lo & 127) << 1) | 1];
+}
+function atsPcr(p) {
+    return [Math.floor(p / 33554432) % 256, Math.floor(p / 131072) % 256, Math.floor(p / 512) % 256, Math.floor(p / 2) % 256, ((p % 2) << 7) | 0x7E, 0];
+}
+function atsPacket(pid, pusi, cc, chunk, pcr) {
+    var p = allocBuffer(188), i;
+    p.fill(0xFF);
+    p[0] = 0x47; p[1] = (pusi ? 0x40 : 0) | ((pid >> 8) & 31); p[2] = pid & 255;
+    var af = pcr !== null && pcr !== undefined ? [0x10].concat(atsPcr(pcr)) : [];
+    if (!af.length && chunk.length >= 184) { p[3] = 0x10 | (cc & 15); chunk.copy(p, 4, 0, 184); return p; }
+    var afLen = 183 - chunk.length;   // (the payload fills the rest exactly)
+    p[3] = 0x30 | (cc & 15); p[4] = afLen;
+    if (afLen > 0) { p[5] = 0; for (i = 0; i < af.length; i++) { p[5 + i] = af[i]; } }
+    chunk.copy(p, 5 + afLen);
+    return p;
+}
+function atsSection(bytes) { var b = bytes.concat(atsCrc(bytes)); var out = bufFrom([0].concat(b)); return out; }
+// buf: one packed-audio segment -> a TS segment (null when it isn't packed audio)
+function packedToTs(buf) {
+    var id3 = atsId3(buf), o = id3.end, frames = [], rate = 0;
+    while (o + 7 <= buf.length) {
+        if (buf[o] !== 0xFF || (buf[o + 1] & 0xF0) !== 0xF0) { o++; continue; }
+        var flen = ((buf[o + 3] & 3) << 11) | (buf[o + 4] << 3) | (buf[o + 5] >> 5);
+        if (flen < 7 || o + flen > buf.length) { break; }
+        if (!rate) { rate = ATS_RATES[(buf[o + 2] >> 2) & 15] || 0; }
+        frames.push(buf.slice(o, o + flen));
+        o += flen;
+    }
+    if (!frames.length || !rate) { return null; }
+    var base = id3.pts !== null ? id3.pts : 0, out = [], cc = 0;
+    out.push(atsPacket(0, true, 0, atsSection([0x00, 0xB0, 0x0D, 0x00, 0x01, 0xC1, 0x00, 0x00, 0x00, 0x01, 0xF0, 0x00]), null));
+    out.push(atsPacket(0x1000, true, 0, atsSection([0x02, 0xB0, 0x12, 0x00, 0x01, 0xC1, 0x00, 0x00, 0xE1, 0x01, 0xF0, 0x00, 0x0F, 0xE1, 0x01, 0xF0, 0x00]), null));
+    for (var f = 0; f < frames.length; f += 4) {
+        var group = frames.slice(f, f + 4), data = Buffer.concat(group);
+        var pts = Math.round(base + f * 1024 * 90000 / rate) % 8589934592;
+        var hdr = [0, 0, 1, 0xC0, 0, 0, 0x80, 0x80, 5].concat(atsPts(pts, 0x20));
+        var len = 3 + 5 + data.length;   // (after the length field: flags, header length, PTS, data)
+        if (len <= 65535) { hdr[4] = len >> 8; hdr[5] = len & 255; }
+        var pes = Buffer.concat([bufFrom(hdr), data]), at = 0, first = true;
+        while (at < pes.length) {
+            var max = first ? 176 : 184, take = Math.min(max, pes.length - at);
+            out.push(atsPacket(0x101, first, cc++, pes.slice(at, at + take), first ? pts : null));
+            at += take; first = false;
+        }
+    }
+    return Buffer.concat(out);
+}
+
 server.listen(PORT, '127.0.0.1', function () {
     log('YouTube resolver on 127.0.0.1:' + PORT + (UNDER_TIZENBREW ? ' (TizenBrew)' : ''));
 });

@@ -64,9 +64,14 @@
         var tracks = getAudioTracks();
         _audioIdx = playingAudioIndex(tracks);
         _audioPending = false;   // (decided here: not again once it plays)
+        // (the service already put the track to play first — your pick, your languages, or a DTS /
+        // PCM track converted on the TV — #53: a switch then was refused, and the menu ticked
+        // the AC-3 track while the converted one played)
+        var c = S.ctx;
+        if (c && ((c._audioOrder && c._audioOrder.length) || (c._dts && c._dtsTrack >= 0))) { return false; }
         var pos = preferredPos(tracks);
         if (pos < 0 || tracks[pos].index === _audioIdx) { return false; }
-        setAudioTrack(tracks[pos].index);
+        if (!setAudioTrack(tracks[pos].index)) { return false; }   // (refused: the menu keeps the one playing)
         _audioIdx = tracks[pos].index;
         U.log('player', 'Audio picked before playback (Quick): ' + audioLabel(tracks[pos], pos));
         U.toast(U.t('Audio: {track}', { track: audioLabel(tracks[pos], pos) }));

@@ -1,8 +1,9 @@
-# StremioK for Samsung Tizen TVs (Tizen 3.0+)
+# StremioK for Samsung Tizen TVs (Tizen 2.4+)
 
 StremioK is a from-scratch Stremio-addon streaming client for Samsung Tizen TVs.
 It was originally built for a 2017 UN50MU6100 running Tizen 3.0
-(~Chromium 47) and is also tested on a 2021 QN55Q80AAG running Tizen 6.0. A user reports it working on Tizen 4 too.
+(~Chromium 47) and is also tested on a 2021 QN55Q80AAG running Tizen 6.0. A user reports it working on Tizen 4 too, and
+another on a [2016 TV](docs/INSTALL.md#2016-tvs-tizen-24).
 
 Tizen TVs run web apps, not Android APKs: StremioK is ES5 JavaScript, HTML and CSS for
 their old Chromium, playing video through Samsung's AVPlay API.

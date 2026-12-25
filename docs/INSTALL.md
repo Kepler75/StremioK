@@ -1,12 +1,14 @@
 # Installing StremioK
 
-StremioK runs on Samsung TVs with Tizen 3.0 or later (2017 models onward). It's tested on a
-2017 UN50MU6100 (Tizen 3.0) and a 2021 QN55Q80AAG (Tizen 6.0). Once it's installed, the
+StremioK runs on Samsung TVs with Tizen 2.4 or later (2016 models onward). It's tested on a
+2017 UN50MU6100 (Tizen 3.0) and a 2021 QN55Q80AAG (Tizen 6.0); a user runs it on a 2016 TV
+([2016 TVs](#2016-tvs-tizen-24)). Once it's installed, the
 [README's first steps](../README.md#first-steps) get you watching.
 
 - [Which way to install](#which-way-to-install)
 - [TizenBrew](#tizenbrew)
 - [Apps2Samsung (a release's `.wgt`)](#apps2samsung-a-releases-wgt)
+  - [2016 TVs (Tizen 2.4)](#2016-tvs-tizen-24)
 - [Tizen Studio (build and sideload)](#tizen-studio-build-and-sideload)
 - [Updating](#updating)
 
@@ -72,6 +74,19 @@ Each [release](https://github.com/Kepler75/StremioK/releases) has an unsigned
 2. Download `StremioK-<version>.wgt` from the latest release.
 3. In Apps2Samsung, pick your TV and choose that file as a custom `.wgt`. It signs in to
    Samsung once (for the certificate) and installs it.
+
+### 2016 TVs (Tizen 2.4)
+
+The same `.wgt` installs on a 2016 TV, through Apps2Samsung or Tizen Studio (TizenBrew there is
+untried). What's different there:
+
+- **YouTube and trailers** wait for StremioK's service, which can take up to 2 minutes to start
+  after the TV is turned on. They play YouTube's H.264 versions, their sound converted for that
+  TV's player by the service.
+- **Not there:** the DTS conversion, Nuvio plugins, protected (DRM) streams, and streams whose
+  pieces are fragmented MP4 (the TV's player refuses them).
+- **Secure sources** whose certificate that TV doesn't know play through the service, on their
+  own.
 
 ## Tizen Studio (build and sideload)
 

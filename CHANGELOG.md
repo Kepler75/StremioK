@@ -3,6 +3,20 @@
 What changed in each version of StremioK, newest first. How everything works is in the
 [user guide](docs/USER-GUIDE.md).
 
+## 2.5.0 — 2026-12-25
+New:
+- **2016 TVs (Tizen 2.4):** StremioK now installs and runs on them, from the same `.wgt`
+  (Apps2Samsung or Tizen Studio). YouTube and trailers should play there too, their sound
+  converted for that TV's player by StremioK's service. What's different on those TVs is in
+  [2016 TVs](docs/INSTALL.md#2016-tvs-tizen-24). Thanks to
+  [u/MRN-b7](https://www.reddit.com/user/MRN-b7/), who ran seven rounds of test packages on his.
+
+Fixed:
+- **A 24-bit PCM track** (#53) is now really made 16 bit: the TV reports one refusal twice, and
+  the second report made StremioK give the conversion up at once, leaving the track out.
+- **The audio menu ticks the track that plays** (#53): with a DTS track converted on the TV, it
+  ticked the AC-3 track instead.
+
 ## 2.4.31 — 2026-12-24
 New:
 - **Home Assistant** (over MQTT, the Mosquitto add-on as it comes): StremioK shows up as a device

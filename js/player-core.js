@@ -3038,6 +3038,11 @@ var PlayerParts = {};
     P.speeds = speeds; P.setSpeed = setSpeed; P.speedName = speedName; P.speed = function () { return S.speed || 1; };
 
     function reopen(message) {
+        // (the session being replaced says nothing more: its second error callback — the TV sends
+        // onerror and prepare's failure for one refusal — came while the share's ticket was
+        // asked again, before the new session's token, and took the PCM retry's refusal for
+        // the conversion's own, #53)
+        ++_playToken;
         _stall.t = -1; _stall.since = 0; _stall.bufSince = 0;
         S.ctx.resumeSec = S.isLive ? 0 : placeNow();
         if (S.ctx.yt && typeof YTPlay !== 'undefined') { S.ctx.url = YTPlay.resolverUrl(S.ctx.yt, qualityHeight(), true, S.ctx.ytLang); }
