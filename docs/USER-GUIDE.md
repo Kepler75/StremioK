@@ -412,7 +412,7 @@ addons is shown once ("also on …").
 ### How they're ordered
 
 1. **Played before:** the sources that played for this title, newest first (for a series,
-   sources like the ones used for its recent episodes).
+   sources like the ones used for its recent episodes); the first says *Last used* and when.
 2. Then, by default, by resolution: **4K**, **1440p**, **1080p**, **720p**, **SD**, **Other**;
    within each, cached sources first, better release types, HDR, your addon order. All of
    this is yours to change in Settings › Playback ›
@@ -509,6 +509,7 @@ With the progress bar, the time of day shows top right, and when it ends (*Ends 
 |-----|--------------|
 | LEFT / RIGHT | Move a marker along the progress bar, faster the longer you hold; playback jumps once you stop. The step is set in Settings › Playback › Seeking & buffering. |
 | Play / Pause / Stop / FF / REW | As labeled, even with the menu open. |
+| Hold OK | A live channel that fell behind (paused or buffering): back to live. |
 | ⏮ / ⏭ | The previous / next episode (a live channel: the previous / next one). |
 | Red | The audio tracks (a YouTube video's: its audio languages). |
 | Green | The subtitle languages. |
@@ -660,7 +661,8 @@ channels are a playlist (*Xtream · server*), with its TV guide. **A Stalker por
 portal*): its address (`http://portal.example.com/c/`) and the MAC address your provider
 registered; its channels are a playlist (*Stalker · portal*), a row
 per genre. Its own TV guide isn't read: set one with *Guide link*. Each shows its
-counts, last download and any error (a failed refresh keeps the saved copy).
+counts, last download and any error (a failed refresh keeps the saved copy); an Xtream account
+its end date and connections, with a reminder from 7 days before.
 
 - **▲ / ▼** set the order: a channel in two playlists comes from the first, and rows follow
   the order. **↻** downloads one again; all: hold OK on an IPTV channel › *↻ Reload

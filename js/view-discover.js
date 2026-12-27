@@ -546,11 +546,16 @@
             if (gen !== _dv.gen) { return; }
             _dv.loading = false;
             if (metas && metas.stale) { _dv.stale = true; }   // (the addon sent nothing: the titles from earlier)
+            if (metas && metas.hiddenTitles) { _dv.hidden = (_dv.hidden || 0) + metas.hiddenTitles; }   // (Hide titles with these words: counted in skip too)
             var fresh = (metas || []).filter(function (m) {
                 if (!m || !m.id || _dv.seen[m.id]) { return false; }
                 _dv.seen[m.id] = 1; return true;
             });
-            if (!fresh.length || !pages(cat)) { _dv.done = true; }
+            if ((!fresh.length && !(metas && metas.hiddenTitles)) || !pages(cat)) { _dv.done = true; }   // (a page all hidden: on to the next)
+            if (!fresh.length && !_dv.done && metas && metas.hiddenTitles) {   // (a page all left out by your words: the next one, as gotItems does for watched ones)
+                if (_dv.hidden >= HIDDEN_MAX) { _dv.done = true; drawGrid(); updateCount(); return; }
+                var g = _dv.gen; setTimeout(function () { if (g === _dv.gen) { loadMore(); } }, 0); return;
+            }
             if (_dv.value && !_dv.query && !_dv.items.length) { markEmpty(cat, _dv.value, !fresh.length); }   // (first page)
             gotItems(fresh);
         }, function () {

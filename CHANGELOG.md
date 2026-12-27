@@ -3,6 +3,28 @@
 What changed in each version of StremioK, newest first. How everything works is in the
 [user guide](docs/USER-GUIDE.md).
 
+## 2.5.1 — 2026-12-27
+New:
+- **An Xtream account's end:** under the playlist in *Settings › Content › IPTV*, the date its
+  provider gives and how many connections it allows. From 7 days before, a reminder once a day; a
+  playlist that can't be read because the account ended says so.
+- **A user agent per playlist:** OK on a playlist › *User agent*: Automatic, VLC, IPTV Smarters,
+  Android (okhttp), Kodi or your own, for providers that play only to apps they know. A channel
+  the playlist gives its own keeps that.
+- **Back to live:** a live channel you paused, or that was held up buffering, plays on from where
+  it stopped; hold OK to jump to what's on now.
+- **Subtitles without [sounds]:** *Settings › Playback › Subtitles › [Sounds] and speaker names ›
+  Left out* drops *[door creaks]*, *(laughs)* and *JOHN:* from subtitles for the hard of hearing.
+- **Hide titles with these words:** *Settings › Home* leaves films and series with one of your
+  words in their name out of Home rows, Discover and Search.
+- **"Last used"** on the source you played last, in a title's sources.
+
+Fixed:
+- **A file with a separate audio file, opened right after another video** (#53): it could stop
+  with *Didn't start: nothing played in 45 seconds* while its audio file was still being read the
+  first time. Thanks to [@dratato](https://github.com/dratato) for testing every round and
+  sending the logs that found it.
+
 ## 2.5.0 — 2026-12-25
 New:
 - **2016 TVs (Tizen 2.4):** StremioK now installs and runs on them, from the same `.wgt`

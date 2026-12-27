@@ -312,7 +312,10 @@ var XtVod = (function () {
     }
     function source(acc, url, name, ext, video) {
         var q = quality(name, video);
-        return { url: url, name: 'Xtream' + (q ? '\n' + q : ''), title: ('' + name).trim() + '\n' + acc.label + (ext ? ' · ' + ext.toUpperCase() : ''), _xtvod: true };
+        var st = { url: url, name: 'Xtream' + (q ? '\n' + q : ''), title: ('' + name).trim() + '\n' + acc.label + (ext ? ' · ' + ext.toUpperCase() : ''), _xtvod: true };
+        var ua = IPTV.playlistUa ? IPTV.playlistUa(acc.id).text : '', h = ua ? U.sanitizeHeaders({ ua: ua }) : null;   // (its account's User-Agent, if you picked one)
+        if (h) { st._headers = h; }
+        return st;
     }
     function movieUrl(acc, num, ext) { return acc.base + '/movie/' + enc(acc.user) + '/' + enc(acc.pass) + '/' + num + '.' + ext; }
     function episodeSource(acc, num, season, episode) {

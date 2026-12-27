@@ -1754,6 +1754,13 @@
             return !!(h.group && h.group === grp && h.addon === st._addon && h.res === info.res);
         };
     }
+    // "Last used" (an idea from Notflix): the source first in Played before, the one played last
+    // (a series: the one most like it, the episodes' files differing), with the day; else ''.
+    function lastUsed(row) {
+        if (!row || row.group !== 'played' || row.pr !== 0 || !_d) { return ''; }
+        var h = playedList(_d.id)[0];
+        return h && h.at ? U.t('Last used {when}', { when: U.dayLabel(h.at) }) : U.t('Last used');
+    }
     // A source that didn't play isn't "Played before" any more (nor its release family).
     function forgetPlayed(titleId, st, info) {
         var all = U.store.get(PLAYED_KEY, {}) || {};
@@ -2206,6 +2213,8 @@
             if (desc) { lines.push(desc); }
             if (stream._addon) { lines.push('⚙️ ' + stream._addon + (stream._also ? '   ·   ' + U.t('also on {addons}', { addons: stream._also.join(', ') }) : '')); }
             if (stream._earlier) { lines.push('🕘 ' + U.t('From earlier: you played it {when}; the addon didn’t answer in time just now, so it may no longer play', { when: U.dayLabel(stream._earlier) })); }
+            var last = lastUsed(row);
+            if (last && !stream._earlier) { lines.push('✓ ' + last); }
             if (row && row.unsuitable) { lines.push(U.t('⛔ Marked not suitable for this title  ·  hold OK to put it back')); }
             if (row && row.worded) { lines.push('🚫 ' + U.t('Has your word “{word}”  (Settings › Playback › Source ranking)', { word: row.worded })); }
             if (row && row.sized) { lines.push('📏 ' + U.t('Outside your size limits: {limit}  (Settings › Playback › Source ranking)', { limit: row.sized })); }
@@ -2227,6 +2236,7 @@
             if (U.lookName && /^(cinema|stage|glass)$/.test(U.lookName())) {
                 var tags = [], info = Stremio.streamInfo ? Stremio.streamInfo(stream) : null;
                 if (info && Stremio.formatTags) { tags = String(Stremio.formatTags(info) || '').split(' · ').filter(Boolean); }
+                if (last) { tags.splice(tags.length ? 1 : 0, 0, U.t('Last used')); }   // (after the resolution)
                 if (size) { tags.push(size); }
                 if (stream._addon) { tags.push(stream._addon); }
                 if (tags.length) {

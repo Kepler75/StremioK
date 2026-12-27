@@ -1035,18 +1035,31 @@
     // (renderSubs, every play-time report); a jump in between drops it.
     // Settings › Subtitles › Skip lines with: a line with one of your words in it (capitals or not:
     // "OPENSUBTITLES" for the subtitle site's ads, ".srt" for a file's own name) isn't shown; a
-    // subtitle with nothing else isn't either. None by default.
+    // subtitle with nothing else isn't either. None by default. And [Sounds] and speaker names ›
+    // Left out (an idea from APL TV): noSounds.
     // skipper() -> fn(text) -> the text without those lines (read once per track: not per line)
     var _skipRe = { key: null, re: null };
     function skipper() {
-        var words = getSubCfg().skip || [], key = words.join('\u0001');
-        if (!words.length) { return function (t) { return t; }; }
-        if (_skipRe.key !== key) { _skipRe = { key: key, re: new RegExp(words.map(function (w) { return w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); }).join('|'), 'i') }; }
-        var re = _skipRe.re;
+        var cfg = getSubCfg(), words = cfg.skip || [], key = words.join('\u0001'), sdh = cfg.sounds === 'off';
+        if (!words.length && !sdh) { return function (t) { return t; }; }
+        if (words.length && _skipRe.key !== key) { _skipRe = { key: key, re: new RegExp(words.map(function (w) { return w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); }).join('|'), 'i') }; }
+        var re = words.length ? _skipRe.re : null;
         return function (text) {
-            if (!re.test(text)) { return text; }
-            return ('' + text).split('\n').filter(function (l) { return !re.test(l); }).join('\n').trim();
+            text = '' + text;
+            if (re && re.test(text)) { text = text.split('\n').filter(function (l) { return !re.test(l); }).join('\n').trim(); }
+            return sdh ? noSounds(text) : text;
         };
+    }
+    // Subtitles for the hard of hearing, as plain ones: [door creaks] and (laughs) left out, and a
+    // speaker's name in capitals before a colon (JOHN:, MAN 2:, - NARRATOR:), the dialogue dash
+    // kept; a line left with nothing to read (a "♪" alone, a dash) goes.
+    var SDH_NOTE = /\[[^\]\n]{0,80}\]|\([^)\n]{0,80}\)/g;
+    var SDH_NAME = /^(\s*[-\u2013\u2014]?\s*)(?=(?:[^:\n]*?[A-Z\u00c0-\u00de\u0410-\u042f\u0401]){2})[A-Z0-9\u00c0-\u00de\u0410-\u042f\u0401][A-Z0-9\u00c0-\u00de\u0410-\u042f\u0401 .'\u2019&#-]{0,30}:(?!\d)\s*/;
+    function noSounds(text) {
+        if (!/[\[(:\u266a\u266b]/.test(text)) { return text; }
+        return text.split('\n').map(function (l) {
+            return l.replace(SDH_NOTE, ' ').replace(SDH_NAME, '$1').replace(/[ \t]{2,}/g, ' ').replace(/^(\s*[-\u2013\u2014])\s+/, '$1 ').trim();
+        }).filter(function (l) { return /[^\s\-\u2013\u2014\u266a\u266b#*.,:;!?\u2026]/.test(l); }).join('\n');
     }
     function showEmbeddedText(text, duration) {
         if (_embSub == null || _subOn || Date.now() < _embQuiet) { return; }   // (the other track's, while nudging)

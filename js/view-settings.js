@@ -338,6 +338,19 @@
             get: function () { return { homeLibrary: Stremio.getPrefs().homeLibrary ? 'on' : 'off' }; },
             set: function (cfg) { Stremio.setPref('homeLibrary', cfg.homeLibrary === 'on'); markHomeDirty(); }
         }));
+        // Titles with one of your words left out of addon catalogs (an idea from APL TV: Stremio.getCatalog)
+        var hide = Stremio.getPrefs().hideTitles || [];
+        var ht = U.el('div', 'addon-item focusable cfg-row');
+        ht.setAttribute('data-ctl', 'hidetitles');
+        ht.appendChild(U.el('div', 'a-name', U.t('Hide titles with these words:') + '  ' + (hide.length ? hide.join(', ') : U.t('None'))));
+        ht.appendChild(U.el('div', 'a-url', U.t('A film or series with one of them in its name (a whole word, capitals or not) isn’t shown in Home rows, Discover or Search   ·   OK to change')));
+        ht.__onselect = function () {
+            App.openEntry({ title: U.t('Hide titles with these words'), value: hide.join(', '), placeholder: U.t('Christmas, Anime'),
+                hint: U.t('Words separated by commas, capitals or not. Your Continue Watching and Library keep theirs. Leave it empty for none.'),
+                validate: function () { return null; },
+                onConfirm: function (v) { App.back(); Stremio.setHideTitles(v); clearCatalogCache(); markHomeDirty(); _focusChild = 'hidetitles'; renderSettings(); } });
+        };
+        wrap.appendChild(ht);
         if (typeof HubPreview !== 'undefined' && HubPreview.available()) {   // (the sideloaded app: see js/hubpreview.js)
             // one choice: the tiles' order, or none (sent at once, whatever the wait)
             wrap.appendChild(subPickRow(U.t('Home bar preview'), [['recent', U.t('Most recent first')], ['watching', U.t('As in Watching')], ['off', U.t('Off')]], 'homeBar', {
@@ -358,7 +371,7 @@
         var sfeeds = sectionRow(U.t('Search results  ›'), U.t('Order the Search rows (one per catalog that can search), and show or hide each one'), 'searchfeeds');
         sfeeds.className += ' cfg-row';
         wrap.appendChild(sfeeds);
-        var back = _focusChild === 'menuorder' ? menu : _focusChild === 'feeds' ? feeds : _focusChild === 'searchfeeds' ? sfeeds : null;
+        var back = _focusChild === 'menuorder' ? menu : _focusChild === 'feeds' ? feeds : _focusChild === 'searchfeeds' ? sfeeds : _focusChild === 'hidetitles' ? ht : null;
         _focusChild = null;
         if (back) { Focus.setScope(scr('settings'), back); } else { focusSettings(); }
     }
@@ -1757,9 +1770,21 @@
         if (st.svcCut) { parts.push(U.t('the service read {total}; the TV keeps {kept} (Largest playlist on the TV): OK on it, then Channel groups', { total: thousands(st.svcCut.total), kept: thousands(st.svcCut.kept) })); }   // (read by StremioK's service, more than the TV holds: see IPTV readNote)
         else if (st.cut) { parts.push(st.cut > 0 ? U.t('stopped short of {n}: OK on it, then Channel groups, reads only what you want', { n: thousands(st.cut) }) : U.t('stopped short: OK on it, then Channel groups, reads only what you want')); }
         if (st.uncached) { parts.push(U.t('too large to save on the TV: downloaded each launch')); }
+        var acct = accountInfo(p);
+        if (acct) { parts.push(acct); }
         var g = guideInfo(p);
         if (g) { parts.push(g); }
         return parts.join('   ·   ');
+    }
+    // An Xtream account's end and connections, as its server said (IPTV.account); ended: see playlistProblem.
+    function accountInfo(p) {
+        var a = IPTV.account ? IPTV.account(p.id) : null;
+        if (!a || IPTV.accountEnded(a)) { return ''; }
+        var ends = IPTV.accountEndsText(a), parts = [];
+        if (ends) { parts.push('⚠ ' + ends); }
+        else { parts.push(a.exp ? U.t('account until {when}', { when: U.dayLabel(a.exp) }) : U.t('account with no end date')); }
+        if (a.max) { parts.push(U.tn(a.max, '{n} connection at a time', '{n} connections at a time')); }
+        return parts.join(', ');
     }
     // Its TV guide (js/epg.js): being read, read (for how many of its channels), or why not.
     function guideInfo(p) {
@@ -1774,7 +1799,8 @@
         return U.t('TV guide: reading…');
     }
     function playlistProblem(p) {
-        var st = Stremio.iptvStatus(p.id);
+        var st = Stremio.iptvStatus(p.id), a = IPTV.account ? IPTV.account(p.id) : null;
+        if (!p.off && !st.error && IPTV.accountEnded && IPTV.accountEnded(a)) { return '⚠ ' + (a.exp ? U.t('The provider says this account ended {when}', { when: U.dayLabel(a.exp) }) : U.t('The provider says this account ended')); }
         if (p.off || !st.error) { return ''; }
         return '⚠ ' + (st.stale ? U.t('Couldn’t refresh it (showing the saved copy):') + ' ' : '') + st.error + (/^Too large/.test(st.error) ? ' — ' + U.t('see Largest playlist on the TV, below') : '');
     }
@@ -2046,6 +2072,11 @@
                     groups += st.groups || 0;
                     if (st.error) { failed++; }
                 });
+                if (IPTV.checkAccounts) {   // (Xtream accounts' end dates, asked again when 12 hours old)
+                    IPTV.checkAccounts(false).then(function () {
+                        rows.forEach(function (r) { r.info.textContent = playlistInfo(r.p); r.problem.textContent = playlistProblem(r.p); });
+                    });
+                }
                 statusEl.textContent = (failed ? '⚠ ' : '✓ ') + U.t('Loaded {channels} channels from {playlists} playlist(s) in {groups} group(s).', { channels: thousands(channels), playlists: on, groups: groups }) + (failed ? (' ' + U.t('{n} playlist(s) reported an error.', { n: failed })) : '') +
                     (on < playlists.length ? ' ' + U.t('{n} switched off.', { n: playlists.length - on }) : '');
             });
@@ -3167,6 +3198,7 @@
         wrap.appendChild(subPickRow(U.t('Second choice'), SUB_LANGS2, 'lang2'));
         wrap.appendChild(subPickRow(U.t('Second subtitle (at the top)'), SUB_LANGS, 'second'));
         wrap.appendChild(subPickRow(U.t('Only my languages'), SUB_ONLY, 'only'));
+        wrap.appendChild(subPickRow(U.t('[Sounds] and speaker names'), [['on', U.t('Shown')], ['off', U.t('Left out')]], 'sounds'));   // (subtitles for the hard of hearing as plain ones: player-subs' noSounds)
         wrap.appendChild(subPickRow(U.t('After a jump back'), [['off', U.t('As they are')], ['on', U.t('Show them for that bit')]], 'rewind'));   // (watching without: player-subs' rewindSubs)
         // lines to leave out: those with one of your words (a subtitle site's ads, a file's name…)
         var skip = Player.getSubCfg().skip || [];

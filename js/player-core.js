@@ -694,6 +694,8 @@ var PlayerParts = {};
         _prefetchedNext = false; S.playStarted = false; S.playing = false;
         _segments = null; _creditsSec = null; _creditsHandled = false; _segmentsFor = null; openingReset(); if (_jumpWait && _jumpWait.timer) { clearTimeout(_jumpWait.timer); } _jumpWait = null;
         S.buffering = false; S.pendingSeek = null; S.lastSeekAt = 0; S.settleFrom = 0; S.avCheckFrom = 0; _seekRecovering = false; _jumpUndone = null; _pausedOnce = false; _pausedSince = 0; _jumpBack = null; _asked = null; _fastPre = null;
+        _openedAt = 0;   // (#53: the last title's start time cleared — its 45 s check, still pending, gave up on this one while it read its audio file beside it)
+        lagReset();
         updateHint();
 
         if (stayBehind && S.isLive && ctx.behindOk) { S.behind = true; _onExit = null; behindLook(true); }   // (its way back is to where you are already)
@@ -850,7 +852,7 @@ var PlayerParts = {};
     }
 
     function updateHint() {
-        var base = S.isLive ? U.t('OK: Play/Pause') + (S.ctx && S.ctx.zapList && (!P.canChannels || P.canChannels()) ? '   ' + U.t('←: Channels') : '') : U.t('OK: Play/Pause   ←/→: Seek');
+        var base = S.isLive ? U.t('OK: Play/Pause') + (liveBehind() ? '   ' + U.t('Hold OK: back to live') : '') + (S.ctx && S.ctx.zapList && (!P.canChannels || P.canChannels()) ? '   ' + U.t('←: Channels') : '') : U.t('OK: Play/Pause   ←/→: Seek');
         base += '   ' + U.t('UP: Controls   DOWN: Menu   RETURN: Back');
         var h = U.byId('osd-hint');
         if (h) { h.textContent = base; }
@@ -1076,10 +1078,12 @@ var PlayerParts = {};
                 onbufferingstart: function () {
                     if (!S.active || token !== _playToken) { return; }
                     S.buffering = true; spinner(true, S.playStarted ? U.t('Buffering…') : undefined); fastPreBuffering();
+                    if (S.isLive && S.playStarted && !_lag.bufFrom) { _lag.bufFrom = Date.now(); }
                 },
                 onbufferingcomplete: function () {
                     if (!S.active || token !== _playToken) { return; }
                     S.buffering = false; spinner(false);
+                    if (_lag.bufFrom) { _lag.ms += Date.now() - _lag.bufFrom; _lag.bufFrom = 0; }
                     if (S.pendingSeek != null) { var pt = S.pendingSeek; S.pendingSeek = null; doAVSeek(pt, 0); }
                     fastPreDone();
                 },
@@ -1658,13 +1662,15 @@ var PlayerParts = {};
             if (!S.playing && userPaused()) { _openedAt = Date.now(); setTimeout(startCheck, startMs() + 500); }   // (paused before it had played a second: its time to start, again from here)
             if (_pausedSince && Date.now() - _pausedSince >= LONG_PAUSE_MS && !S.isLive && S.cur > 0) { if (fastLongPause() === 'wait') { return; } }
             _pausedSince = 0;
+            lagResume();
             try { avplay.play(); } catch (e) {}
             if ((S.speed || 1) !== 1) { applySpeed(true); }   // (the TV's player can go back to 1× after a pause)
-        } else { S.videoEl.play(); }
+        } else { lagResume(); S.videoEl.play(); }
         screenSaver(false);
         renderPause();
+        if (S.isLive) { updateHint(); }
     }
-    function pause_() { _pausedOnce = true; _pausedSince = Date.now(); jfTell('pause'); if (useAV) { try { avplay.pause(); } catch (e) {} } else { S.videoEl.pause(); } screenSaver(true); setTimeout(renderPause, 50); }
+    function pause_() { if (S.isLive && !_lag.from) { _lag.from = Date.now(); updateHint(); } _pausedOnce = true; _pausedSince = Date.now(); jfTell('pause'); if (useAV) { try { avplay.pause(); } catch (e) {} } else { S.videoEl.pause(); } screenSaver(true); setTimeout(renderPause, 50); }
 
     // The TV's screensaver stays off while a video plays and is allowed again when it's
     // paused or stopped. No-op where the Samsung appcommon API isn't available.
@@ -3055,6 +3061,27 @@ var PlayerParts = {};
         if (prep) { prep.then(go, go); } else { go(); }
     }
 
+    // ---------- back to live (hold OK on a live channel) ----------
+    // A live channel paused, or held up buffering, plays on from where it stopped: behind what's
+    // on now. _lag: about how far (ms paused or buffering since it opened; from: paused at,
+    // bufFrom: buffering since). Hold OK (P.toLive): opened again at the live edge, playing. Under
+    // LAG_MIN_MS behind, a held OK is OK (Play/Pause). Not a trailer's, YouTube's or a recording's.
+    var LAG_MIN_MS = 5000, _lag = { ms: 0, from: 0, bufFrom: 0 };
+    function lagReset() { _lag = { ms: 0, from: 0, bufFrom: 0 }; }
+    function lagResume() { if (_lag.from) { _lag.ms += Date.now() - _lag.from; _lag.from = 0; } }
+    function liveLagMs() { var now = Date.now(); return _lag.ms + (_lag.from ? now - _lag.from : 0) + (_lag.bufFrom ? now - _lag.bufFrom : 0); }
+    function liveBehind() { return !!(S.isLive && S.ctx && !S.ctx.trailer && !S.ctx.yt && (_lag.from || liveLagMs() >= LAG_MIN_MS)); }
+    function toLive() {
+        if (!S.active || S.behind || !liveBehind() || liveLagMs() < LAG_MIN_MS) { return false; }
+        U.log('player', 'Live channel: back to live (about ' + Math.round(liveLagMs() / 1000) + ' s behind)');
+        lagReset();
+        _pausedSince = 0;
+        screenSaver(false);
+        reopen(U.t('Back to live…'));
+        updateHint();
+        return true;
+    }
+
     // ---------- live TV behind the menus (Settings › Playback › Live TV) ----------
     // BACK on a live channel opened from Home: it plays on behind the menus (seen through them),
     // where you were before it. ▶ full screen again, ■ (or BACK to it) stops it, CH+ / CH− the
@@ -3202,7 +3229,7 @@ var PlayerParts = {};
     // ----- for the other parts (and js/player.js) -----
     P.isPreview = isPreview; P.init = init; P.isActive = isActive; P.inUse = inUse; P.isBehind = isBehind; P.toBehind = toBehind; P.fromBehind = fromBehind; P.behindKey = behindKey; P.showOSD = showOSD; P.hideOSD = hideOSD; P.osdHidden = osdHidden; P.renderOSD = renderOSD; P.play = play; P.playLinked = playLinked; P.replaceSource = replaceSource;
     P.updateHint = updateHint; P.startAV = startAV; P.startHTML5 = startHTML5;
-    P.handleCredits = handleCredits; P.isPaused = isPaused; P.play_ = play_; P.pause_ = pause_;
+    P.handleCredits = handleCredits; P.isPaused = isPaused; P.play_ = play_; P.pause_ = pause_; P.toLive = toLive; P.liveLagMs = liveLagMs;
     P.sponsorHighlight = sponsorHighlight;
     P.chapters = chapters; P.chapterAt = chapterAt; P.chapterLabel = chapterLabel;
     P.openingSkipped = openingSkipped; P.seekTo = seekTo; P.doAVSeek = doAVSeek; P.seekBy = seekBy; P.exit = exit; P.isNotice = isNotice;

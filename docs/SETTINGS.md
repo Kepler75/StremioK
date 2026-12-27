@@ -98,7 +98,7 @@ own folders. Not in a Kids profile.
 Your M3U playlists: *Add playlist*, *Add Xtream account* (server, username, password; OK on
 it for *Format*: **MPEG-TS** or HLS), *Add Stalker portal* (its address and MAC address), ▲ / ▼ to order
 them, ↻ to download one again, and OK on one for *Rename*, *Turn off* /
-*Turn on*, *Edit link*, *Guide link* (empty: its own), *Channel groups*, *Remove*; Xtream:
+*Turn on*, *Edit link*, *Guide link* (empty: its own), *Channel groups*, *User agent* (Automatic, VLC, IPTV Smarters, Android, Kodi or your own; a channel's own wins), *Remove*; Xtream:
 *Live TV only*, *Catch-up time*, *One stream at a time*, *Guide time*. Each says whether its guide was read. See [IPTV and radio](USER-GUIDE.md#iptv-and-radio).
 
 | Setting | Choices | What it does |
@@ -205,6 +205,7 @@ for your phone or a USB drive (`StremioK/stremiok-backup.txt`). It holds passwor
 | *Second subtitle (at the top)* | **Off**, a language | A second language at the top of the screen at the same time. |
 | *Only my languages* | **Off**, On | The subtitle menu lists only the three languages above, and tracks that don't say their language. |
 | *Skip lines with* | **none**, your words, separated by commas | A line with one of them (or part of one, any case) isn't shown. |
+| *[Sounds] and speaker names* | **Shown**, Left out | Subtitles for the hard of hearing read as plain ones: no *[door creaks]*, *(laughs)* or *JOHN:*. |
 
 Variants (*Spanish (Latin America)*, *English (UK)*…), here and in Audio: theirs first, then any.
 
@@ -364,6 +365,7 @@ them.
 | *Sports and Radio* | **Own tabs**, inside IPTV | Inside: TV, Sports, Radio. |
 | *Titles in a Home row* | **30**, 50, 100, 200, Unlimited | Per Home row. More load slower; *Unlimited*: an addon may refuse. ★ Favorites shows all. |
 | *Library under Continue Watching* | **On**, Off | Your Stremio and Nuvio Libraries. |
+| *Hide titles with these words* | **none**, your words, separated by commas | A film or series with one in its name (a whole word, any case) isn't in Home rows, Discover or Search. |
 | *Home bar preview* | **Most recent first**, As in Watching, Off | Continue Watching on the TV's home bar (Apps › StremioK › *Add to Home*): up to 8 tiles. Tizen 4 on. |
 | *Menu ›* | ⇈ ▲ ▼ ⇊, OK to show or hide | The top menu's order between Watching (first) and Settings (last), and which Home tabs show. Discover and Search always show. |
 | *Home feeds ›* | ▲ / ▼, OK to show or hide | The order of the Home rows, and which show. |

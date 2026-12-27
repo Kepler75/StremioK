@@ -583,6 +583,30 @@ var ViewParts = {};
             U.toast(one ? U.t('Channels change at once') : U.t('Changing channels: a 2-second wait, so the provider lets the last one go'), 5000);
             renderSettings();
         };
+        // User agent: the one its channels play with (for providers that play only to the apps
+        // they know): Automatic, a known app's, or your own (see IPTV.setPlaylistUa)
+        var uaNow = IPTV.playlistUa ? IPTV.playlistUa(playlist.id) : { kind: 'auto', text: '' };
+        var uaNames = { auto: U.t('Automatic'), vlc: 'VLC', smarters: 'IPTV Smarters', okhttp: 'Android (okhttp)', kodi: 'Kodi', own: U.t('Your own') };
+        var uaBtn = U.el('div', 'pill focusable modal-btn', U.t('User agent: {name}', { name: uaNames[uaNow.kind] || uaNames.auto }));
+        uaBtn.__onselect = function () {
+            closeModal();
+            var opts = ['auto', 'vlc', 'smarters', 'okhttp', 'kodi', 'own'].map(function (k) { return [k, k === 'auto' ? U.t('Automatic (default)') : k === 'own' ? U.t('Your own…') : uaNames[k]]; });
+            pickList(U.t('User agent for “{name}”', { name: label }), opts, uaNow.kind, function (v) {
+                function done(kind, own) {
+                    IPTV.setPlaylistUa(playlist.id, kind, own);
+                    var now = IPTV.playlistUa(playlist.id);
+                    U.toast(now.kind === 'auto' ? U.t('Its channels play as the playlist says') : U.t('Its channels play as {name}', { name: now.kind === 'own' ? now.text : uaNames[now.kind] }), 4000);
+                }
+                if (v !== 'own') { done(v); return; }
+                App.openEntry({
+                    title: U.t('Your own user agent'),
+                    hint: U.t('The User-Agent its channels play with (up to 300 characters), then Confirm. Empty goes back to Automatic. RETURN cancels.'),
+                    value: uaNow.kind === 'own' ? uaNow.text : '', placeholder: 'TiviMate/5.1.6 (Android 12)',
+                    validate: function (t) { t = ('' + t).trim(); return t.length > 300 ? U.t('Up to 300 characters') : null; },
+                    onConfirm: function (t) { done(('' + t).trim() ? 'own' : 'auto', t); App.back(); }
+                });
+            });
+        };
         var noVod = IPTV.liveOnly ? IPTV.liveOnly(playlist.id) : false;   // (an Xtream account: its Movies and Series, or Live TV only)
         var vod = U.el('div', 'pill focusable modal-btn', noVod ? U.t('Show its movies & series') : U.t('Live TV only'));
         vod.__onselect = function () {
@@ -661,6 +685,7 @@ var ViewParts = {};
         if (!playlist.off && typeof EPG !== 'undefined' && EPG.available && EPG.available()) { row.appendChild(guide); }
         if (!playlist.off && typeof EPG !== 'undefined' && EPG.available && EPG.available()) { row.appendChild(gTime); }
         if (!playlist.off) { row.appendChild(oneBtn); }
+        if (!playlist.off && !portal && IPTV.playlistUa) { row.appendChild(uaBtn); }
         if (!playlist.off && fmt) { row.appendChild(format); }
         if (!playlist.off && fmt) { row.appendChild(vod); }
         if (!playlist.off && fmt && IPTV.hasCatchup && IPTV.hasCatchup(playlist.id)) { row.appendChild(cuTime); }

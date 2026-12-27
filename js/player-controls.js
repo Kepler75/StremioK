@@ -1600,6 +1600,7 @@
             if (_eps && !_menuOpen) { epsKey('OK_LONG'); return true; }
             if (_cast && !_menuOpen) { castKey('OK_LONG'); return true; }
             if (_chl && !_menuOpen) { channelsKey('OK_LONG'); return true; }   // (#45: the channel list's ★)
+            if (!_menuOpen && !_barOpen && !_scrub && P.toLive && P.toLive()) { showOSD(false); return true; }   // (a live channel that fell behind: back to live)
             action = 'OK';
         }
         // Route directional/OK/BACK to the active overlay (menu > cast > bar > skip prompt: the

@@ -206,6 +206,7 @@ var Stremio = (function () {
             radioLayout: p.radioLayout === 'browser' || p.radioLayout === 'preview' ? p.radioLayout : 'rows',
             liveTabs: p.liveTabs === 'iptv' ? 'iptv' : 'own',   // Settings › Home › Sports and Radio: their own tabs, or inside IPTV (js/view-home.js catsForTab)
             hideWords: wordList(p.hideWords, 30, 40),     // Settings > Source ranking: sources with these words at the bottom
+            hideTitles: wordList(p.hideTitles, 30, 40),   // Settings › Home › Hide titles with these words: left out of addon catalogs (getCatalog)
             watchRegion: /^[A-Z]{2}$/.test(p.watchRegion || '') ? p.watchRegion : '',   // Settings > Integrations ('' = automatic)
             detailsLang: p.detailsLang === 'off' || /^[a-z]{2,3}(-[A-Z]{2})?$/.test(p.detailsLang || '') ? p.detailsLang : '' };   // ...Details language ('' = StremioK's, 'off' = the addons' own)
     }
@@ -270,6 +271,33 @@ var Stremio = (function () {
         var text = [st.name, st.title, st.description, (st.behaviorHints || {}).filename].join(' ');
         for (var i = 0; i < _wordRes.res.length; i++) { if (_wordRes.res[i].re.test(text)) { return _wordRes.res[i].w; } }
         return '';
+    }
+    // Titles to leave out of catalogs (Settings › Home, an idea from APL TV): a film or series whose
+    // name has one of your words, as a whole word, capitals or not ("Saw" leaves "Jigsaw" in).
+    function setHideTitles(text) {
+        setPref('hideTitles', wordList(('' + (text || '')).split(','), 30, 40));
+    }
+    var _titleRes = { key: null, res: [] };
+    function titleWordHit(name) {
+        var words = getPrefs().hideTitles || [];
+        if (!words.length || !name) { return ''; }
+        var key = words.join('\n');
+        if (_titleRes.key !== key) {
+            _titleRes = { key: key, res: words.map(function (w) {
+                return { w: w, re: new RegExp('(^|[^A-Za-z0-9\u00c0-\u024f\u0400-\u04ff])' + w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '([^A-Za-z0-9\u00c0-\u024f\u0400-\u04ff]|$)', 'i') };
+            }) };
+        }
+        for (var i = 0; i < _titleRes.res.length; i++) { if (_titleRes.res[i].re.test('' + name)) { return _titleRes.res[i].w; } }
+        return '';
+    }
+    // A catalog's titles without those (not live channels': IPTV has its own words); .stale kept.
+    var HIDE_TITLE_SKIP = { tv: 1, events: 1, event: 1, live: 1, livetv: 1, iptv: 1, channel: 1, radio: 1 };
+    function withoutHiddenTitles(cat, metas) {
+        if (!Array.isArray(metas) || !(getPrefs().hideTitles || []).length || HIDE_TITLE_SKIP[('' + (cat && cat.type || '')).toLowerCase()]) { return metas; }
+        var out = metas.filter(function (m) { return !(m && titleWordHit(m.name)); });
+        if (metas.stale) { out.stale = true; }
+        if (out.length < metas.length) { out.hiddenTitles = metas.length - out.length; }   // (counted in the next page's skip: Home's pageOn, Discover)
+        return out;
     }
     function setPref(key, val) {
         var p = getPrefs();
@@ -902,6 +930,9 @@ var Stremio = (function () {
     var _lastGood = U.lru(60), RETRY_EMPTY_MS = 2000;
     // cancel (optional, U.cancelToken): the screen asking was left — its download stopped.
     function getCatalog(cat, extra, cancel) {
+        return Promise.resolve(catalogOf(cat, extra, cancel)).then(function (metas) { return withoutHiddenTitles(cat, metas); });
+    }
+    function catalogOf(cat, extra, cancel) {
         if (cat.addon && cat.addon.__local) { return (cat.addon.__impl || IPTV).catalog(cat.id, extra); }
         var first = !(extra && +extra.skip > 0);
         var key = first ? catalogKey(cat) + '|' + JSON.stringify(extra || {}) : null;
@@ -2931,7 +2962,7 @@ var Stremio = (function () {
         tmdbValidate: tmdbValidate, mdblistValidate: mdblistValidate, omdbValidate: omdbValidate,
         tmdbFindTvId: tmdbFindTvId, tmdbSeasonEpisodes: tmdbSeasonEpisodes, tmdbImg: tmdbImg,
         detailsLang: detailsLang, localDetails: localDetails, localKnown: localKnown, localWanted: localWanted, localized: localized,
-        tmdbTitleExtras: tmdbTitleExtras, tmdbExtrasById: tmdbExtrasById, tmdbEpisodeCast: tmdbEpisodeCast, tmdbEpisodeTrailer: tmdbEpisodeTrailer, setHideWords: setHideWords, hideWordHit: hideWordHit, normalizeAddonUrl: normalizeManifestUrl, debridOf: debridOf, addonOrigin: addonOrigin, setAddonOrigin: setAddonOrigin, parseSetupList: parseSetupList, applySetupEntries: applySetupEntries, exportGroups: exportGroups, exportSetup: exportSetup, sizeLimitHit: sizeLimitHit, setSizeLimit: setSizeLimit, gbText: gbText, runtimeMinutes: runtimeMinutes, tmdbPeople: tmdbPeople, tmdbPerson: tmdbPerson, wikiPerson: wikiPerson, tmdbBrowse: tmdbBrowse, tmdbTitleTrailers: tmdbTitleTrailers, tmdbProviders: tmdbProviders, tmdbProvidersKept: tmdbProvidersKept, tmdbGenres: tmdbGenres, tmdbWhereToWatch: tmdbWhereToWatch, watchRegion: watchRegion, autoWatchRegion: autoWatchRegion, tmdbImdbId: tmdbImdbId, findFilm: findFilm, hasTmdb: function () { return !!tmdbKey(); },
+        tmdbTitleExtras: tmdbTitleExtras, tmdbExtrasById: tmdbExtrasById, tmdbEpisodeCast: tmdbEpisodeCast, tmdbEpisodeTrailer: tmdbEpisodeTrailer, setHideWords: setHideWords, hideWordHit: hideWordHit, setHideTitles: setHideTitles, titleWordHit: titleWordHit, normalizeAddonUrl: normalizeManifestUrl, debridOf: debridOf, addonOrigin: addonOrigin, setAddonOrigin: setAddonOrigin, parseSetupList: parseSetupList, applySetupEntries: applySetupEntries, exportGroups: exportGroups, exportSetup: exportSetup, sizeLimitHit: sizeLimitHit, setSizeLimit: setSizeLimit, gbText: gbText, runtimeMinutes: runtimeMinutes, tmdbPeople: tmdbPeople, tmdbPerson: tmdbPerson, wikiPerson: wikiPerson, tmdbBrowse: tmdbBrowse, tmdbTitleTrailers: tmdbTitleTrailers, tmdbProviders: tmdbProviders, tmdbProvidersKept: tmdbProvidersKept, tmdbGenres: tmdbGenres, tmdbWhereToWatch: tmdbWhereToWatch, watchRegion: watchRegion, autoWatchRegion: autoWatchRegion, tmdbImdbId: tmdbImdbId, findFilm: findFilm, hasTmdb: function () { return !!tmdbKey(); },
         mdblistRatings: mdblistRatings,
         omdbSeasonRatings: omdbSeasonRatings,
         loadAddons: loadAddons, listCatalogs: listCatalogs, getCatalog: getCatalog,

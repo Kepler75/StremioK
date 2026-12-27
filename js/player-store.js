@@ -103,7 +103,8 @@
             only: d.only === 'on' ? 'on' : 'off',   // the subtitle menu: only your languages (player-subs' langMenu; Off by default)
             fileColors: d.fileColors === 'on' ? 'on' : 'off',   // a file's own colors (ASS, <font color>) instead of yours (player-subs' drawCues; Off by default)
             bold: d.bold === 'on' ? 'on' : 'off',   // every line in bold (styleSpan; Off by default)
-            rewind: d.rewind === 'on' ? 'on' : 'off' };   // watching without subtitles, a jump back shows them for that bit (player-subs' rewindSubs; Off by default)
+            rewind: d.rewind === 'on' ? 'on' : 'off',   // watching without subtitles, a jump back shows them for that bit (player-subs' rewindSubs; Off by default)
+            sounds: d.sounds === 'off' ? 'off' : 'on' };   // [door creaks], (laughs) and SPEAKER: in subtitles for the hard of hearing: shown, or left out (player-subs' noSounds)
     }
     // Settings › Subtitles › Skip lines with: words (or bits, ".srt"), capitals or not; at most 20.
     function skipWords(x) {

@@ -45,6 +45,7 @@ var IPTV = (function () {
                 if (typeof p.cuTz === 'number' && p.cuTz >= -720 && p.cuTz <= 840) { o.cuTz = Math.round(p.cuTz); }   // (its catch-up time: see setCatchupTz)
                 if (typeof p.guideShift === 'number' && p.guideShift >= -720 && p.guideShift <= 720 && p.guideShift) { o.guideShift = Math.round(p.guideShift); }   // (its guide moved: see setGuideShift)
                 if (p.oneConn === true) { o.oneConn = true; }   // (a one-stream account: see setOneConn)
+                if (UA_PRESETS[p.ua]) { o.ua = p.ua; } else if (p.ua === 'own' && uaClean(p.uaOwn)) { o.ua = 'own'; o.uaOwn = uaClean(p.uaOwn); }   // (its User-Agent: see setPlaylistUa)
                 return o;
             });
     }
@@ -198,6 +199,66 @@ var IPTV = (function () {
             if (i !== -1 && !list[i].name) { list[i].name = freeName('Xtream · ' + u.host, list.filter(function (p) { return p.id !== id; })); savePlaylists(list, true); }
         }
         return id;
+    }
+
+    // ---- An Xtream account's end (an idea from AquaPlay): player_api.php's user_info, asked at
+    // most every 12 hours (and again when its playlist can't be read). Kept per playlist:
+    // { exp: its end (ms; 0 = no end date), max: connections allowed, status, at: when asked }.
+    // Shown under the playlist in Settings; a reminder once a day from 7 days before its end.
+    var ACCT_KEY = 'stremiok.iptv.acct', ACCT_NAG_KEY = 'stremiok.iptv.acctNag', ACCT_MS = 12 * 3600000, ACCT_WARN_MS = 7 * 86400000;
+    function accounts() { var a = U.store.get(ACCT_KEY, {}); return a && typeof a === 'object' && !Array.isArray(a) ? a : {}; }
+    function account(id) { var a = accounts()[id]; return a && typeof a === 'object' ? a : null; }
+    function accountOf(ui) {
+        var exp = parseInt(ui.exp_date, 10), max = parseInt(ui.max_connections, 10);
+        return { exp: exp > 0 ? exp * 1000 : 0, max: max > 0 ? max : 0, status: ('' + (ui.status || '')).slice(0, 20), at: Date.now() };
+    }
+    // Ended: the server says so (Expired), or its end date has passed.
+    function accountEnded(a) { return !!a && (/^expired$/i.test(a.status) || (a.exp > 0 && a.exp <= Date.now())); }
+    // Ending within 7 days (not yet ended): the calendar days left (0 = today, 1 = tomorrow), else -1.
+    function accountEndsIn(a) {
+        if (!a || !a.exp || accountEnded(a) || a.exp - Date.now() > ACCT_WARN_MS) { return -1; }
+        var e = U.localDate(a.exp), n = U.localDate();
+        return Math.max(0, Math.round((new Date(e.getFullYear(), e.getMonth(), e.getDate()) - new Date(n.getFullYear(), n.getMonth(), n.getDate())) / 86400000));
+    }
+    // "ends today", "ends tomorrow", "ends in 3 days (Mon 4 Jan)".
+    function accountEndsText(a) {
+        var days = accountEndsIn(a);
+        if (days < 0) { return ''; }
+        return days === 0 ? U.t('the account ends today') : days === 1 ? U.t('the account ends tomorrow') : U.tn(days, 'the account ends in {n} day ({when})', 'the account ends in {n} days ({when})', { when: U.dayLabel(a.exp) });
+    }
+    function askAccount(p) {
+        var x = xtreamParts(p.url);
+        if (!x || !x.user || !x.pass) { return Promise.resolve(null); }
+        return U.getJSON(x.base + '/player_api.php?username=' + encodeURIComponent(x.user) + '&password=' + encodeURIComponent(x.pass), 15000, 1048576).then(function (j) {
+            var ui = j && j.user_info;
+            if (!ui || typeof ui !== 'object') { return null; }
+            var all = accounts(), a = accountOf(ui);
+            all[p.id] = a;
+            U.store.set(ACCT_KEY, all);
+            return a;
+        }, function () { return null; });
+    }
+    // Every Xtream playlist that's on, asked again when its answer is older than 12 hours (force:
+    // all of them); then the reminders. Never rejects.
+    function checkAccounts(force) {
+        var all = accounts(), list = getPlaylists().filter(function (p) { return !p.off && isXtream(p.url); }), keep = {};
+        list.forEach(function (p) { if (all[p.id]) { keep[p.id] = all[p.id]; } });
+        if (Object.keys(keep).length !== Object.keys(all).length) { U.store.set(ACCT_KEY, keep); }   // (removed playlists' answers dropped)
+        var due = list.filter(function (p) { var a = keep[p.id]; return force || !a || !(Date.now() - a.at < ACCT_MS && a.at <= Date.now()); });
+        return U.settleAll(due.map(function (p) { return function () { return askAccount(p); }; }), 2).then(function () {
+            remindAccounts(list);
+        }, function () {});
+    }
+    function remindAccounts(list) {
+        var nag = U.store.get(ACCT_NAG_KEY, {}), today = U.localDate().toDateString(), changed = false;
+        if (!nag || typeof nag !== 'object') { nag = {}; }
+        list.forEach(function (p) {
+            var a = account(p.id), text = accountEndsText(a);
+            if (!text || nag[p.id] === today) { return; }
+            nag[p.id] = today; changed = true;
+            U.toast('⚠ ' + labelOf(p.id) + ': ' + text, 8000);
+        });
+        if (changed) { U.store.set(ACCT_NAG_KEY, nag); }
     }
 
     // ---- A Stalker portal: its address and the MAC address your provider registered ----
@@ -618,6 +679,35 @@ var IPTV = (function () {
         savePlaylists(list, true);
         return true;
     }
+    // A playlist's User-Agent (Settings: OK on it, User agent), for providers that play only to
+    // the apps they know: Automatic (none: each channel's own, from the playlist, else the TV's),
+    // one of UA_PRESETS, or your own ('own', uaOwn). A channel the playlist gives its own keeps it;
+    // a Stalker portal's channels keep the MAG one. uaFor: the one a channel plays with ('' none).
+    var UA_PRESETS = {
+        vlc: 'VLC/3.0.21 LibVLC/3.0.21',
+        smarters: 'IPTVSmartersPlayer',
+        okhttp: 'okhttp/4.12.0',
+        kodi: 'Kodi/21.2 (Linux; Android 12) Android/12 Sys_CPU/aarch64 App_Bitness/64 Version/21.2-(21.2.0)'
+    };
+    var UA_MAX = 300;
+    function uaClean(v) { v = ('' + (v || '')).trim(); return v.length <= UA_MAX && !/[\u0000-\u001f\u007f]/.test(v) ? v : ''; }
+    function playlistUa(id) {
+        var list = getPlaylists(), i = find(list, id);
+        return i === -1 || !list[i].ua ? { kind: 'auto', text: '' } : { kind: list[i].ua, text: list[i].ua === 'own' ? list[i].uaOwn : UA_PRESETS[list[i].ua] };
+    }
+    function setPlaylistUa(id, kind, own) {
+        var list = getPlaylists(), i = find(list, id);
+        if (i < 0) { return false; }
+        delete list[i].ua; delete list[i].uaOwn;
+        if (UA_PRESETS[kind]) { list[i].ua = kind; } else if (kind === 'own' && uaClean(own)) { list[i].ua = 'own'; list[i].uaOwn = uaClean(own); }
+        savePlaylists(list, true);
+        return true;
+    }
+    function uaFor(c) {
+        if (!c) { return ''; }
+        if (c.ua) { return c.ua; }
+        return c._playlistId ? playlistUa(c._playlistId).text || '' : '';
+    }
     function channelPlaylist(id) { var c = _cache && _cache.byId[id]; return c ? c._playlistId : ''; }
     function hasCatchup(id) { return !!_cache && _cache.channels.some(function (c) { return c._playlistId === id && !!catchupOf(c); }); }
     function two(n) { return (n < 10 ? '0' : '') + n; }
@@ -634,7 +724,7 @@ var IPTV = (function () {
         var url = catchupUrl(ch, cu, Math.floor(start), Math.ceil(stop), now);
         if (!url) { return null; }
         var st = { url: url, name: ch.name, title: 'IPTV · ' + ch.group + ' · ' + U.t('catch-up'), _vod: true, _catchup: true };
-        var hd = U.sanitizeHeaders({ ua: ch.ua, ref: ch.ref, cookie: ch.cookie });
+        var hd = U.sanitizeHeaders({ ua: uaFor(ch), ref: ch.ref, cookie: ch.cookie });
         if (hd) { st._headers = hd; }
         return st;
     }
@@ -1029,8 +1119,12 @@ var IPTV = (function () {
                     msg += U.t(' — the playlist server likely isn\'t sending an Access-Control-Allow-Origin header (CORS). Serve the .m3u with CORS enabled.');
                 }
                 st.error = msg;
+                // An Xtream account that ended: said so (its server asked again), not the error alone.
+                var ended = isXtream(playlist.url) ? askAccount(playlist).then(function (a) {
+                    if (accountEnded(a)) { st.error = a.exp ? U.t('The provider says this account ended {when}', { when: U.dayLabel(a.exp) }) : U.t('The provider says this account ended'); }
+                }, function () {}) : Promise.resolve();
                 // Fall back to this playlist's saved copy so a failed refresh doesn't wipe it.
-                return readPersist(playlist.id).then(function (prev) {
+                return ended.then(function () { return readPersist(playlist.id); }).then(function (prev) {
                     if (!(prev && prev.url === src && typeof prev.text === 'string')) { return []; }
                     st.stale = true;   // (the channels are the saved copy's)
                     return finish(prev.text, prev.at);
@@ -1083,6 +1177,7 @@ var IPTV = (function () {
             });
             _cache = build(tidy(channels));
             if (typeof EPG !== 'undefined' && EPG.start) { setTimeout(EPG.start, 0); }   // (their TV guides: see js/epg.js)
+            setTimeout(function () { checkAccounts(false); }, 20000);   // (Xtream accounts' end dates, after the start's rush)
             return _cache;
         });
         _pending = { rev: rev, p: pr };
@@ -1509,7 +1604,7 @@ var IPTV = (function () {
             st._drm = { sys: c.drm.sys || 'other', url: c.drm.url || '', h: c.drm.h || {}, b64: !!c.drm.b64, ok: drmPlayable(c.drm), shaka: drmShaka(c.drm) };
             if (c.drm.keys) { st._drm.keys = c.drm.keys; }
         }
-        var h = U.sanitizeHeaders({ ua: c.ua, ref: c.ref, cookie: c.cookie });   // (only what the player takes, checked)
+        var h = U.sanitizeHeaders({ ua: uaFor(c), ref: c.ref, cookie: c.cookie });   // (only what the player takes, checked; its playlist's User-Agent if it has none)
         if (h) { st._headers = h; }
         return [st];
     }
@@ -1553,8 +1648,8 @@ var IPTV = (function () {
         movePlaylist: movePlaylist, setPlaylistGuide: setPlaylistGuide, label: labelOf,
         macOf: macOf, stbUa: STB_UA, stalkerPortal: stalkerPortal, stalkerCheck: stalkerCheck, addStalker: addStalker, isStalker: isStalker, stalkerAll: stalkerAll, setStalkerAll: setStalkerAll, stalkerGroups: stalkerGroups, setStalkerGroups: setStalkerGroups,
         canGroup: canGroup, playlistGroups: playlistGroups, setPlaylistGroups: setStalkerGroups, liveOnly: liveOnly, setLiveOnly: setLiveOnly,
-        xtreamParts: xtreamParts, xtreamUrl: xtreamUrl, xtreamCheck: xtreamCheck, addXtream: addXtream, xtreamFormat: xtreamFormat, setXtreamFormat: setXtreamFormat,
-        catchupStream: catchupStream, cuEnd: cuEnd, setCuEnd: setCuEnd, catchupDays: catchupDays, hasCatchup: hasCatchup, catchupTz: catchupTz, setCatchupTz: setCatchupTz, guideShift: guideShift, setGuideShift: setGuideShift, channelByNumber: channelByNumber, rowOf: rowOf, oneConn: oneConn, setOneConn: setOneConn, channelPlaylist: channelPlaylist,
+        xtreamParts: xtreamParts, xtreamUrl: xtreamUrl, xtreamCheck: xtreamCheck, addXtream: addXtream, xtreamFormat: xtreamFormat, setXtreamFormat: setXtreamFormat, account: account, accountEnded: accountEnded, accountEndsIn: accountEndsIn, accountEndsText: accountEndsText, checkAccounts: checkAccounts,
+        catchupStream: catchupStream, cuEnd: cuEnd, setCuEnd: setCuEnd, catchupDays: catchupDays, hasCatchup: hasCatchup, catchupTz: catchupTz, setCatchupTz: setCatchupTz, guideShift: guideShift, setGuideShift: setGuideShift, channelByNumber: channelByNumber, rowOf: rowOf, oneConn: oneConn, setOneConn: setOneConn, channelPlaylist: channelPlaylist, playlistUa: playlistUa, setPlaylistUa: setPlaylistUa, uaFor: uaFor, UA_PRESETS: UA_PRESETS,
         isFavorite: isFavorite, setFavorite: setFavorite, favPlace: favPlace, moveFavorite: moveFavorite, liveFavMetas: liveFavMetas, hiddenLive: hiddenLive, noteRecent: noteRecent, noteMeasured: noteMeasured, tidyCfg: tidyCfg, setTidy: setTidy, HIDE_SUGGESTED: HIDE_SUGGESTED, countryOf: countryOf, plainName: plainName, refreshEvery: refreshEvery, setRefreshEvery: setRefreshEvery, readAt: readAt,
         sizeMb: sizeMb, setSizeMb: setSizeMb, maxChannels: maxChannels, SIZES: SIZES,
         owns: owns, channels: function () { return _cache ? _cache.channels : []; }, channel: function (id) { return _cache ? _cache.byId[id] || null : null; }, isEnabled: isEnabled, reset: reset, status: status,

@@ -2014,19 +2014,22 @@
     function catalogUpTo(cat, n) {
         return Stremio.getCatalog(cat).then(function (first) {
             if ((cat.addon && cat.addon.__local) || first.stale || !first.length || first.length >= n || !catalogPages(cat)) { return first; }
-            return pageOn(cat, first.slice(), n, (n === Infinity ? HOME_PAGES_ALL : HOME_PAGES) - 1);
+            return pageOn(cat, first.slice(), n, (n === Infinity ? HOME_PAGES_ALL : HOME_PAGES) - 1, first.hiddenTitles || 0);
         });
     }
-    // out (titles so far, added to) taken on to n titles, asking at most pages more pages.
-    function pageOn(cat, out, n, pages) {
+    // out (titles so far, added to) taken on to n titles, asking at most pages more pages. hidden:
+    // titles left out so far (Settings › Home › Hide titles with these words), counted in skip.
+    function pageOn(cat, out, n, pages, hidden) {
         var seen = {};
+        hidden = hidden || 0;
         out.forEach(function (m) { seen[m.id] = 1; });
         function next(k) {
             if (out.length >= n || k > pages) { return Promise.resolve(out); }
-            return Stremio.getCatalog(cat, { skip: out.length }).then(function (more) {
+            return Stremio.getCatalog(cat, { skip: out.length + hidden }).then(function (more) {
                 var added = 0;
+                hidden += more.hiddenTitles || 0;
                 more.forEach(function (m) { if (!seen[m.id]) { seen[m.id] = 1; out.push(m); added++; } });
-                return added ? next(k + 1) : out;
+                return (added || more.hiddenTitles) ? next(k + 1) : out;
             }, function () { return out; });
         }
         return next(1);
