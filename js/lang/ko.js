@@ -2425,6 +2425,7 @@ I18N.add("ko", {
     "the service read {total}; the TV keeps {kept} (Largest playlist on the TV): OK on it, then Channel groups": "서비스는 {total}개를 읽었고 TV는 {kept}개를 유지합니다 (TV의 최대 재생목록): 여기서 OK, 그다음 채널 그룹",
     "this TV’s browser can’t play it": "이 TV의 브라우저에서 재생할 수 없음",
     "this addon": "이 애드온",
+    "this episode’s season and number aren’t known": "이 에피소드의 시즌과 번호를 알 수 없습니다",
     "timed out": "시간 초과",
     "timed out after {time}": "{time} 후 시간 초과",
     "today": "오늘",

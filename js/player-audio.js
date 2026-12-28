@@ -229,6 +229,18 @@
 
     // The audio track the player is on: AVPlay reports it (a file can flag a track
     // other than the first as its default); otherwise assume the first track.
+    // The file's 24-bit PCM track made 16 bit (#53) is the one playing: the player's info line says
+    // so only then — another track picked, the service still passes the converted one along, and
+    // the line kept saying "PCM 24 bit → 16 bit" while the E-AC-3 track played.
+    P.pcmPlaying = function () {
+        var conv = P.pcmConverted ? P.pcmConverted() : -1;
+        if (conv < 0) { return false; }
+        if (!S.mi || !S.mi.audio || !P.fileTracks) { return true; }
+        var all = getAudioTracks(), own = P.fileTracks('audio', all), ix = _audioIdx !== null ? _audioIdx : playingAudioIndex(all);
+        if (!own) { return true; }
+        for (var i = 0; i < all.length; i++) { if (all[i].index === ix) { return S.mi.audio.indexOf(own[i]) === conv; } }
+        return true;
+    };
     function playingAudioIndex(tracks) {
         if (P.useAV) {
             try {

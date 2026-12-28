@@ -2432,6 +2432,7 @@
     "the service read {total}; the TV keeps {kept} (Largest playlist on the TV): OK on it, then Channel groups": "सर्विस ने {total} पढ़े; टीवी {kept} रखता है (टीवी पर सबसे बड़ी प्लेलिस्ट): इस पर OK, फिर चैनल ग्रुप",
     "this TV’s browser can’t play it": "इस TV का ब्राउज़र इसे नहीं चला सकता",
     "this addon": "यह ऐडऑन",
+    "this episode’s season and number aren’t known": "इस एपिसोड का सीज़न और नंबर पता नहीं है",
     "timed out": "समय खत्म",
     "timed out after {time}": "{time} बाद समय खत्म",
     "today": "आज",

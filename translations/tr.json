@@ -2432,6 +2432,7 @@
     "the service read {total}; the TV keeps {kept} (Largest playlist on the TV): OK on it, then Channel groups": "hizmet {total} kanal okudu; TV {kept} tanesini tutar (TV’deki en büyük liste): üzerinde OK, ardından Kanal grupları",
     "this TV’s browser can’t play it": "bu TV’nin tarayıcısı oynatamıyor",
     "this addon": "bu eklenti",
+    "this episode’s season and number aren’t known": "bu bölümün sezonu ve numarası bilinmiyor",
     "timed out": "zaman aşımı",
     "timed out after {time}": "{time} sonra zaman aşımı",
     "today": "bugün",

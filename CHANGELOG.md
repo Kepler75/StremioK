@@ -3,6 +3,20 @@
 What changed in each version of StremioK, newest first. How everything works is in the
 [user guide](docs/USER-GUIDE.md).
 
+## 2.5.2 — 2026-12-28
+Fixed:
+- **Nuvio plugins for anime from Kitsu catalogs:** they weren't asked at all. They now are, by
+  the title's IMDb id and the season and episode the Kitsu addon gives for each episode.
+- **Anime and your Stremio account:** an anime from a Kitsu catalog removed from Continue
+  Watching came back with the next sync, and its watched marks didn't reach the account.
+- **The info line after you pick another audio track** (#53): with a 24-bit PCM track made 16
+  bit, it kept saying *PCM 24 bit → 16 bit (converted on the TV)* after a switch to another track.
+  It now says so only while that track plays.
+- **Audio track in the Menu** (#53): opened just after picking another track, while the file was
+  opened again, the Menu could leave *Audio track* out.
+
+Thanks again to [@dratato](https://github.com/dratato) for testing 2.5.1 within the hour.
+
 ## 2.5.1 — 2026-12-27
 New:
 - **An Xtream account's end:** under the playlist in *Settings › Content › IPTV*, the date its

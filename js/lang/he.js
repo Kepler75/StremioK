@@ -2425,6 +2425,7 @@ I18N.add("he", {
     "the service read {total}; the TV keeps {kept} (Largest playlist on the TV): OK on it, then Channel groups": "השירות קרא {total}; הטלוויזיה שומרת {kept} (רשימת ההשמעה הגדולה ביותר בטלוויזיה): OK עליה, ואז קבוצות ערוצים",
     "this TV’s browser can’t play it": "הדפדפן של טלוויזיה זו לא יכול להפעיל אותו",
     "this addon": "התוסף הזה",
+    "this episode’s season and number aren’t known": "העונה והמספר של הפרק הזה אינם ידועים",
     "timed out": "תם הזמן",
     "timed out after {time}": "תם הזמן אחרי {time}",
     "today": "היום",

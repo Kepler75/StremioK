@@ -277,15 +277,35 @@ var Plugins = (function () {
         }
         return s;
     }
-    // The TMDB number plugins ask by: in the id (tmdb:…), the title's details, or looked up.
+    // The TMDB number plugins ask by: in the id (tmdb:…), the title's details, or looked up by its
+    // IMDb id (in the id, or for an anime catalog's title, "kitsu:…", in its details' imdb_id).
     function tmdbOf(type, id, meta) {
         var m = /^tmdb:(\d+)/.exec(id);
         if (m) { return Promise.resolve(m[1]); }
         var known = meta && (meta.moviedb_id || meta.tmdb_id || (meta.behaviorHints && meta.behaviorHints.tmdbId));
         if (known && /^\d+$/.test('' + known)) { return Promise.resolve('' + known); }
-        var imdb = /^(tt\d+)/.exec(id);
+        var imdb = /^(tt\d+)/.exec(id) || (meta && /^(tt\d+)$/.exec('' + (meta.imdb_id || '')));
         if (!imdb || typeof Stremio === 'undefined' || !Stremio.tmdbFind) { return Promise.resolve(null); }
         return Stremio.tmdbFind(imdb[1], type === 'series' ? 'tv' : 'movie').then(function (n) { return n ? '' + n : null; });
+    }
+    // The season and episode plugins ask by: [season, episode], null (a film, a show's own id), or
+    // false (an anime catalog's episode its details don't map). "tt…:3:5" and "tmdb:…:3:5" say so
+    // themselves; an anime catalog's "kitsu:48960:1" is the show's own numbering, so its details'
+    // IMDb season and episode for it (the Kitsu addon gives them: Tokyo Revengers' 4th part,
+    // episode 1, is imdbSeason 4, imdbEpisode 1), which TMDB mostly shares.
+    var ANIME_ID = /^(?:kitsu|mal|anilist|anidb):\d+/;
+    function episodeOf(kind, id, meta) {
+        if (ANIME_ID.test(id)) {
+            if (kind !== 'tv') { return null; }
+            var vids = (meta && Array.isArray(meta.videos)) ? meta.videos : [];
+            for (var i = 0; i < vids.length; i++) {
+                var v = vids[i];
+                if (v && v.id === id) { return (+v.imdbSeason >= 0 && +v.imdbEpisode > 0 && Math.floor(+v.imdbSeason) === +v.imdbSeason && Math.floor(+v.imdbEpisode) === +v.imdbEpisode) ? [+v.imdbSeason, +v.imdbEpisode] : false; }
+            }
+            return /^(?:kitsu|mal|anilist|anidb):\d+$/.test(id) ? null : false;
+        }
+        var ep = /:(\d+):(\d+)$/.exec(id);
+        return ep ? [+ep[1], +ep[2]] : null;
     }
     // A title's sources from the plugins that are on, within the time addons get (Settings ›
     // Content › Addons › Wait for addons: a slower plugin is left out, the runtime started over so
@@ -324,14 +344,18 @@ var Plugins = (function () {
         var kind = type === 'series' ? 'tv' : type === 'movie' ? 'movie' : '';
         var todo = enabledPlugins().filter(function (x) { return kind && x.p.types.indexOf(kind) !== -1; });
         if (!todo.length) { return Promise.resolve([]); }
-        var ep = /:(\d+):(\d+)$/.exec(id || '');
+        var se = episodeOf(kind, id || '', meta);
         function noted(list, notes) { list._notes = notes; return list; }
+        if (kind === 'tv' && se === false) {
+            U.log('plugins', 'No IMDb season and episode for ' + id + ' in its details: plugins not asked');
+            return Promise.resolve(noted([], todo.map(function (x) { return { plugin: x.p.name, why: U.t('this episode’s season and number aren’t known') }; })));
+        }
         return tmdbOf(type, id || '', meta).then(function (tmdb) {
             if (!tmdb) {
                 U.log('plugins', 'No TMDB number for ' + id + ' (a TMDB key is needed: Settings › Content › Integrations)');
                 return noted([], todo.map(function (x) { return { plugin: x.p.name, why: U.t('no TMDB number for this title (a TMDB key is needed: Settings › Content › Integrations)') }; }));
             }
-            var args = [tmdb, kind, ep ? +ep[1] : null, ep ? +ep[2] : null];
+            var args = [tmdb, kind, se ? se[0] : null, se ? se[1] : null];
             return YTPlay.pluginNet(lanAllowed()).then(function (net) {
                 var out = [], notes = [], over = false, state = {}, seen = {};
                 // (the same source from two plugins (the same plugin in two repositories, say):
@@ -391,7 +415,7 @@ var Plugins = (function () {
         if (!_addon) {
             _addon = { __local: true, __sources: true, __impl: { streams: streams, partial: true }, url: 'local:plugins', base: 'local:plugins',
                 manifest: { id: 'org.stremiok.plugins', name: 'Nuvio plugins', version: '1.0.0', types: ['movie', 'series'], catalogs: [],
-                    resources: [{ name: 'stream', types: ['movie', 'series'], idPrefixes: ['tt', 'tmdb:'] }] } };
+                    resources: [{ name: 'stream', types: ['movie', 'series'], idPrefixes: ['tt', 'tmdb:', 'kitsu:'] }] } };   // (kitsu: by its details' IMDb id and episode)
         }
         return _addon;
     }

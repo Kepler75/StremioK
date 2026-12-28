@@ -2432,6 +2432,7 @@
     "the service read {total}; the TV keeps {kept} (Largest playlist on the TV): OK on it, then Channel groups": "служба прочитала {total}; ТВ зберігає {kept} («Найбільший плейлист на ТВ»): OK на ньому, потім «Групи каналів»",
     "this TV’s browser can’t play it": "браузер цього ТВ не може це відтворити",
     "this addon": "це доповнення",
+    "this episode’s season and number aren’t known": "сезон і номер цієї серії невідомі",
     "timed out": "час очікування вичерпано",
     "timed out after {time}": "час очікування вичерпано через {time}",
     "today": "сьогодні",

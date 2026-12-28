@@ -353,7 +353,7 @@ var PlayerParts = {};
             t = Stremio.formatTags(S.ctx.formatInfo || (Stremio.streamInfo ? Stremio.streamInfo({ url: S.ctx.url, name: S.ctx.name }) : null), S.actual);
         }
         if ((S.speed || 1) !== 1) { t = (t ? t + '   ' : '') + speedName(S.speed); }   // (not at 1×: the speed)
-        var dl = (P.dtsLabel ? P.dtsLabel() : '') || (P.pcmLabel ? P.pcmLabel() : '');
+        var dl = (P.dtsLabel ? P.dtsLabel() : '') || (P.pcmLabel && (!P.pcmPlaying || P.pcmPlaying()) ? P.pcmLabel() : '');   // (#53: PCM's only while that track plays)
         if (dl) { t = (t ? t + '   ' : '') + dl; }   // (its DTS converted on the TV: dtsCheck)
         if (el.textContent !== t) { el.textContent = t; }
     }

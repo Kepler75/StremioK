@@ -2432,6 +2432,7 @@
     "the service read {total}; the TV keeps {kept} (Largest playlist on the TV): OK on it, then Channel groups": "el servicio leyó {total}; el televisor guarda {kept} (Lista más grande en el televisor): OK sobre ella, luego Grupos de canales",
     "this TV’s browser can’t play it": "el navegador de esta TV no puede reproducirlo",
     "this addon": "este complemento",
+    "this episode’s season and number aren’t known": "no se conocen la temporada ni el número de este episodio",
     "timed out": "se agotó el tiempo",
     "timed out after {time}": "se agotó el tiempo tras {time}",
     "today": "hoy",

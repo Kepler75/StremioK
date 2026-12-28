@@ -837,7 +837,7 @@
         // Order per spec: Subtitles, Audio Track, Select Source, Playback
         var items = [];
         items.push({ label: U.t('Subtitles'), run: function () { pushMenu(subConfigMenu()); } });
-        if (getAudioTracks().length > 1 || (P.liveSound && P.liveSound()) || (P.canDelay && P.canDelay()) || (P.dtsHidden && P.dtsHidden().length)) {   // (a live channel: its sound's choice too; one track: Audio delay; a DTS track the TV doesn't list)
+        if (getAudioTracks().length > 1 || (S.mi && S.mi.audio && S.mi.audio.length > 1) || (P.liveSound && P.liveSound()) || (P.canDelay && P.canDelay()) || (P.dtsHidden && P.dtsHidden().length)) {   // (a live channel: its sound's choice too; one track: Audio delay; a DTS track the TV doesn't list; #53: the file's own tracks, while the TV hasn't listed them yet — opened again for another track, the Menu then left it out)
             items.push({ label: U.t('Audio track'), run: function () { pushMenu(audioMenu()); } });
         }
         if (hasYtLanguages()) {   // (a YouTube video with dubs: each is a stream of its own)
@@ -1282,7 +1282,7 @@
         if (_menuOpen && _menuStack[0] && _menuStack[0].color === key) { closeMenu(); return; }
         var m = null;
         if (key === 'RED') {
-            if (getAudioTracks().length > 1 || (P.liveSound && P.liveSound()) || (P.canDelay && P.canDelay()) || (P.dtsHidden && P.dtsHidden().length)) { m = audioMenu(); }   // (one track, an MKV: its Audio delay)
+            if (getAudioTracks().length > 1 || (S.mi && S.mi.audio && S.mi.audio.length > 1) || (P.liveSound && P.liveSound()) || (P.canDelay && P.canDelay()) || (P.dtsHidden && P.dtsHidden().length)) { m = audioMenu(); }   // (one track, an MKV: its Audio delay)
             else if (hasYtLanguages()) { m = ytLanguageMenu(); }
             else { U.toast(U.t('Only one audio track'), 1800); return; }
         } else if (key === 'GREEN') {

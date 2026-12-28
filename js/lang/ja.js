@@ -2425,6 +2425,7 @@ I18N.add("ja", {
     "the service read {total}; the TV keeps {kept} (Largest playlist on the TV): OK on it, then Channel groups": "サービスは {total} 件を読み込み、TVが保持するのは {kept} 件です (TV上の最大プレイリスト): OK を押してチャンネルグループを選んでください",
     "this TV’s browser can’t play it": "このテレビのブラウザでは再生できません",
     "this addon": "このアドオン",
+    "this episode’s season and number aren’t known": "このエピソードのシーズンと話数が不明です",
     "timed out": "タイムアウト",
     "timed out after {time}": "{time} 後にタイムアウト",
     "today": "今日",

@@ -2432,6 +2432,7 @@
     "the service read {total}; the TV keeps {kept} (Largest playlist on the TV): OK on it, then Channel groups": "служба прочитала {total}; ТВ хранит {kept} (Самый большой плейлист на ТВ): OK на нём, затем «Группы каналов»",
     "this TV’s browser can’t play it": "браузер этого телевизора не может это воспроизвести",
     "this addon": "этот аддон",
+    "this episode’s season and number aren’t known": "сезон и номер этой серии неизвестны",
     "timed out": "время ожидания истекло",
     "timed out after {time}": "время ожидания истекло через {time}",
     "today": "сегодня",

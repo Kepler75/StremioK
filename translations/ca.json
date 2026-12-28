@@ -2432,6 +2432,7 @@
     "the service read {total}; the TV keeps {kept} (Largest playlist on the TV): OK on it, then Channel groups": "el servei ha llegit {total}; el televisor en conserva {kept} (Llista més gran al televisor): OK sobre seu, després Grups de canals",
     "this TV’s browser can’t play it": "el navegador d’aquest televisor no ho pot reproduir",
     "this addon": "aquest complement",
+    "this episode’s season and number aren’t known": "no se sap la temporada ni el número d’aquest episodi",
     "timed out": "ha trigat massa",
     "timed out after {time}": "ha trigat massa després de {time}",
     "today": "avui",

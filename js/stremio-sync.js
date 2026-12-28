@@ -280,9 +280,21 @@ var StremioSync = (function () {
 
     // ---------- what StremioK reads from it ----------
     function idOk(id) { return ID_OK.test('' + id); }
-    function showOf(type, id) { return type === 'series' ? ('' + id).replace(/:\d+:\d+$/, '') : '' + id; }
+    // An episode's id -> { show, se: [season, episode], abs } or null (a show's, a film's): "tt…:3:5",
+    // "tmdb:…:3:5", "mal:52991:1:3"; an anime catalog's "kitsu:48015:5" is the show and its episode,
+    // no season (abs: counted as season 1). (It was read as the show "kitsu", season 48015: an anime
+    // removed from Continue Watching here stayed in the account's and came back; marks missed too.)
+    var ANIME_EP = /^((?:kitsu|mal|anilist|anidb):\d{1,12}):(\d{1,6})$/;
+    function epOf(vid) {
+        var s = '' + vid, a = ANIME_EP.exec(s);
+        if (a) { return { show: a[1], se: [1, +a[2]], abs: true }; }
+        var p = /^(.+):(\d+):(\d+)$/.exec(s);
+        return p ? { show: p[1], se: [+p[2], +p[3]], abs: false } : null;
+    }
+    function showOf(type, id) { var e = type === 'series' ? epOf(id) : null; return e ? e.show : '' + id; }
     function item(type, id) { var it = _data.items[showOf(type, id)]; return (it && it.type === type) ? it : null; }
-    function seOf(vid) { var p = /:(\d+):(\d+)$/.exec('' + vid); return p ? [+p[1], +p[2]] : null; }
+    function seOf(vid) { var e = epOf(vid); return e ? e.se : null; }
+    function epLabel(vid) { var e = epOf(vid); return e ? 'S' + e.se[0] + 'E' + e.se[1] : ''; }   // (S1E5 for "kitsu:…:5", as its catalog numbers it)
     function further(a, b) { var x = seOf(a), y = seOf(b); return !!(x && y && (x[0] > y[0] || (x[0] === y[0] && x[1] > y[1]))); }
     // When the account has it watched (ms), 0: not watched (or not known).
     var _watchedIdx = null;
@@ -310,8 +322,7 @@ var StremioSync = (function () {
             if ((it.removed && !it.temp) || !s.timeOffset || !idOk(id)) { return; }
             var vid = it.type === 'series' ? s.video_id : id;
             if (it.type === 'series' && (!vid || !seOf(vid))) { return; }
-            var se = seOf(vid);
-            out.push({ id: vid, type: it.type, parent: id, name: nameOf(it) + (it.type === 'series' ? '  S' + se[0] + 'E' + se[1] : ''), poster: posterOf(it),
+            out.push({ id: vid, type: it.type, parent: id, name: nameOf(it) + (it.type === 'series' ? '  ' + epLabel(vid) : ''), poster: posterOf(it),
                 position: s.timeOffset > 1000 ? Math.floor(s.timeOffset / 1000) : 0, duration: Math.floor(s.duration / 1000), updated: ms(s.lastWatched) || mtime(it), _stremio: true });
         });
         return out;

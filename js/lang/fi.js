@@ -2425,6 +2425,7 @@ I18N.add("fi", {
     "the service read {total}; the TV keeps {kept} (Largest playlist on the TV): OK on it, then Channel groups": "palvelu luki {total}; televisio säilyttää {kept} (Suurin soittolista televisiossa): OK sen kohdalla ja sitten Kanavaryhmät",
     "this TV’s browser can’t play it": "tämän TV:n selain ei voi toistaa sitä",
     "this addon": "tämä lisäosa",
+    "this episode’s season and number aren’t known": "tämän jakson tuotantokautta ja numeroa ei tiedetä",
     "timed out": "aikakatkaisu",
     "timed out after {time}": "aikakatkaisu ajan {time} jälkeen",
     "today": "tänään",

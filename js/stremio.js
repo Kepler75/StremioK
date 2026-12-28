@@ -1350,13 +1350,15 @@ var Stremio = (function () {
     }
 
     // A title's details, if its page has them (a series': its show's): for StremioK's own sources.
-    function metaKept(type, id) { return _metaCache[type + ':' + (type === 'series' ? ('' + id).split(':')[0] : id)] || null; }
+    // An episode's show: "tt…:3:5" -> "tt…"; an anime catalog's "kitsu:48960:1" -> "kitsu:48960" (not "kitsu").
+    function showIdOf(id) { var a = /^(?:kitsu|mal|anilist|anidb):\d+/.exec('' + id); return a ? a[0] : ('' + id).split(':')[0]; }
+    function metaKept(type, id) { return _metaCache[type + ':' + (type === 'series' ? showIdOf(id) : id)] || null; }
     // ...asked for when it doesn't yet (a film's sources are asked for alongside its details): the
     // others' sources don't wait for this one's.
     function metaFirst(type, id) {
         var m = metaKept(type, id);
         if (m) { return Promise.resolve(m); }
-        return getMeta(type, type === 'series' ? ('' + id).split(':')[0] : id).then(null, function () { return null; });
+        return getMeta(type, type === 'series' ? showIdOf(id) : id).then(null, function () { return null; });
     }
     function isTimeout(err) { return /^(Timeout|Timed out)/.test((err && err.message) || ''); }
     // Why an addon's sources didn't come, in a few words (its link, and any token in it, left out):

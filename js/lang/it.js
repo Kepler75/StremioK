@@ -2425,6 +2425,7 @@ I18N.add("it", {
     "the service read {total}; the TV keeps {kept} (Largest playlist on the TV): OK on it, then Channel groups": "il servizio ha letto {total}; la TV ne conserva {kept} (Playlist più grande sulla TV): OK su di essa, poi Gruppi di canali",
     "this TV’s browser can’t play it": "il browser di questa TV non può riprodurlo",
     "this addon": "questo addon",
+    "this episode’s season and number aren’t known": "stagione e numero di questo episodio non sono noti",
     "timed out": "tempo scaduto",
     "timed out after {time}": "tempo scaduto dopo {time}",
     "today": "oggi",

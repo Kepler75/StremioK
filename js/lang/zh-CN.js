@@ -2425,6 +2425,7 @@ I18N.add("zh-CN", {
     "the service read {total}; the TV keeps {kept} (Largest playlist on the TV): OK on it, then Channel groups": "服务读取了 {total}；电视保留 {kept}（电视上的最大播放列表）：在其上按 OK，然后选择频道分组",
     "this TV’s browser can’t play it": "此电视的浏览器无法播放",
     "this addon": "此插件",
+    "this episode’s season and number aren’t known": "不知道这一集的季和集数",
     "timed out": "超时",
     "timed out after {time}": "{time} 后超时",
     "today": "今天",
