@@ -192,6 +192,7 @@ var Stremio = (function () {
             nextOnFail: p.nextOnFail !== false,          // Settings > Source ranking: a source that doesn't start gives way to the next
             sizeLimits: { movie: sizeLimits(p.sizeLimits, 'movie'), series: sizeLimits(p.sizeLimits, 'series') },   // Settings > Source ranking (GB; 0: none)
             posterRatings: p.posterRatings === true,   // Settings > Appearance: IMDb rating on cards
+            searchPeople: p.searchPeople !== false,   // Settings › Home › Search results: the People row (TMDB) in Search (on unless turned off): view-search's hasPeople
             homeLibrary: p.homeLibrary !== false,   // Settings › Home › Library under Continue Watching (on unless turned off): view-home's libraryRow
             updateNotices: p.updateNotices !== false,   // Settings › About › New version notices (on unless turned off): Views.checkVersion
             watchedCards: p.watchedCards === 'dim' || p.watchedCards === 'hide' ? p.watchedCards : 'show',   // Settings > Appearance: watched titles' cards ticked, dimmed too, or left out of rows

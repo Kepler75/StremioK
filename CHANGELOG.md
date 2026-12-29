@@ -3,6 +3,25 @@
 What changed in each version of StremioK, newest first. How everything works is in the
 [user guide](docs/USER-GUIDE.md).
 
+## 2.5.3 — 2026-12-29
+New:
+- **Plugins at once:** *Settings › Content › Nuvio plugins*, on 2021 and newer TVs: 2 (as
+  before), 3, 4 or 6. More finds sources sooner with many plugins on, and uses more memory.
+- **People in Search:** *Settings › Home › Search results*: Off leaves the People row out of
+  Search.
+
+Fixed:
+- **Nuvio anime plugins with any Kitsu catalog:** a plugin made for anime (AnimeUnity,
+  AnimeWorld, AnimeSaturn) now gets the title's own Kitsu id and finds the episode itself.
+  Before, a catalog whose details don't give the IMDb season and episode (Easy Catalogs) left
+  every plugin out.
+- **Nuvio plugins from repositories that call shows "series"** (like easystreams) were taken as
+  films only and never asked for an episode. They now are; a repository added before is read
+  again once by itself.
+- **Nuvio plugins each get their own time:** with many plugins on, the last ones in line were
+  left out before they'd begun. Each now gets *Wait for addons* (at least 20 s) from its start.
+- **Turning a plugin on** no longer shows up in the log as a problem.
+
 ## 2.5.2 — 2026-12-28
 Fixed:
 - **Nuvio plugins for anime from Kitsu catalogs:** they weren't asked at all. They now are, by

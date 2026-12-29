@@ -170,6 +170,7 @@ Only on 2017 and newer TVs, with the sideloaded app (2018–2020 ones: experimen
 | Setting | Choices | What it does |
 |---------|---------|--------------|
 | *Nuvio plugins* | **Off**, On | On (after a warning): your plugins look for sources on title pages. |
+| *Plugins at once* | **2**, 3, 4, 6 | 2021 and newer TVs. More is quicker, and uses more memory. |
 | *+ Add a repository* | its address | Downloads its list of plugins and their code. |
 | Each repository | *↻ Refresh*, *Remove*, each plugin On / **Off** | Gets its latest plugins, removes it, or turns one on or off. |
 
@@ -369,7 +370,7 @@ them.
 | *Home bar preview* | **Most recent first**, As in Watching, Off | Continue Watching on the TV's home bar (Apps › StremioK › *Add to Home*): up to 8 tiles. Tizen 4 on. |
 | *Menu ›* | ⇈ ▲ ▼ ⇊, OK to show or hide | The top menu's order between Watching (first) and Settings (last), and which Home tabs show. Discover and Search always show. |
 | *Home feeds ›* | ▲ / ▼, OK to show or hide | The order of the Home rows, and which show. |
-| *Search results ›* | ▲ / ▼, OK to show or hide | The same for Search's rows; a hidden one isn't asked. |
+| *Search results ›* | ▲ / ▼, OK to show or hide | Search's rows; a hidden one isn't asked. *People in Search*: **On**, Off |
 
 ## Diagnostics
 

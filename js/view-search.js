@@ -310,7 +310,7 @@
         return out;
     }
     // People search: with a TMDB key (Settings › Content › Integrations).
-    function hasPeople() { return !!(Stremio.hasTmdb && Stremio.hasTmdb() && Stremio.tmdbPeople); }
+    function hasPeople() { return !!(Stremio.hasTmdb && Stremio.hasTmdb() && Stremio.tmdbPeople) && Stremio.getPrefs().searchPeople !== false; }
     // Is this person called what was typed? Every word of it in their name, in any case,
     // with or without accents and dots ("michael j fox" = "Michael J. Fox"); one word only
     // when that's their whole name ("Zendaya"), so "Dune" isn't taken for "Dune Smith".

@@ -17,7 +17,7 @@ browser don't show it: plugins need StremioK's own service.
 
 | TVs | How plugins run |
 |---|---|
-| 2021 and newer (Tizen 6 on) | QuickJS in WebAssembly: two at a time, 20 s each |
+| 2021 and newer (Tizen 6 on) | QuickJS in WebAssembly: two at a time (*Plugins at once*: up to 6), 20 s each |
 | 2017 (Tizen 3) | QuickJS as plain JavaScript: slower, one at a time, 30 s each |
 | 2018 to 2020 (Tizen 4, 5.0, 5.5) | As 2017, marked *experimental*: untried |
 
@@ -31,8 +31,8 @@ browser don't show it: plugins need StremioK's own service.
 Plugins need a [TMDB key](SETTINGS.md#integrations) (Settings › Content › Integrations): they
 look titles up by their TMDB number.
 
-Their sources show on title pages with your addons' (*From: Nuvio plugins*), within the time
-addons get (*Wait for addons*), ranked with the rest, and placed like an addon in Settings › Playback › Source ranking (*Feed sources order*).
+Their sources show on title pages with your addons' (*From: Nuvio plugins*), each plugin
+within the time addons get (*Wait for addons*) from when it starts, ranked with the rest, and placed like an addon in Settings › Playback › Source ranking (*Feed sources order*).
 *↻ Refresh* gets a repository's latest plugins; StremioK never fetches them on its own. When
 nothing comes: [Troubleshooting](TROUBLESHOOTING.md#nuvio-plugins).
 

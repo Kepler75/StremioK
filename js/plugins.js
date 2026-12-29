@@ -42,6 +42,10 @@ var Plugins = (function () {
     }
     function experimental() { var c = chromium(); return c > TRIED_LEGACY && c < MIN_CHROMIUM; }
     function runMs() { return legacy() ? RUN_MS_LEGACY : RUN_MS; }
+    // How long one plugin may take, counted from when it starts (not from when the title's sources
+    // were asked: run two at a time, the last ones in line were left out before they'd begun):
+    // Wait for addons, at least runMs.
+    function pluginMs() { return Math.max(waitMs(), runMs()); }
     function state() {
         var s = U.store.get(KEY, null);
         if (!s || typeof s !== 'object') { s = {}; }
@@ -85,6 +89,16 @@ var Plugins = (function () {
     function str(v, max) { return typeof v === 'string' ? v.replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, max) : ''; }
     function idOf(v) { return ('' + v).replace(/[^\w.\-]/g, '_').slice(0, 64); }
 
+    // The kinds of title a plugin takes, as StremioK asks them ('movie', 'tv'): a repository says a
+    // show "tv" (Nuvio's own word) or "series" (easystreams': read as films only before 2.5.2.5, so
+    // its plugins were never asked for an episode). TYPES_V: repositories read this way.
+    var TYPES_V = 2;
+    function typesOf(x) {
+        var t = Array.isArray(x.supportedTypes) ? x.supportedTypes : ['movie', 'tv'], out = [];
+        if (t.indexOf('movie') !== -1) { out.push('movie'); }
+        if (t.indexOf('tv') !== -1 || t.indexOf('series') !== -1) { out.push('tv'); }
+        return out;
+    }
     // A repository read (its manifest, then each plugin's code): { name, plugins: [{…, code}] }.
     function readRepo(url) {
         return U.getJSON(url, 20000, MANIFEST_MAX).then(function (m) {
@@ -94,8 +108,9 @@ var Plugins = (function () {
             var seen = {};
             list = list.filter(function (x) { var k = idOf(x.id); if (seen[k]) { return false; } seen[k] = true; return true; });
             return Promise.all(list.map(function (x) {
-                var types = (Array.isArray(x.supportedTypes) ? x.supportedTypes : ['movie', 'tv']).filter(function (t) { return t === 'movie' || t === 'tv'; });
-                var p = { id: idOf(x.id), name: str(x.name, 80) || idOf(x.id), version: str(x.version, 20), file: resolve(url, x.filename), types: types, on: false, authorOff: x.enabled === false };
+                var types = typesOf(x);
+                var anime = Array.isArray(x.supportedTypes) && x.supportedTypes.indexOf('anime') !== -1;   // (it takes an anime catalog's ids itself: "kitsu:48960:1")
+                var p = { id: idOf(x.id), name: str(x.name, 80) || idOf(x.id), version: str(x.version, 20), file: resolve(url, x.filename), types: types, anime: anime, on: false, authorOff: x.enabled === false };
                 return U.getText(p.file, 20000, CODE_MAX).then(function (code) { p.code = '' + code; p.size = p.code.length; p.hash = hashOf(p.code); return p; },
                     function (e) { p.error = U.problem(e); return p; });
             })).then(function (plugins) { return { name: str(m.name, 80) || url.replace(/^https?:\/\//, '').replace(/\/manifest\.json.*$/i, ''), plugins: plugins }; });
@@ -122,11 +137,11 @@ var Plugins = (function () {
                 // dropped — downloaded again when it's turned on (setPlugin)
                 if (was && was.on) { writes.push(U.bigStore.set(CODE + rid + '.' + p.id, p.code).then(function (ok) { if (!ok) { unsaved++; } })); }   // (not kept: downloaded again when it's needed)
                 else { writes.push(U.bigStore.remove(CODE + rid + '.' + p.id)); }
-                return { id: p.id, name: p.name, version: p.version, file: p.file, types: p.types, on: !!(was && was.on), size: p.size, hash: p.hash, authorOff: !!p.authorOff };   // (authorOff: its repository marks it off, often as broken)
+                return { id: p.id, name: p.name, version: p.version, file: p.file, types: p.types, anime: !!p.anime, on: !!(was && was.on), size: p.size, hash: p.hash, authorOff: !!p.authorOff };   // (authorOff: its repository marks it off, often as broken)
             }).filter(Boolean);
             return Promise.all(writes).then(function () {
                 if (old) { old.plugins.forEach(function (p) { if (!plugins.some(function (q) { return q.id === p.id; })) { U.bigStore.remove(CODE + rid + '.' + p.id); } }); }
-                var repo = { id: rid, url: url, name: got.name, at: Date.now(), plugins: plugins };
+                var repo = { id: rid, url: url, name: got.name, at: Date.now(), plugins: plugins, tv: TYPES_V };
                 var s2 = state();
                 s2.repos = s2.repos.filter(function (r) { return r.id !== rid; });
                 s2.repos.push(repo);
@@ -161,7 +176,7 @@ var Plugins = (function () {
         reloadAddons();
         if (!hit) { return; }
         var key = CODE + repoId + '.' + pluginId;
-        if (on) { codeOf(hit).then(null, function (e) { U.log('plugins', hit.p.name + ': ' + ((e && e.message) || 'its code didn’t come')); }); }
+        if (on) { codeOf(hit, true).then(null, function (e) { U.log('plugins', hit.p.name + ': ' + ((e && e.message) || 'its code didn’t come')); }); }   // (its code downloaded now: expected, not logged)
         else { delete _fetched[key]; U.bigStore.remove(key); }
     }
     // Plugin code the TV keeps for no plugin turned on (kept by versions before 2.4.15 for every
@@ -179,13 +194,50 @@ var Plugins = (function () {
         }, function () { return 0; });
     }
     if (typeof window !== 'undefined' && window.setTimeout) { window.setTimeout(function () { tidyCode(); }, 20000); }
+    // A repository saved before 2.5.2.5: its manifest read again once (only that, not its plugins'
+    // code), for each plugin's kinds of title (a "series" one asked for episodes too) and whether
+    // it's made for anime. Not read (no answer): tried again next launch. Resolves to the number
+    // of plugins whose kinds changed.
+    function retypeOld() {
+        var old = repos().filter(function (r) { return r.tv !== TYPES_V; });
+        return old.reduce(function (chain, r) {
+            return chain.then(function (n) {
+                return U.getJSON(r.url, 20000, MANIFEST_MAX).then(function (m) {
+                    var list = m && (Array.isArray(m.scrapers) ? m.scrapers : Array.isArray(m.plugins) ? m.plugins : null);
+                    if (!list) { return n; }
+                    var by = {}, changed = 0;
+                    list.forEach(function (x) { if (x && x.id) { by[idOf(x.id)] = x; } });
+                    var s = state(), mine = s.repos.filter(function (q) { return q.id === r.id; })[0];
+                    if (!mine) { return n; }
+                    mine.plugins.forEach(function (p) {
+                        var x = by[p.id];
+                        if (!x) { return; }
+                        var t = typesOf(x);
+                        if (t.join() !== (p.types || []).join()) { p.types = t; changed++; }
+                        p.anime = Array.isArray(x.supportedTypes) && x.supportedTypes.indexOf('anime') !== -1;
+                    });
+                    mine.tv = TYPES_V;
+                    save(s);
+                    if (changed) { U.log('plugins', '“' + mine.name + '”: ' + changed + ' plugins take series too (its list read again)'); reloadAddons(); }
+                    return n + changed;
+                }, function () { return n; });
+            });
+        }, Promise.resolve(0));
+    }
+    if (typeof window !== 'undefined' && window.setTimeout) { window.setTimeout(function () { retypeOld(); }, 3000); }
 
     // ---- The Workers: AT_ONCE on a TV with the WebAssembly runtime (each runs one plugin at a
     // time: a slow plugin no longer holds up the next), one on older TVs (the plain-JavaScript
     // runtime: slower, more memory). Kept while in use; gone after IDLE_MS. One that asks to start
     // over (something was left inside its engine) is dropped once its answer is in.
     var _pool = [], _waiting = {}, _next = 1, _idle = null, _queue = [];
-    function poolSize() { return legacy() ? 1 : AT_ONCE; }
+    // How many at once (Settings › Content › Nuvio plugins › Plugins at once, 2021 and newer TVs:
+    // 2 unless picked; each runtime may take up to 64 MB, so more can make the TV close StremioK).
+    // Older TVs: one.
+    var AT_ONCE_KEY = 'stremiok.plugins.atOnce', AT_ONCE_CHOICES = [2, 3, 4, 6];
+    function atOnce() { var n = +U.store.get(AT_ONCE_KEY, 0); return AT_ONCE_CHOICES.indexOf(n) !== -1 ? n : AT_ONCE; }
+    function setAtOnce(n) { n = +n; if (AT_ONCE_CHOICES.indexOf(n) === -1) { return; } if (n === AT_ONCE) { U.store.remove(AT_ONCE_KEY); } else { U.store.set(AT_ONCE_KEY, n); } pump(); }
+    function poolSize() { return legacy() ? 1 : atOnce(); }
     function spawn() {
         var slot = { w: new Worker(workerFile()), run: 0, retire: false };
         slot.w.onmessage = function (ev) {
@@ -235,9 +287,9 @@ var Plugins = (function () {
     function start(slot, job) {
         var id = _next++;
         slot.run = id;
-        var timer = setTimeout(function () { if (_waiting[id]) { failSlot(slot, 'took too long'); pump(); } }, runMs() + 5000);   // (a runtime that stopped answering: that one started over)
+        var timer = setTimeout(function () { if (_waiting[id]) { failSlot(slot, 'took too long'); pump(); } }, pluginMs() + 5000);   // (a runtime that stopped answering: that one started over)
         _waiting[id] = { done: job.done, timer: timer, slot: slot };
-        try { slot.w.postMessage({ type: 'run', id: id, code: job.code, scraperId: job.plugin.id, args: job.args, tmdbKey: job.tmdbKey, net: job.net, timeoutMs: runMs(), maxResults: MAX_RESULTS }); }
+        try { slot.w.postMessage({ type: 'run', id: id, code: job.code, scraperId: job.plugin.id, args: job.args, tmdbKey: job.tmdbKey, net: job.net, timeoutMs: pluginMs(), maxResults: MAX_RESULTS }); }
         catch (e) { delete _waiting[id]; clearTimeout(timer); slot.run = 0; job.done({ type: 'failed', why: (e && e.message) || 'couldn’t start', logs: [] }); }
     }
     function runOne(code, plugin, args, net) {
@@ -307,9 +359,12 @@ var Plugins = (function () {
         var ep = /:(\d+):(\d+)$/.exec(id);
         return ep ? [+ep[1], +ep[2]] : null;
     }
-    // A title's sources from the plugins that are on, within the time addons get (Settings ›
-    // Content › Addons › Wait for addons: a slower plugin is left out, the runtime started over so
-    // the next title doesn't wait behind it). The list carries _notes: [{ plugin, why }] for each
+    // A plugin made for anime (its repository lists "anime" among its types; one added before
+    // 2.5.2.3, by its code naming Kitsu): it takes an anime catalog's ids itself.
+    function takesAnimeIds(p, code) { return p.anime === true || (p.anime === undefined && /kitsu/i.test(code || '')); }
+    // A title's sources from the plugins that are on, each within the time addons get, counted from
+    // when it starts (Settings › Content › Addons › Wait for addons, at least runMs: pluginMs; a
+    // slower one is left out, its runtime started over). The list carries _notes: [{ plugin, why }] for each
     // that gave nothing (failed, too slow, no TMDB number), shown on No sources found.
     function waitMs() {
         var w = typeof Stremio !== 'undefined' && Stremio.getPrefs ? (+Stremio.getPrefs().addonWait || 0) * 1000 : 0;
@@ -319,7 +374,9 @@ var Plugins = (function () {
     // lost it tidying up; #31) downloaded again from its address, used, and saved once more. Kept
     // in memory for the session too, so a TV that won't keep it doesn't download it for each title.
     var _fetched = {};
-    function codeOf(x) {
+    // quiet: downloaded as it's turned on (an off plugin's code isn't kept), not noted in the log —
+    // which lists problems; one that was on and lost it is (#31).
+    function codeOf(x, quiet) {
         var key = CODE + x.repo.id + '.' + x.p.id;
         if (_fetched[key]) { return Promise.resolve(_fetched[key]); }
         return U.bigStore.get(key).then(function (code) {
@@ -331,7 +388,8 @@ var Plugins = (function () {
                 _fetched[key] = got;
                 U.bigStore.set(key, got).then(function (ok) {
                     if (ok) { delete _fetched[key]; }
-                    U.log('plugins', x.p.name + ': its code wasn’t on the TV: downloaded it again' + (ok ? '' : ' (the TV’s database still won’t keep it: downloaded again next launch)'));
+                    if (quiet && ok) { return; }
+                    U.log('plugins', x.p.name + ': ' + (quiet ? 'the TV’s database won’t keep its code: downloaded again next launch' : 'its code wasn’t on the TV: downloaded it again' + (ok ? '' : ' (the TV’s database still won’t keep it: downloaded again next launch)')));
                 });
                 return got;
             }, function (e) { throw new Error('its code isn’t on the TV, and downloading it again failed: ' + U.problem(e)); });
@@ -344,18 +402,21 @@ var Plugins = (function () {
         var kind = type === 'series' ? 'tv' : type === 'movie' ? 'movie' : '';
         var todo = enabledPlugins().filter(function (x) { return kind && x.p.types.indexOf(kind) !== -1; });
         if (!todo.length) { return Promise.resolve([]); }
-        var se = episodeOf(kind, id || '', meta);
+        // An anime catalog's title (kitsu:…): a plugin made for anime gets its own id ("kitsu:48960:1",
+        // as Nuvio gives it), and maps it itself; the others its TMDB number and IMDb season and
+        // episode, when its details give them (the Kitsu addon's do; Easy Catalogs' don't).
+        var anime = ANIME_ID.test(id || ''), se = episodeOf(kind, id || '', meta);
         function noted(list, notes) { list._notes = notes; return list; }
-        if (kind === 'tv' && se === false) {
-            U.log('plugins', 'No IMDb season and episode for ' + id + ' in its details: plugins not asked');
-            return Promise.resolve(noted([], todo.map(function (x) { return { plugin: x.p.name, why: U.t('this episode’s season and number aren’t known') }; })));
-        }
-        return tmdbOf(type, id || '', meta).then(function (tmdb) {
+        var noSe = kind === 'tv' && se === false;
+        return (noSe ? Promise.resolve(null) : tmdbOf(type, id || '', meta)).then(function (tmdb) {
+            var whyNot = noSe ? U.t('this episode’s season and number aren’t known') : U.t('no TMDB number for this title (a TMDB key is needed: Settings › Content › Integrations)');
             if (!tmdb) {
-                U.log('plugins', 'No TMDB number for ' + id + ' (a TMDB key is needed: Settings › Content › Integrations)');
-                return noted([], todo.map(function (x) { return { plugin: x.p.name, why: U.t('no TMDB number for this title (a TMDB key is needed: Settings › Content › Integrations)') }; }));
+                U.log('plugins', noSe ? 'No IMDb season and episode for ' + id + ' in its details: only plugins made for anime asked'
+                    : 'No TMDB number for ' + id + (anime ? ': only plugins made for anime asked' : ' (a TMDB key is needed: Settings › Content › Integrations)'));
+                if (!anime) { return noted([], todo.map(function (x) { return { plugin: x.p.name, why: whyNot }; })); }
             }
-            var args = [tmdb, kind, se ? se[0] : null, se ? se[1] : null];
+            var args = tmdb ? [tmdb, kind, se ? se[0] : null, se ? se[1] : null] : null;
+            function argsFor(x, code) { return anime && takesAnimeIds(x.p, code) ? ['' + id, kind, null, null] : args; }
             return YTPlay.pluginNet(lanAllowed()).then(function (net) {
                 var out = [], notes = [], over = false, state = {}, seen = {};
                 // (the same source from two plugins (the same plugin in two repositories, say):
@@ -370,9 +431,12 @@ var Plugins = (function () {
                         if (over) { return Promise.resolve(); }
                         state[x.p.id] = 'running';
                         return codeOf(x).then(function (code) {
-                            return runOne(code, x.p, args, net);
+                            var a = argsFor(x, code);
+                            x.args = a;
+                            return a ? runOne(code, x.p, a, net) : { skip: true };
                         }).then(function (r) {
                             if (over) { return; }
+                            if (r.skip) { state[x.p.id] = 'done'; notes.push({ plugin: x.p.name, why: whyNot }); return; }
                             (r.logs || []).slice(0, 20).forEach(function (l) { U.log('plugins', x.p.name + ': ' + l); });
                             if (r.type !== 'done') { throw new Error(r.why || 'failed'); }
                             var list = (Array.isArray(r.streams) ? r.streams : []).slice(0, MAX_RESULTS).map(function (s, n) { return toSource(s, x.p, n); }).filter(Boolean);
@@ -385,24 +449,27 @@ var Plugins = (function () {
                             if (list.length && onPart) { try { onPart(out.slice()); } catch (e2) {} }
                         }).then(null, function (e) {
                             if (over) { return; }
-                            var why = '' + ((e && e.message) || e);
+                            var why = '' + ((e && e.message) || e), slow = /^took (longer than|too long)/.test(why), secs = Math.round(pluginMs() / 1000);
                             state[x.p.id] = 'failed';
-                            U.log('plugins', x.p.name + ' (' + args.slice(0, 2).join(' ') + '): ' + why);
-                            notes.push({ plugin: x.p.name, why: why });
+                            U.log('plugins', x.p.name + ' (' + (x.args || args || [id]).slice(0, 2).join(' ') + '): ' + (slow ? 'too slow, left out after ' + secs + ' s' : why));
+                            notes.push({ plugin: x.p.name, why: slow ? U.t('too slow: left out after {n} s (Wait for addons)', { n: secs }) : why });
                         });
                     };
-                }), legacy() ? 1 : AT_ONCE);
+                }), poolSize());
+                // (each plugin has its own time, from when it starts: this one only ends a run whose
+                // runtime stopped answering altogether — all of them in line, one after another, plus a margin)
+                var batchMs = pluginMs() * Math.ceil(todo.length / poolSize()) + 10000;
                 return new Promise(function (resolve) {
                     var timer = setTimeout(function () {
                         over = true;
                         var late = todo.filter(function (x) { return state[x.p.id] !== 'done' && state[x.p.id] !== 'failed'; });
                         late.forEach(function (x) {
-                            U.log('plugins', x.p.name + ' (' + args.slice(0, 2).join(' ') + '): too slow, left out after ' + Math.round(waitMs() / 1000) + ' s');
-                            notes.push({ plugin: x.p.name, why: U.t('too slow: left out after {n} s (Wait for addons)', { n: Math.round(waitMs() / 1000) }) });
+                            U.log('plugins', x.p.name + ' (' + (x.args || args || [id]).slice(0, 2).join(' ') + '): too slow, left out after ' + Math.round(batchMs / 1000) + ' s in all');
+                            notes.push({ plugin: x.p.name, why: U.t('too slow: left out after {n} s (Wait for addons)', { n: Math.round(batchMs / 1000) }) });
                         });
                         if (late.length) { fail('too slow'); }   // (the runtime started over: the next title doesn't wait behind them)
                         resolve(noted(out, notes));
-                    }, waitMs());
+                    }, batchMs);
                     all.then(function () { if (over) { return; } over = true; clearTimeout(timer); resolve(noted(out, notes)); });
                 });
             }, function () { return []; });
@@ -415,13 +482,13 @@ var Plugins = (function () {
         if (!_addon) {
             _addon = { __local: true, __sources: true, __impl: { streams: streams, partial: true }, url: 'local:plugins', base: 'local:plugins',
                 manifest: { id: 'org.stremiok.plugins', name: 'Nuvio plugins', version: '1.0.0', types: ['movie', 'series'], catalogs: [],
-                    resources: [{ name: 'stream', types: ['movie', 'series'], idPrefixes: ['tt', 'tmdb:', 'kitsu:'] }] } };   // (kitsu: by its details' IMDb id and episode)
+                    resources: [{ name: 'stream', types: ['movie', 'series'], idPrefixes: ['tt', 'tmdb:', 'kitsu:'] }] } };   // (kitsu: as its own id, or by its details' IMDb id and episode)
         }
         return _addon;
     }
     function hasSources() { return isEnabled() && enabledPlugins().length > 0; }
 
     return { supported: supported, isEnabled: isEnabled, setEnabled: setEnabled, repos: repos, addRepo: addRepo, refreshRepo: refreshRepo, removeRepo: removeRepo,
-        setPlugin: setPlugin, addressProblem: addressProblem, manifestUrl: manifestUrl, streams: streams, synthAddon: synthAddon, hasSources: hasSources,
-        toSource: toSource, tidyCode: tidyCode, workerFile: workerFile, experimental: experimental, slower: legacy, MAX_REPOS: MAX_REPOS };
+        setPlugin: setPlugin, atOnce: atOnce, setAtOnce: setAtOnce, AT_ONCE_CHOICES: AT_ONCE_CHOICES, addressProblem: addressProblem, manifestUrl: manifestUrl, streams: streams, synthAddon: synthAddon, hasSources: hasSources,
+        toSource: toSource, tidyCode: tidyCode, retypeOld: retypeOld, workerFile: workerFile, experimental: experimental, slower: legacy, MAX_REPOS: MAX_REPOS };
 })();

@@ -2955,6 +2955,19 @@
         if (!Stremio.getIntegrations().tmdb) { wrap.appendChild(U.el('div', 'hint', U.t('Plugins look titles up by their TMDB number: add a TMDB key in Settings › Content › Integrations.'))); }
         if (Plugins.experimental()) { wrap.appendChild(U.el('div', 'hint', U.t('Experimental on this TV: plugins haven’t been tried on its generation yet, and run slower here (one at a time).'))); }
         else if (Plugins.slower()) { wrap.appendChild(U.el('div', 'hint', U.t('Plugins run slower on this TV than on 2021 and newer ones (one at a time).'))); }
+        else if (Plugins.setAtOnce) {
+            // (how many run at once: more is quicker with many plugins, and takes more of the TV's memory)
+            var many = U.el('div', 'addon-item focusable cfg-row');
+            var label = function (n) { return n === 2 ? U.t('{n} (default)', { n: n }) : '' + n; };
+            many.appendChild(U.el('div', 'a-name', U.t('Plugins at once:') + '  ' + label(Plugins.atOnce())));
+            many.appendChild(U.el('div', 'a-url', U.t('More finds sources sooner with many plugins on, and uses more of the TV’s memory: if StremioK closes on its own, go back to 2')));
+            many.__onselect = function () {
+                _focusChild = 'pl:atonce';
+                pickList(U.t('Plugins at once'), Plugins.AT_ONCE_CHOICES.map(function (n) { return ['' + n, label(n)]; }), '' + Plugins.atOnce(), function (v) { Plugins.setAtOnce(+v); renderSettings(); });
+            };
+            if (_focusChild === 'pl:atonce') { focus = many; }
+            wrap.appendChild(many);
+        }
         var add = U.el('div', 'addon-item focusable cfg-row');
         add.appendChild(U.el('div', 'a-name', U.t('+ Add a repository')));
         add.appendChild(U.el('div', 'a-url', U.t('Its address (a manifest.json): its plugins are listed, each off until you turn it on')));
@@ -4293,7 +4306,17 @@
         search: { section: 'searchfeeds', title: U.t('Home  ›  Search results'), hint: U.t('▲/▼ reorder the Search rows · OK on the name shows/hides one in Search.'),
             list: function () { return Stremio.searchSourcesOrdered(); }, keyOf: function (src) { return src.key; },
             move: function (k, d) { return Stremio.moveSearchFeed(k, d); }, toggle: function (k) { Stremio.toggleSearchFeed(k); },
-            hidden: function (k) { return Stremio.isSearchFeedHidden(k); } },
+            hidden: function (k) { return Stremio.isSearchFeedHidden(k); },
+            before: function (wrap) {   // People (TMDB): not a row to move (first when the best match is called what you typed, else last), so a switch above the rows
+                if (!(Stremio.hasTmdb && Stremio.hasTmdb())) { return; }
+                var on = Stremio.getPrefs().searchPeople !== false;
+                var r = U.el('div', 'addon-item focusable cfg-row feed-extra');
+                r.setAttribute('data-fk', 'people'); r.setAttribute('data-ctl', 'extra');
+                r.appendChild(U.el('div', 'a-name', U.t('People in Search:') + '  ' + (on ? U.t('On') : U.t('Off'))));
+                r.appendChild(U.el('div', 'a-url', (on ? U.t('A People row (TMDB): first when someone is called what you typed, else last') : U.t('Search leaves people out')) + '   ·   ' + (on ? U.t('OK to turn off') : U.t('OK to turn on'))));
+                r.__onselect = function () { Stremio.setPref('searchPeople', !on); refeed('search', 'people', 'extra'); };
+                wrap.appendChild(r);
+            } },
         ranking: { section: 'ranking', title: U.t('Playback  ›  Source ranking'), off: 'off',
             hint: U.t('Sources are ordered by these, top first: ▲/▼ moves one, OK turns it off or on. Resolution at the top groups the list by resolution. Your addons are below.'),
             list: function () { return Promise.resolve(Stremio.getRanking().criteria); }, keyOf: function (c) { return c.key; },

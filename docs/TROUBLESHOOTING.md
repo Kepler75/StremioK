@@ -234,7 +234,7 @@ See [Nuvio plugins](PLUGINS.md); only a plugin's author can fix it.
 | A title shows no plugin sources | *Nuvio plugins: On*, the plugin ticked (✓, not ○), and a TMDB key (Settings › Content › Integrations): most plugins find nothing without it (Logs: *No TMDB number*). |
 | *its code isn’t on the TV, and downloading it again failed* | The TV didn't keep the plugin's code, and its address didn't answer. *↻ Refresh* the repository. |
 | Still none | *No sources found* names each plugin that failed and why (Logs too). Its site may have changed or block your region. |
-| A plugin is *too slow* | Plugins get the time addons do (*Wait for addons*); slower ones are left out. Keep only a few on, above all on 2017–2020 TVs. |
+| A plugin is *too slow* | Each gets *Wait for addons* from its start; slower ones are left out. Keep only a few on, above all on 2017–2020 TVs. |
 | A plugin's source doesn't play | Often HEVC, which 2017–2020 TVs can't play. Or hold OK › *Play through StremioK's service*. |
 | A request refused: *a link into your home network* | Settings › Content › Addons › *Local-network links from internet addons* is Blocked. |
 
