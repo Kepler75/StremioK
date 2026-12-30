@@ -82,7 +82,7 @@ var PlayerParts = {};
 
     var objEl = null;
     var _onExit = null;
-    var _ticker = null;
+    var _ticker = null, _liveTicker = null;
     var _osdTimer = null;
     var _seekRecovering = false;
     var _playToken = 0;      // invalidates callbacks from closed/replaced AVPlay attempts
@@ -1367,8 +1367,18 @@ var PlayerParts = {};
         startTicker();
     }
 
+    // (every 5 s; and a live channel's stall looked at every second too, _liveTicker: a dropped
+    // one noticed sooner)
     function startTicker() {
         if (_ticker) { clearInterval(_ticker); }
+        if (_liveTicker) { clearInterval(_liveTicker); _liveTicker = null; }
+        if (S.isLive && useAV) {
+            _liveTicker = setInterval(function () {
+                if (inBackground() || !S.isLive) { return; }
+                try { S.cur = avplay.getCurrentTime() / 1000; } catch (e) {}
+                checkStall();
+            }, 1000);
+        }
         _ticker = setInterval(function () {
             if (inBackground()) { return; }   // (saved on the way there; nothing to watch until it's back)
             if (useAV) { try { S.cur = avplay.getCurrentTime() / 1000; } catch (e) {} onProgress(); checkStall(); }
@@ -2546,6 +2556,7 @@ var PlayerParts = {};
     var LIVE_START_MS = 15000;
     function startMs() {
         var st = S.ctx && S.ctx.stream;
+        if (S.isLive && _reco.tries) { return RECO_START_MS; }   // (a reconnect's try: the next one sooner)
         if (S.isLive && !_reco.tries && S.ctx && S.ctx.liveFallbacks) { return LIVE_START_MS; }
         return (st && st._torrent && typeof Stremio !== 'undefined' && Stremio.server) ? Stremio.server().wait * 1000 : AV_START_MS;
     }
@@ -2885,19 +2896,22 @@ var PlayerParts = {};
     // the edge. A source that stalls STALL_MAX times within STALL_WINDOW_MS is given up on
     // (VOD lands back on its source list); one that never played a second gives way to the next
     // source sooner (see recoverStall). Checked from the 5 s ticker.
-    var STALL_SECS = 12, BUFFER_STALL_SECS = 30, STALL_MAX = 3, STALL_WINDOW_MS = 5 * 60 * 1000;
+    // A live channel (not a trailer's or YouTube's) sooner: LIVE_STALL_SECS frozen, LIVE_BUFFER_SECS
+    // loading (closing it and opening it again was quicker than waiting 30 s).
+    var STALL_SECS = 12, BUFFER_STALL_SECS = 30, STALL_MAX = 3, STALL_WINDOW_MS = 5 * 60 * 1000, LIVE_STALL_SECS = 6, LIVE_BUFFER_SECS = 10;
+    function stallSecs(buffering) { return liveReconnects() ? (buffering ? LIVE_BUFFER_SECS : LIVE_STALL_SECS) : (buffering ? BUFFER_STALL_SECS : STALL_SECS); }
     function checkStall() {
         if (!S.active || !S.playStarted || scrubbing()) { _stall.since = 0; _stall.bufSince = 0; return; }
         var now = Date.now();
         if (userPaused()) { _stall.bufSince = 0; _stall.t = S.cur; _stall.since = now; return; }   // (loading or not: a reload would play it, or lose it)
         if (S.buffering) {
             if (!_stall.bufSince) { _stall.bufSince = now; }
-            else if (now - _stall.bufSince > BUFFER_STALL_SECS * 1000) { recoverStall(U.t('Stream stopped loading')); }
+            else if (now - _stall.bufSince > stallSecs(true) * 1000) { recoverStall(U.t('Stream stopped loading')); }
             return;
         }
         _stall.bufSince = 0;
         if (isPaused() || S.cur !== _stall.t) { _stall.t = S.cur; _stall.since = now; checkLiveAV(now); return; }
-        if (_stall.since && now - _stall.since > STALL_SECS * 1000) { recoverStall(U.t('Playback stalled')); }
+        if (_stall.since && now - _stall.since > stallSecs(false) * 1000) { recoverStall(U.t('Playback stalled')); }
     }
 
     // ---------- a live channel without its sound or picture ----------
@@ -2975,9 +2989,13 @@ var PlayerParts = {};
     // loading, or ended by its server) is opened again at the live edge, as Settings › Playback ›
     // Live TV › Reconnect live channels says: Off (the player closes), A few times
     // (STALL_MAX within STALL_WINDOW_MS, as any stall) or Keep trying (no limit). A try that
-    // doesn't play is followed by another, each a little later (RECO_WAIT_S); BACK stops it.
-    // Not for a trailer or YouTube (a stall there reloads as a video's does).
-    var RECO_WAIT_S = [0, 5, 10, 20, 40, 60], _reco = { tries: 0, timer: null };
+    // doesn't play is followed by another, each a little later (RECO_WAIT_S); BACK stops it, OK
+    // tries at once (reconnectNow). Each try is a fresh open, as closing the channel and opening it
+    // again is: its link asked for again (IPTV.relink: a Stalker portal's, which last a short while;
+    // where a link leads now), the service's relay made again for a new link (startLive), and
+    // RECO_START_MS to start before the next. Not for a trailer or YouTube (a stall there reloads
+    // as a video's does).
+    var RECO_WAIT_S = [0, 2, 5, 10, 20, 30], RECO_START_MS = 12000, RELINK_MS = 6000, _reco = { tries: 0, timer: null };
     function liveReconnects() { return S.isLive && !!S.ctx && !S.ctx.trailer && !S.ctx.yt; }
     function recoReset() {
         if (_reco.timer) { clearTimeout(_reco.timer); }
@@ -3005,15 +3023,52 @@ var PlayerParts = {};
         var n = ++_reco.tries, wait = RECO_WAIT_S[Math.min(n - 1, RECO_WAIT_S.length - 1)] * 1000, ctx = S.ctx;
         var msg = n > 1 ? U.t('{why} — reconnecting (try {n})…', { why: why, n: n }) : U.t('{why} — reconnecting…', { why: why });
         U.log('player', 'Live channel: ' + why + ', reconnecting (try ' + n + (wait ? ', in ' + (wait / 1000) + ' s' : '') + ')');
-        if (!wait) { reopen(msg); return; }
+        msg += '   ·   ' + U.t('OK: try now');
+        _reco.msg = msg;
+        if (!wait) { liveReopen(msg); return; }
         spinner(true, msg);
         function due() {
             _reco.timer = null;
             if (!S.active || S.ctx !== ctx) { return; }
             if (inBackground()) { _reco.timer = setTimeout(due, 5000); return; }   // (back first)
-            reopen(msg);
+            liveReopen(msg);
         }
         _reco.timer = setTimeout(due, wait);
+    }
+    // OK while a live channel reconnects (a try waiting, or one not playing yet): the next try now.
+    function reconnectNow() {
+        if (!S.active || !_reco.tries || S.playing || !liveReconnects()) { return false; }
+        if (_reco.timer) { clearTimeout(_reco.timer); _reco.timer = null; }
+        U.log('player', 'Live channel: reconnecting now (OK)');
+        liveReopen(_reco.msg || U.t('Reconnecting…'));
+        return true;
+    }
+    P.reconnectNow = reconnectNow;
+    // A reconnect's try: the channel's link asked for again (RELINK_MS at most: else the one it had),
+    // then opened as it was first (a new link: through the relay again where it went that way).
+    function liveReopen(msg) {
+        var ctx = S.ctx, from = ctx && (ctx._linkOf || ctx.url);
+        if (!ctx || typeof IPTV === 'undefined' || !IPTV.relink || !from) { reopen(msg); return; }
+        ++_playToken;   // (the dropped session says nothing more meanwhile)
+        spinner(true, msg);
+        var done = false, timer = setTimeout(function () { finish(null); }, RELINK_MS);
+        function finish(url) {
+            if (done) { return; }
+            done = true; clearTimeout(timer);
+            if (S.ctx !== ctx || !S.active) { return; }
+            if (url && url !== ctx.url) {
+                U.log('player', 'Live channel: its link asked for again (' + where(url) + ')');
+                ctx._linkOf = from; ctx.url = url; ctx._relay = null; ctx._relayFor = null;
+                ++_playToken;
+                _stall.t = -1; _stall.since = 0; _stall.bufSince = 0;
+                ctx.resumeSec = 0; clearStartNote();
+                spinner(true, msg);
+                startLive(ctx);
+                return;
+            }
+            reopen(msg);
+        }
+        IPTV.relink(from).then(finish, function () { finish(null); });
     }
     // The stream opened again in place: VOD at the same position, live at the edge.
     // ---------- playback speed (the menu's Speed: this title, kept through a reload or another source) ----------
@@ -3203,6 +3258,7 @@ var PlayerParts = {};
         _playToken++;   // invalidate AVPlay/HTML5 callbacks before stop/close emits any
         recoReset();
         if (_ticker) { clearInterval(_ticker); _ticker = null; }
+        if (_liveTicker) { clearInterval(_liveTicker); _liveTicker = null; }
         if (_osdTimer) { clearTimeout(_osdTimer); _osdTimer = null; }
         hideOSD(); loneClock(false);
         closeSubs();

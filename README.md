@@ -102,8 +102,6 @@ responsibility.
 - Subtitles use an HTML overlay; gzipped (`.gz`) subtitle files aren't decoded.
 - Faster playback (2×, 4×) has no sound (the TV's player mutes it), and there's no
   HDR / frame-rate mode switching (not available to web apps on Tizen 3).
-- Text fields use the TV's keyboard, or **your phone**: a QR code opens a one-time page on your
-  home network, over plain HTTP, so use it only on a network you trust (links carry tokens).
 - "Where to watch" sources open the app on its home screen, or on the title only where an
   addon you added gives the app's own link and the app takes it.
 - YouTube depends on YouTube's undocumented behavior: its changes may need updates.

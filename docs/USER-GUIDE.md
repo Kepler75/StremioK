@@ -193,7 +193,7 @@ episode by episode; a new episode coming out takes the tick away. Settings › A
 
 ### Typing, or sending from your phone
 
-Text fields use the TV's on-screen keyboard. Where StremioK asks for a link or search words,
+Text fields use the TV's keyboard, or StremioK's ([Appearance](SETTINGS.md#appearance) › *Keyboard*). Where StremioK asks for a link or search words,
 **▣ From your phone** shows a QR code instead: scan it with a phone on the same Wi-Fi as the
 TV and type or paste into the page it opens. Search words are searched as soon as they
 arrive; a link fills the field, for you to check and Confirm. It's offered in Search

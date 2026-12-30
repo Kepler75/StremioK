@@ -255,7 +255,14 @@
             input.className = 'focusable discover-search';
             input.placeholder = '🔍  ' + (_dv.cat.__people ? U.t('Search a name') : U.t('Search'));
             input.value = _dv.query || '';
-            input.__onselect = function () { input.focus(); };
+            // OK: StremioK's keyboard (Settings › Appearance › Keyboard) over the grid, else the TV's
+            input.__onselect = function () {
+                if (typeof OSK === 'undefined' || !OSK.on()) { input.focus(); return; }
+                input.setAttribute('dir', 'auto');
+                OSK.open({ field: input, after: bar, cls: 'osk-float', onChange: typedSearch,
+                    onSubmit: function (q) { typedStop(); submitTyped(q); },
+                    onLeave: function () { typedStop(); if (_dv.typed) { _dv.typed = false; drawBar(); } } });
+            };
             var apply = function () { setQuery(input.value); };
             input.onkeydown = function (ev) {
                 if (ev.keyCode === 13 || ev.keyCode === IME_DONE) { if (ev.stopPropagation) { ev.stopPropagation(); } apply(); }
@@ -289,6 +296,34 @@
         var t = searchTarget(_dv.cat), a = t && t.cat.addon;
         return (a && a.manifest && a.manifest.name) || U.t('The addon');
     }
+    // StremioK's keyboard searches as you type (as Search does): a second after the last key,
+    // from 2 letters; the grid loads under the keys, focus stays on them, the bar as it was
+    // until the keys close (then its Clear).
+    var TYPED_MS = 1000, TYPED_MIN = 2, _typedTimer = null;
+    function typedStop() { if (_typedTimer) { clearTimeout(_typedTimer); _typedTimer = null; } }
+    function typedSearch(text) {
+        typedStop();
+        var q = ('' + (text || '')).trim();
+        if (q.length < TYPED_MIN || q === (_dv.query || '')) { return; }
+        _typedTimer = setTimeout(function () {
+            _typedTimer = null;
+            _dv.query = q; _dv.typed = true;
+            startLoad();
+            _dv.focusFirst = false;   // (on the keys still)
+        }, TYPED_MS);
+    }
+    // The keyboard's Search: its results already there (typed) only need the bar and the first title
+    function submitTyped(q) {
+        q = ('' + (q || '')).trim();
+        if (_dv.typed && q === (_dv.query || '') && !_dv.error) {
+            _dv.typed = false; drawBar();
+            var first = scr('discover').querySelector('.discover-grid .card');
+            if (first) { Focus.setScope(scr('discover'), first); } else { _dv.focusFirst = true; }
+            return;
+        }
+        _dv.typed = false;
+        setQuery(q);
+    }
     function setQuery(q) {
         q = ('' + (q || '')).trim();
         if (q === (_dv.query || '') && !_dv.error) { return; }   // (the same search again: only to retry one that failed)
@@ -314,7 +349,7 @@
     }
     // A catalog's pages for what's chosen: stopped when the choice changes or Discover is left.
     var _dvCancel = null;
-    function leaveDiscover() { if (_dvCancel) { _dvCancel.cancel(); _dvCancel = null; } }
+    function leaveDiscover() { typedStop(); if (_dvCancel) { _dvCancel.cancel(); _dvCancel = null; } }
     function startLoad() {
         leaveDiscover();
         _dvCancel = U.cancelToken ? U.cancelToken() : null;

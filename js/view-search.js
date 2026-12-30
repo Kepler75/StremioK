@@ -18,6 +18,11 @@
     var SEARCH_HIST_MAX = 5;
     var IME_DONE = 65376;   // Tizen on-screen keyboard "Done"
     var _search = null;     // { input, go, recent } of the rendered search screen
+    // StremioK's own keyboard (js/osk.js, Settings › Appearance › Keyboard) searches by itself a
+    // moment after the last key, from this many characters; what it searched is only remembered
+    // (Recent searches) once a result is gone to, as Search remembers what it's asked.
+    var TYPED_SEARCH_MS = 1000, TYPED_SEARCH_MIN = 2;
+    var _typedTimer = null, _typedQuery = '';
 
     // A link to play: http(s) only (no name:password@), else what's wrong with it.
     function linkProblem(text) {
@@ -80,8 +85,18 @@
         input.id = 'search-input';
         input.type = 'text';
         input.className = 'focusable';
+        input.setAttribute('dir', 'auto');   // (Hebrew and Arabic typed right to left)
         input.placeholder = hasPeople() ? U.t('Search movies, series & people…') : U.t('Search movies & series…');
-        input.__onselect = function () { input.focus(); };
+        // OK: StremioK's keyboard under the field when it's picked (Settings › Appearance ›
+        // Keyboard: the TV's has no Ukrainian, say, on older TVs), else the TV's
+        input.__onselect = function () {
+            if (typeof OSK === 'undefined' || !OSK.on()) { input.focus(); return; }
+            OSK.open({ field: input, after: bar, host: wrap,
+                onChange: typedSearch,
+                onSubmit: function (q) { typedSearchStop(); runSearch(q); },
+                down: function () { return results.querySelector('.card'); },
+                onLeave: function (node) { typedSearchStop(); if (results.contains(node)) { rememberTyped(); } } });
+        };
         var go = U.el('div', 'pill focusable search-go', U.t('Search'));
         go.__onselect = function () { runSearch(input.value); };
 
@@ -142,6 +157,23 @@
         Focus.setScope(s, input);
     }
 
+    // StremioK's keyboard typed: the search a moment after the last key (none for a link: it
+    // plays as soon as it's searched for).
+    function typedSearch(text) {
+        typedSearchStop();
+        var q = ('' + text).trim();
+        if (q.length < TYPED_SEARCH_MIN || /^https?:/i.test(q)) { return; }
+        _typedTimer = setTimeout(function () { _typedTimer = null; runSearch(q, true); }, TYPED_SEARCH_MS);
+    }
+    function typedSearchStop() { if (_typedTimer) { clearTimeout(_typedTimer); _typedTimer = null; } }
+    // (a result of a typed search gone to: its words remembered, as Search's are)
+    function rememberTyped() {
+        if (!_typedQuery) { return; }
+        rememberSearch(_typedQuery);
+        _typedQuery = '';
+        renderRecent(-1);
+    }
+
     // Draw the recent-searches column. focusIdx >= 0 focuses that entry (or the
     // nearest remaining one, else the field) after a removal.
     function renderRecent(focusIdx) {
@@ -190,7 +222,7 @@
     // A search's requests: stopped when another search starts or Search is left.
     var _searchCancel = null;
     // (left: what's still to come for it — a row, the next page, a link's video — changes nothing)
-    function leaveSearch() { _gen++; if (_searchCancel) { _searchCancel.cancel(); _searchCancel = null; } }
+    function leaveSearch() { typedSearchStop(); _gen++; if (_searchCancel) { _searchCancel.cancel(); _searchCancel = null; } }
     function fetchRow(def, query, skip) {
         var extra = { search: query }, cancel = _searchCancel;
         if (skip) { extra.skip = skip; }
@@ -202,13 +234,14 @@
             return all;
         });
     }
-    function runSearch(query) {
+    // typed: run by StremioK's keyboard while typing (not remembered yet, and focus stays on its keys)
+    function runSearch(query, typed) {
         query = ('' + query).trim();
         var results = U.byId('search-results');
         if (!query) { return; }
         if (isYouTubeLink(query)) { playLink(query); return; }   // (a YouTube page pasted in: opened, not searched for)
-        rememberSearch(query);
-        renderRecent(-1);
+        if (typed) { _typedQuery = query; }
+        else { _typedQuery = ''; rememberSearch(query); renderRecent(-1); }
         U.clear(results);
         results.scrollTop = 0;
         // While sources answer: a line above the rows ("Searching “fast”…  2 of 5 sources
@@ -221,7 +254,7 @@
         results.appendChild(status);
         leaveSearch();
         _searchCancel = U.cancelToken ? U.cancelToken() : null;
-        var gen = ++_gen, focused = false, found = 0, failed = 0, answered = 0, total = 0, silent = [];
+        var gen = ++_gen, focused = !!typed, found = 0, failed = 0, answered = 0, total = 0, silent = [];
         function progress() {
             if (gen !== _gen) { return; }
             statusText.textContent = U.t('Searching “{q}”…', { q: query }) + '   ' + U.tn(total, '{answered} of {n} source answered', '{answered} of {n} sources answered', { answered: answered });
@@ -367,5 +400,8 @@
     V.leaveSearch = leaveSearch;
     // Search for these words, as if typed (a person named by an addon, from a title page).
     V.playLink = playLink;   // (Home Assistant's Open: a link, with Play links on)
+    // BACK and the number keys on StremioK's keyboard: its own (false: not on it)
+    V.backInSearch = function () { return typeof OSK !== 'undefined' && OSK.back(); };
+    V.oskDigit = function (n) { return typeof OSK !== 'undefined' && OSK.digit(n); };
     V.searchFor = function (q) { var i = U.byId('search-input'); if (i) { i.value = q; } runSearch(q); };
 })(ViewParts);

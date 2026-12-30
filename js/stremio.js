@@ -192,6 +192,8 @@ var Stremio = (function () {
             nextOnFail: p.nextOnFail !== false,          // Settings > Source ranking: a source that doesn't start gives way to the next
             sizeLimits: { movie: sizeLimits(p.sizeLimits, 'movie'), series: sizeLimits(p.sizeLimits, 'series') },   // Settings > Source ranking (GB; 0: none)
             posterRatings: p.posterRatings === true,   // Settings > Appearance: IMDb rating on cards
+            keyboard: p.keyboard === 'stremiok' ? 'stremiok' : 'tv',   // Settings › Appearance › Keyboard: the TV's, or StremioK's own (js/osk.js)
+            oskLayouts: wordList(p.oskLayouts, 20, 8),   // ...Keyboard layouts: those on its language key (none: the interface language's and English)
             searchPeople: p.searchPeople !== false,   // Settings › Home › Search results: the People row (TMDB) in Search (on unless turned off): view-search's hasPeople
             homeLibrary: p.homeLibrary !== false,   // Settings › Home › Library under Continue Watching (on unless turned off): view-home's libraryRow
             updateNotices: p.updateNotices !== false,   // Settings › About › New version notices (on unless turned off): Views.checkVersion
@@ -2304,9 +2306,12 @@ var Stremio = (function () {
         return { _why: /^no answer/.test(p) ? p : 'no answer (' + p + ')' };   // ("no answer (connection refused…)" once, not twice)
     }
     function segWhy(r, has) { return r && r._why ? r._why : !r ? 'no answer' : has.length ? has.join(', ') : 'nothing'; }
+    // (v4.1: an anime by its MyAnimeList id, q.mal, the episode its number within that entry,
+    // q.malEp; a film without one: TheIntroDB finds the TheTVDB season and episode itself)
     function theIntroDb(q, durationMs) {
-        var url = 'https://api.theintrodb.org/v4/media?imdb_id=' + encodeURIComponent(q.imdb);
-        if (q.ep) { url += '&season=' + encodeURIComponent(q.ep.season) + '&episode=' + encodeURIComponent(q.ep.episode); }
+        var url = 'https://api.theintrodb.org/v4/media?' + (q.mal ? 'mal_id=' + encodeURIComponent(q.mal) : 'imdb_id=' + encodeURIComponent(q.imdb));
+        if (q.mal) { if (q.malEp) { url += '&episode=' + encodeURIComponent(q.malEp); } }
+        else if (q.ep) { url += '&season=' + encodeURIComponent(q.ep.season) + '&episode=' + encodeURIComponent(q.ep.episode); }
         if (durationMs && durationMs > 0) { url += '&duration_ms=' + Math.floor(durationMs); }
         return U.getJSON(url, 10000, 0, null, null, null, true).then(function (r) {
             if (!r) { return null; }
@@ -2402,24 +2407,42 @@ var Stremio = (function () {
         SEG_KINDS.forEach(function (k) { if (!(out[k] && out[k].length) && b[k] && b[k].length) { out[k] = b[k]; out.from[k] = (b.from || {})[k] || ''; } });
         return out;
     }
-    // An anime: AniSkip first; what it doesn't give (on a Tizen 3 TV: everything, it can't be
-    // reached), from the IMDb-based sources by the show's IMDb id, season and episode.
+    // An anime: AniSkip first; then TheIntroDB by the same MyAnimeList id and episode (no
+    // season to work out: it knows which TheTVDB season and episode that is); what they don't
+    // give (on a Tizen 3 TV AniSkip can't be reached), from the IMDb-based sources by the show's
+    // IMDb id, season and episode (TheIntroDB again only when it didn't know the MAL id).
     function animeSegments(type, a, durationMs, asked, hints) {
         return animeIds(a, hints).then(function (ids) {
+            var film = type === 'movie' || ids.movie;
             return aniSkip(ids.mal, a.ep, durationMs).then(function (got) {
                 var r = got && got._why ? null : got;   // (it gave nothing: why, in its line)
                 var has = r ? SEG_KINDS.filter(function (k) { return r[k].length; }) : [];
                 if (asked) { asked.push('AniSkip: ' + segWhy(got, has)); }
                 var out = has.length ? r : null;
-                if (!ids.imdb || has.length === SEG_KINDS.length - 1) { return out; }   // (all AniSkip has: intro, recap, credits)
-                var q = { imdb: ids.imdb, ep: (type === 'movie' || ids.movie) ? null : { season: ids.season, episode: a.ep } };
-                return segChain(q, durationMs, asked, out, 'as ' + ids.imdb + (q.ep ? ' S' + q.ep.season + 'E' + q.ep.episode : '') + ': ');
+                if (has.length === SEG_KINDS.length - 1) { return out; }   // (all AniSkip has: intro, recap, credits)
+                if (!ids.mal) { return byImdb(out, 0); }
+                return theIntroDb({ mal: ids.mal, malEp: film ? 0 : a.ep }, durationMs).then(function (got2) {
+                    var more = got2 && got2._why ? null : got2;
+                    var has2 = more ? SEG_KINDS.filter(function (k) { return more[k].length; }) : [];
+                    if (asked) { asked.push('TheIntroDB (MAL ' + ids.mal + (film ? '' : ' E' + a.ep) + '): ' + segWhy(got2, has2)); }
+                    if (more) {
+                        out = out ? { intro: out.intro, recap: out.recap, credits: out.credits, preview: out.preview, from: out.from || {} } : { intro: [], recap: [], credits: [], preview: [], from: {} };
+                        SEG_KINDS.forEach(function (k) { if (!(out[k] && out[k].length) && more[k].length) { out[k] = more[k]; out.from[k] = 'TheIntroDB'; } });
+                        if (!SEG_KINDS.some(function (k) { return out[k].length; })) { out = null; }
+                    }
+                    return byImdb(out, more ? 1 : 0);   // (it knew the MAL id: not asked again by IMDb)
+                });
             });
+            function byImdb(out, first) {
+                if (!ids.imdb) { return out; }
+                var q = { imdb: ids.imdb, ep: film ? null : { season: ids.season, episode: a.ep } };
+                return segChain(q, durationMs, asked, out, 'as ' + ids.imdb + (q.ep ? ' S' + q.ep.season + 'E' + q.ep.episode : '') + ': ', first);
+            }
         });
     }
     // TheIntroDB, then SkipDB, then IntroDB, each filling what the ones before lack (start: what
     // another source already gave, kept; note: what Diagnostics says before the first answer).
-    function segChain(q, durationMs, asked, start, note) {
+    function segChain(q, durationMs, asked, start, note, first) {
         var out = start ? { intro: start.intro, recap: start.recap, credits: start.credits, preview: start.preview, from: start.from || {} } : null;
         function from(i) {
             var missing = SEG_KINDS.filter(function (k) { return !(out && out[k] && out[k].length); });
@@ -2428,17 +2451,17 @@ var Stremio = (function () {
             return SEG_SOURCES[i][1](q, durationMs).then(function (got) {
                 var more = got && got._why ? null : got;   // (it gave nothing: why, in its line)
                 var has = more ? SEG_KINDS.filter(function (k) { return more[k].length; }) : [];
-                if (asked) { asked.push((i === 0 && note ? note : '') + name + ': ' + segWhy(got, has)); }
+                if (asked) { asked.push((i === (first || 0) && note ? note : '') + name + ': ' + segWhy(got, has)); }
                 // (TheIntroDB knowing the title, even with nothing for it: an answer; from the
                 // others, only the segments they have)
-                if (more && (i === 0 || has.length)) {
+                if (more && ((i === 0 && !first) || has.length)) {
                     out = out || { intro: [], recap: [], credits: [], preview: [], from: {} };
                     missing.forEach(function (k) { if (more[k].length) { out[k] = more[k]; out.from[k] = name; } });
                 }
                 return from(i + 1);
             });
         }
-        return from(0);
+        return from(first || 0);
     }
 
     // ---- Search ----

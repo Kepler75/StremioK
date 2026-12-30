@@ -723,7 +723,7 @@
         var p = LocalMedia.parsedOf(x.rel);
         function ask(type) {
             App.openEntry({
-                title: type === 'series' ? U.t('Search for a series') : U.t('Search for a movie'), value: p ? p.title : x.name.replace(/\.[^.]+$/, ''),
+                title: type === 'series' ? U.t('Search for a series') : U.t('Search for a movie'), words: true, value: p ? p.title : x.name.replace(/\.[^.]+$/, ''),
                 hint: type === 'series' && p && p.kind === 'series' ? U.t('“{name}”: every episode of the show follows.', { name: x.name }) : '“' + x.name + '”',
                 validate: function (v) { return v ? null : U.t('Type a name'); },
                 onConfirm: function (q) {

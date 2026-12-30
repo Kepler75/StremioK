@@ -3,6 +3,23 @@
 What changed in each version of StremioK, newest first. How everything works is in the
 [user guide](docs/USER-GUIDE.md).
 
+## 2.5.4 — 2026-12-30
+New:
+- **StremioK's own keyboard:** *Settings › Appearance › Keyboard* (the TV's stays the default):
+  keys on screen for letters the TV's keyboard lacks, in Search and Discover (both searching as
+  you type) and in settings' lists of words and names. Links, passwords and keys keep the TV's.
+- **Keyboard layouts:** English, Ukrainian, Russian, Greek, Hebrew and Arabic (right to left),
+  Korean (letters joined into syllables as you type), or English with German, Spanish, Catalan,
+  French, Italian, Portuguese, Finnish, Polish or Turkish letters. After
+  [voverloker](https://github.com/voverloker)'s keyboard (MIT).
+- **Anime skip times from TheIntroDB by MyAnimeList id:** after AniSkip, so a later season split
+  into parts gets the right episode's times.
+
+Changed:
+- **A live channel that drops reconnects sooner:** noticed after 10 s loading or 6 s frozen (30
+  and 12 before). Each try opens it afresh, its link asked for again; OK while it reconnects
+  tries at once.
+
 ## 2.5.3 — 2026-12-29
 New:
 - **Plugins at once:** *Settings › Content › Nuvio plugins*, on 2021 and newer TVs: 2 (as

@@ -768,3 +768,37 @@ body.fx-full .row-loading .row-scroller { -webkit-animation: ph-pulse 1.6s ease-
 .age-block { margin-top: 26px; }
 .age-msg { font-size: 26px; color: #fbbf24; margin-bottom: 18px; }
 .age-note { font-size: 20px; color: #a7adba; }
+
+/* StremioK's own keyboard (js/osk.js, after voverloker's; Settings › Appearance › Keyboard): a compact panel of keys under Search's field, the results
+   in view below it. Sizes in the app's 1920×1080 page pixels (Appearance's zoom scales them
+   with the page); a key and its gap are 60px across (KEY_STEP in js/osk.js). Letters are drawn
+   without a box, as on YouTube's TV keyboard; only the function keys have one. */
+.osk { display: -webkit-flex; display: flex; width: 910px; margin: -12px 0 0 0; padding: 10px 14px 4px 14px;
+       background: rgba(20, 26, 40, 0.94); border-radius: 14px; box-sizing: border-box; }
+.osk-main { width: 720px; }
+.osk-side { width: 150px; margin-left: 12px; }
+.osk-row { height: 46px; margin-bottom: 6px; white-space: nowrap; }
+.osk-key { display: inline-block; vertical-align: top; width: 54px; height: 46px; line-height: 42px; margin-right: 6px;
+           text-align: center; font-size: 26px; border-radius: 10px; background: transparent; color: #e8eaf0;
+           border: 2px solid transparent; box-sizing: border-box; overflow: hidden; }
+.osk-side .osk-key { width: 150px; margin-right: 0; }
+.osk-fn { background: #2b3350; color: #c7d2fe; font-size: 18px; text-transform: uppercase; letter-spacing: 1px; }
+.osk-erase { font-size: 26px; }
+.osk-wide { width: 414px; background: #232a3b; }
+.osk-wide.osk-fn { width: 234px; background: #2b3350; }
+.osk-space-bar { display: inline-block; width: 110px; height: 11px; vertical-align: middle;
+                 border: 3px solid currentColor; border-top: 0; border-radius: 0 0 4px 4px; opacity: 0.8; }
+.osk-key.focusable.focused { background: #818cf8; color: #0e1117; border-color: #fff; }
+/* Search's page while it's open: the field marked as typed into, the results below the panel */
+#search-input.osk-open { border-color: #818cf8; }
+.search-wrap.osk-on .search-results, .search-wrap.osk-on .search-recent { top: 312px; }
+/* (a layout with a row of its own letters: one row taller) */
+.search-wrap.osk-on.osk-tall-on .search-results, .search-wrap.osk-on.osk-tall-on .search-recent { top: 364px; }
+.osk-one { opacity: 0.5; }
+/* (a comma key on the bottom row: the space bar shorter by it) */
+.osk-wide.osk-space-short { width: 354px; }
+/* Discover's: over its grid, under the bar of pills */
+.osk.osk-float { position: absolute; top: 190px; left: 60px; z-index: 30; margin: 0; }
+/* a setting's words (the entry page): under its field, its buttons below */
+.add-wrap .osk { margin: 18px 0 0 0; }
+

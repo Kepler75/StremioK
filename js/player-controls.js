@@ -1625,7 +1625,7 @@
         var barUp = action === 'BACK' && playerCfg().back === 'osd' && !osdHidden() && !busy && !!S.ctx && !S.ctx.trailer;
         showOSD(false);
         switch (action) {
-            case 'OK': togglePlay(); return true;
+            case 'OK': if (P.reconnectNow && P.reconnectNow()) { return true; } togglePlay(); return true;   // (a live channel reconnecting: its next try now)
             case 'RIGHT': scrub(seekStep()); return true;
             case 'LEFT': if (S.isLive && canChannels()) { openChannels(); return true; } scrub(-seekStep()); return true;
             case 'UP': openBar(); return true;

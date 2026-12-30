@@ -271,8 +271,9 @@ data](PRIVACY.md); for working on the code, the [developer guide](DEVELOPER-GUID
 
 - A title opened by a MyAnimeList or Kitsu id (`mal:…`, `kitsu:…`) gets openings, endings and
   recaps from AniSkip, the times submitted for a copy closest in length to yours.
-- Whatever AniSkip doesn't give comes from TheIntroDB, SkipDB and IntroDB, asked by the show's
-  IMDb id, season and episode. Those ids come from the title's own details when its addon gives
+- Whatever AniSkip doesn't give comes from TheIntroDB by the same MyAnimeList id and episode,
+  then SkipDB and IntroDB (TheIntroDB too, if it didn't know it) by the show's IMDb id,
+  season and episode. Those ids come from the title's own details when its addon gives
   them (AIOMetadata's do), else from [ARM](https://arm.haglund.dev), which matches anime ids
   across sites.
 - A Tizen 3 TV can't reach AniSkip or ARM (both only take newer secure connections than Tizen

@@ -622,7 +622,7 @@ var ViewParts = {};
         rename.__onselect = function () {
             closeModal();
             App.openEntry({
-                title: U.t('Rename IPTV playlist'),
+                title: U.t('Rename IPTV playlist'), words: true,
                 hint: U.t('Type a name (up to 60 characters), then Confirm. Empty uses the playlist’s own name, or its server’s. RETURN cancels.'),
                 value: playlist.name || '', placeholder: label,
                 validate: function (v) { return ('' + v).trim().length > 60 ? U.t('Up to 60 characters') : null; },

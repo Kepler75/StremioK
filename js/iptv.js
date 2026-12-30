@@ -1505,11 +1505,13 @@ var IPTV = (function () {
     var HLS_TYPE = /mpegurl/i, NO_END = { page: '', hls: '' }, _zapAt = 0;
     function isYouTube(u) { return /^https?:\/\/(?:[^\/]+\.)?youtube\.com(?::\d+)?(?:\/|$)/i.test(u) || /^https?:\/\/youtu\.be(?::\d+)?(?:\/|$)/i.test(u); }
     function zapping() { _zapAt = Date.now(); }
-    function linkEnd(url) {
+    // fresh: asked again (a reconnect's: relink), not the one kept, while the player's in use too
+    // (its connection is the one that dropped).
+    function linkEnd(url, fresh) {
         if (!XTREAM_LIVE.test(url)) { return Promise.resolve(NO_END); }
         var kept = Object.prototype.hasOwnProperty.call(_ytEnds, url) ? _ytEnds[url] : null;
-        if (kept && Date.now() - kept.at < (kept.end.hls ? HLS_KEEP_MS : YT_KEEP_MS)) { return Promise.resolve(kept.end); }
-        if (typeof Player !== 'undefined' && Player.inUse && Player.inUse() && Date.now() - _zapAt > ZAP_PROBE_MS) { return Promise.resolve(NO_END); }
+        if (kept && !fresh && Date.now() - kept.at < (kept.end.hls ? HLS_KEEP_MS : YT_KEEP_MS)) { return Promise.resolve(kept.end); }
+        if (!fresh && typeof Player !== 'undefined' && Player.inUse && Player.inUse() && Date.now() - _zapAt > ZAP_PROBE_MS) { return Promise.resolve(NO_END); }
         return new Promise(function (resolve) {
             var x = null, done = false;
             function end(e, keep) { if (done) { return; } done = true; clearTimeout(t); try { x.abort(); } catch (er) {} if (keep) { _ytEnds[url] = { end: e, at: Date.now() }; } resolve(e); }
@@ -1581,20 +1583,38 @@ var IPTV = (function () {
         });
         return out;
     }
-    function copyStreams(c) {
+    function copyStreams(c, fresh) {
         return Promise.resolve().then(function () {
             if (c._yt) {
                 return [{ url: c.url, _yt: true, ytPage: c.url, name: c.name, title: 'YouTube · ' + c.group }];
             }
             var list = getPlaylists(), pl = list[find(list, c._playlistId)];
             if (isStalker(pl)) { return stalkerStreams(c, pl); }
-            return linkEnd(c.url).then(function (e) {
+            return linkEnd(c.url, fresh).then(function (e) {
                 if (e.page) { return [{ url: e.page, _yt: true, ytPage: e.page, name: c.name, title: 'YouTube · ' + c.group }]; }
                 var l = plainStreams(c);
                 if (e.hls) { l[0].url = e.hls; }   // (the playlist it leads to: the TV's player takes it by its own link)
                 return l;
             });
+        }).then(function (l) {
+            (l || []).forEach(function (st) { if (st && st.url && !st._yt) { relinkKeep(st.url, c); } });
+            return l;
         });
+    }
+    // A channel's link as given to the player, and the channel it's for (RELINK_MAX, the latest):
+    // a reconnect asks for its link again (relink), as opening the channel does — a Stalker
+    // portal's (create_link: they last a short while), or where an Xtream link leads now.
+    // Resolves to the link now (the same one if nothing changed), or null (not a channel's).
+    var RELINK_MAX = 300, _relinks = {}, _relinkOrder = [];
+    function relinkKeep(url, c) {
+        if (!Object.prototype.hasOwnProperty.call(_relinks, url)) { _relinkOrder.push(url); }
+        _relinks[url] = c;
+        while (_relinkOrder.length > RELINK_MAX) { delete _relinks[_relinkOrder.shift()]; }
+    }
+    function relink(url) {
+        var c = Object.prototype.hasOwnProperty.call(_relinks, url) ? _relinks[url] : null;
+        if (!c) { return Promise.resolve(null); }
+        return copyStreams(c, true).then(function (l) { return l && l[0] && l[0].url ? l[0].url : null; }, function () { return null; });
     }
     function plainStreams(c) {
         var from = sourceOf(c);
@@ -1653,7 +1673,7 @@ var IPTV = (function () {
         isFavorite: isFavorite, setFavorite: setFavorite, favPlace: favPlace, moveFavorite: moveFavorite, liveFavMetas: liveFavMetas, hiddenLive: hiddenLive, noteRecent: noteRecent, noteMeasured: noteMeasured, tidyCfg: tidyCfg, setTidy: setTidy, HIDE_SUGGESTED: HIDE_SUGGESTED, countryOf: countryOf, plainName: plainName, refreshEvery: refreshEvery, setRefreshEvery: setRefreshEvery, readAt: readAt,
         sizeMb: sizeMb, setSizeMb: setSizeMb, maxChannels: maxChannels, SIZES: SIZES,
         owns: owns, channels: function () { return _cache ? _cache.channels : []; }, channel: function (id) { return _cache ? _cache.byId[id] || null : null; }, isEnabled: isEnabled, reset: reset, status: status,
-        load: load, reload: reload, catalog: catalog, meta: meta, zapGroups: zapGroups, browseGroups: browseGroups, zapping: zapping, streams: streams, synthAddon: synthAddon, isReady: isReady,
+        load: load, reload: reload, catalog: catalog, meta: meta, zapGroups: zapGroups, browseGroups: browseGroups, zapping: zapping, streams: streams, relink: relink, synthAddon: synthAddon, isReady: isReady,
         onProgress: onProgress
     };
 })();

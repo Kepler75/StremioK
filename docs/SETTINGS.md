@@ -259,7 +259,7 @@ Variants (*Spanish (Latin America)*, *English (UK)*…), here and in Audio: thei
 | Setting | Choices | What it does |
 |---------|---------|--------------|
 | *Live TV behind the menus* | **Off**, On | BACK keeps a live channel playing behind Home. |
-| *Reconnect live channels* | Off, **A few times**, Keep trying | A channel that drops opens again: 3 times in 5 minutes, or always (BACK stops it). Off: it closes. |
+| *Reconnect live channels* | Off, **A few times**, Keep trying | A channel that drops opens again, its link asked for afresh: 3 times in 5 minutes, or always (OK: at once; BACK stops it). Off: closes. |
 
 ### Source ranking
 
@@ -337,6 +337,7 @@ them.
 | Setting | Choices | What it does |
 |---------|---------|--------------|
 | *Language* | **Automatic** (the TV's; English where StremioK was already in use), English, or another language | Menus, buttons and messages; StremioK restarts in it. Titles and synopses come from your addons. |
+| *Keyboard* | **The TV's keyboard**, StremioK's keyboard | StremioK's: keys for Search and Discover (searching as you type) and settings' words. *Keyboard layouts*: its language key's: English, Ukrainian, Russian, Greek, Hebrew, Arabic, Korean, or English with German, Spanish, Catalan, French, Italian, Portuguese, Finnish, Polish or Turkish letters. |
 | *Look* | Classic, **Modern**, Cinema, Stage, Glass | Modern: big backdrops, logos. Cinema: full-screen artwork, low rows. Stage: details beside the poster. Glass: frosted panels (Tizen 6). |
 | *Menu* | **Top**, Side | Side: on the left. |
 | *Effects* | **Auto (by the TV)**, Light, Full | Modern's blur, fades and motion. Auto: on from Tizen 6 (2021 TVs), off on older ones, where they'd slow it. |

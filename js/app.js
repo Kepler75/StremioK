@@ -149,6 +149,7 @@ var App = (function () {
         if (Views.isModalOpen()) { Views.closeModal(); return; }
         if (_current === 'detail' && Views.backInDetail()) { return; }
         if (_current === 'settings' && Views.backInSettings()) { return; }
+        if (Views.backInSearch && Views.backInSearch()) { return; }   // (StremioK's keyboard, in Search, Discover or a setting's words: closed, the text kept)
         if (_current === 'home' && Views.backInLocal && Views.backInLocal()) { return; }   // (the Local tab: up a folder)
         if (toTopMenu()) { return; }
         var f = _stack.pop();
@@ -248,6 +249,7 @@ var App = (function () {
     // something's being typed.
     function numberKey(n) {
         if (Views.modalDigit && Views.modalDigit(n)) { return; }   // (a PIN being typed)
+        if (Views.oskDigit && Views.oskDigit(n)) { return; }   // (typed on StremioK's keyboard: only with focus on its keys)
         if (Views.isModalOpen() || _current === 'addaddon') { return; }
         if (n === 0) { if (_current !== 'settings') { openSettings(); } return; }
         var m = (Views.menuItems ? Views.menuItems() : [])[n - 1];

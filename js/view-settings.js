@@ -41,7 +41,16 @@
         input.className = 'focusable add-input';
         input.value = cfg.value || '';
         if (cfg.placeholder) { input.placeholder = cfg.placeholder; }
+        // cfg.words (words, a list of them, or a name: not a link, a password or a key): StremioK's
+        // keyboard under the field when it's picked (Settings › Appearance › Keyboard), a comma
+        // key for a list (cfg.words === 'list'), its last key Confirm
         input.__onselect = function () {
+            if (cfg.words && !cfg.secret && typeof OSK !== 'undefined' && OSK.on()) {
+                input.setAttribute('dir', 'auto');
+                OSK.open({ field: input, after: input, go: U.t('Confirm'), extra: cfg.words === 'list' ? ',' : '',
+                    onSubmit: function () { doConfirm(); }, down: function () { return valBtn || confirmBtn; } });
+                return;
+            }
             input.focus();
             var n = input.value.length;
             try { input.setSelectionRange(n, n); } catch (e) {}
@@ -258,6 +267,32 @@
             }
         });
     }
+    // Keyboard: the TV's (the default), or StremioK's own under Search's field (js/osk.js, after
+    // voverloker's): typed without the TV's, whose languages older TVs lack. Its layouts: those on
+    // its language key (none ticked: the interface language's and English).
+    var KEYBOARDS = [['tv', U.t('The TV’s keyboard')], ['stremiok', U.t('StremioK’s keyboard')]];
+    function keyboardRows(wrap) {
+        var prefs = { get: function () { return { keyboard: Stremio.getPrefs().keyboard }; },
+            set: function (cfg) { Stremio.setPref('keyboard', cfg.keyboard); renderSettings(); } };
+        wrap.appendChild(subPickRow(U.t('Keyboard'), KEYBOARDS, 'keyboard', prefs));
+        if (typeof OSK === 'undefined' || !OSK.on()) { return; }
+        var now = OSK.layouts();
+        var r = U.el('div', 'addon-item focusable cfg-row');
+        r.setAttribute('data-ctl', 'osklayouts');
+        r.appendChild(U.el('div', 'a-name', U.t('Keyboard layouts:') + '  ' + now.map(function (id) { return OSKLayouts.get(id).label; }).join(', ')));
+        r.appendChild(U.el('div', 'a-url', U.t('The ones its language key goes through, in Search') + '   ·   ' + U.t('Press OK to choose')));
+        r.__onselect = function () {
+            var items = OSKLayouts.letters().map(function (id) { var d = OSKLayouts.get(id); return { key: id, label: d.label + '   ' + d.name }; });
+            pickMany(U.t('Keyboard layouts'), items, { on: now, button: function (n) { return U.tn(n, 'Use {n} layout', 'Use {n} layouts'); } }, function (ticked) {
+                // (the ones kept in their order, so the first is still the first; new ones after)
+                var keys = now.filter(function (id) { return ticked.indexOf(id) !== -1; }).concat(ticked.filter(function (id) { return now.indexOf(id) === -1; }));
+                var def = OSK.defaults();
+                Stremio.setPref('oskLayouts', keys.join() === def.join() ? [] : keys);
+                renderSettings();
+            });
+        };
+        wrap.appendChild(r);
+    }
     function settingsAppearance(wrap) {
         var store = { get: appearance, set: function (cfg) {
             Stremio.setPref('accent', cfg.accent);
@@ -267,6 +302,7 @@
         var accents = U.ACCENT_KEYS.map(function (k) { return [k, ACCENT_NAMES[k] || k, null, U.accentColor(k)]; });
         wrap.appendChild(U.el('h2', null, U.t('Appearance')));
         wrap.appendChild(languageRow());
+        keyboardRows(wrap);
         var looks = { get: function () { var p = Stremio.getPrefs(); return { look: p.look, effects: p.effects, menu: p.menu }; },
             set: function (cfg) { Stremio.setPref('look', cfg.look); Stremio.setPref('effects', cfg.effects); Stremio.setPref('menu', cfg.menu); applyAppearance(); markHomeDirty(); } };
         wrap.appendChild(subPickRow(U.t('Look'), LOOKS, 'look', looks));
@@ -345,7 +381,7 @@
         ht.appendChild(U.el('div', 'a-name', U.t('Hide titles with these words:') + '  ' + (hide.length ? hide.join(', ') : U.t('None'))));
         ht.appendChild(U.el('div', 'a-url', U.t('A film or series with one of them in its name (a whole word, capitals or not) isn’t shown in Home rows, Discover or Search   ·   OK to change')));
         ht.__onselect = function () {
-            App.openEntry({ title: U.t('Hide titles with these words'), value: hide.join(', '), placeholder: U.t('Christmas, Anime'),
+            App.openEntry({ title: U.t('Hide titles with these words'), words: 'list', value: hide.join(', '), placeholder: U.t('Christmas, Anime'),
                 hint: U.t('Words separated by commas, capitals or not. Your Continue Watching and Library keep theirs. Leave it empty for none.'),
                 validate: function () { return null; },
                 onConfirm: function (v) { App.back(); Stremio.setHideTitles(v); clearCatalogCache(); markHomeDirty(); _focusChild = 'hidetitles'; renderSettings(); } });
@@ -2228,7 +2264,7 @@
         cn.appendChild(U.el('div', 'a-url', U.t('Groups named for these countries come first, in this order (UK, US, DE… or their names)')));
         cn.__onselect = function () {
             App.openEntry({
-                title: U.t('Countries first'), value: cfg.countries.join(', '), placeholder: 'UK, US, DE',
+                title: U.t('Countries first'), words: 'list', value: cfg.countries.join(', '), placeholder: 'UK, US, DE',
                 hint: U.t('Countries by their code or name, separated by commas, then Confirm. Empty: the playlists’ own order. RETURN cancels.'),
                 validate: function () { return null; },
                 onConfirm: function (v) { App.back(); changed({ countries: v }, 'tidy:countries'); }
@@ -2242,7 +2278,7 @@
         hw.__onselect = function () {
             function edit(value) {
                 App.openEntry({
-                    title: U.t('Hide channels with these words'), value: value, placeholder: 'xxx, adult',
+                    title: U.t('Hide channels with these words'), words: 'list', value: value, placeholder: 'xxx, adult',
                     hint: U.t('Words separated by commas, then Confirm: a channel whose name or group has one is left out. Empty: none. RETURN cancels.'),
                     validate: function () { return null; },
                     onConfirm: function (v) { App.back(); changed({ hide: v }, 'tidy:hide'); }
@@ -3219,7 +3255,7 @@
         sk.appendChild(U.el('div', 'a-name', U.t('Skip lines with:') + '  ' + (skip.length ? skip.join(', ') : U.t('None'))));
         sk.appendChild(U.el('div', 'a-url', U.t('Press OK to change   ·   a subtitle line with one of these in it isn’t shown (capitals or not)')));
         sk.__onselect = function () {
-            App.openEntry({ title: U.t('Skip subtitle lines with'), value: skip.join(', '), placeholder: U.t('OPENSUBTITLES, .SRT'),
+            App.openEntry({ title: U.t('Skip subtitle lines with'), words: 'list', value: skip.join(', '), placeholder: U.t('OPENSUBTITLES, .SRT'),
                 hint: U.t('Words (or bits of them) separated by commas, capitals or not: lines with one aren’t shown. For example OPENSUBTITLES (ads) and .SRT (file names). Leave it empty for none.'),
                 validate: function () { return null; },
                 onConfirm: function (v) { var c = Player.getSubCfg(); c.skip = ('' + v).split(','); Player.setSubCfg(c); App.back(); renderSettings(); } });
@@ -3710,7 +3746,7 @@
                         if (NetFolders.isSmb(f)) { askSmbHost(NetFolders.smbHostOf(f.url) || '', f); } else { askNetAddress(f.url, f); }
                     } else if (v === 'rename') {
                         App.openEntry({
-                            title: U.t('Network folder: name'), hint: U.t('Its name in Home › Local; leave it empty for the one from its address. RETURN cancels.'), value: f.name, placeholder: f.name,
+                            title: U.t('Network folder: name'), words: true, hint: U.t('Its name in Home › Local; leave it empty for the one from its address. RETURN cancels.'), value: f.name, placeholder: f.name,
                             validate: function () { return null; },
                             onConfirm: function (name) { App.back(); NetFolders.rename(f.id, name); markHomeDirty(); renderSettings(); }
                         });
@@ -4432,7 +4468,7 @@
         w.appendChild(U.el('div', 'a-name', U.t('Hide sources with these words:') + '  ' + (words.length ? words.join(', ') : U.t('None'))));
         w.appendChild(U.el('div', 'a-url', U.t('A source with one of them in its name, description or file name (a whole word: “CAM” isn’t in “CAMERA”) goes to the bottom, for every title   ·   OK to change')));
         w.__onselect = function () {
-            App.openEntry({ title: U.t('Hide sources with these words'), value: words.join(', '), placeholder: U.t('CAM, HDTS, TELESYNC'),
+            App.openEntry({ title: U.t('Hide sources with these words'), words: 'list', value: words.join(', '), placeholder: U.t('CAM, HDTS, TELESYNC'),
                 hint: U.t('Words separated by commas, capitals or not. Sources with one go to the bottom and are never picked on their own. Leave it empty for none.'),
                 validate: function () { return null; },
                 onConfirm: function (v) { App.back(); Stremio.setHideWords(v); refeed('ranking', 'words', 'extra'); } });
