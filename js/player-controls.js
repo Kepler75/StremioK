@@ -221,7 +221,7 @@
 
     function scrub(delta) {
         if (S.isLive) { showOSD(false); U.toast(U.t('Live — seeking unavailable'), 1500); return; }
-        if (!_scrub) { _scrub = { target: S.cur, from: S.cur, dir: 0, presses: 0, timer: null }; }
+        if (!_scrub) { var at = P.reopenPlace(); _scrub = { target: at, from: at, dir: 0, presses: 0, timer: null }; }
         var dir = delta > 0 ? 1 : -1;
         if (dir !== _scrub.dir) { _scrub.dir = dir; _scrub.presses = 0; }
         _scrub.presses++;
@@ -263,7 +263,7 @@
         var mark = U.byId('osd-scrub'), range = U.byId('osd-scrub-range'), tip = U.byId('osd-scrub-time');
         if (!mark || !range || !tip) { return; }
         if (!_scrub || !(S.dur > 0)) { mark.className = 'hidden'; range.className = 'hidden'; scrubPicture(null); return; }
-        var pT = _scrub.target / S.dur * 100, pC = Math.min(100, S.cur / S.dur * 100);
+        var pT = _scrub.target / S.dur * 100, pC = Math.min(100, P.placeNow() / S.dur * 100);
         mark.className = pT < 8 ? 'edge-l' : (pT > 92 ? 'edge-r' : '');
         mark.style.left = pT + '%';
         range.className = '';
@@ -852,7 +852,7 @@
             items.push({ label: U.t('Video quality'), detail: U.t('Auto: this stream’s qualities couldn’t be read'), run: function () { U.toast(U.t('This stream’s qualities couldn’t be read: it plays on Auto'), 4000); } });
         }
         if (chapters().length) {
-            var ci = chapterAt(S.cur);
+            var ci = chapterAt(P.placeNow());
             items.push({ label: U.t('Chapters'), detail: ci >= 0 ? chapters()[ci].title : '', run: function () { pushMenu(chaptersMenu()); } });
         }
         if (!S.isLive) {
@@ -900,7 +900,7 @@
     function streamLink() {
         var c = S.ctx;
         if (!c) { return ''; }
-        if (c.yt) { return ('' + c.yt).replace(/[&?]t=\d+s?/, '') + (S.cur > 5 ? '&t=' + Math.floor(S.cur) + 's' : ''); }   // (its page, at the minute you're at)
+        if (c.yt) { return ('' + c.yt).replace(/[&?]t=\d+s?/, '') + (P.placeNow() > 5 ? '&t=' + Math.floor(P.placeNow()) + 's' : ''); }   // (its page, at the minute you're at)
         var u = '' + (c.url || '');
         return /^https?:\/\//i.test(u) ? u : '';
     }
@@ -961,7 +961,7 @@
 
     // A YouTube video's chapters: OK on one goes to its start.
     function chaptersMenu() {
-        var cur = chapterAt(S.cur);
+        var cur = chapterAt(P.placeNow());
         var items = chapters().map(function (c, i) {
             return { label: c.title || U.t('Chapter {n}', { n: i + 1 }), detail: U.fmtTime(c.t), sel: i === cur,
                 run: function () { closeMenu(); seekTo(c.t); } };
@@ -1227,7 +1227,7 @@
         lines.push([U.t('Plays'), howItPlays()]);
         var buf = playerCfg().buffer;
         if (buf && buf !== 'normal') { lines.push([U.t('Buffer'), { fastest: U.t('Fastest (1 s)'), fast: U.t('Fast (2 s)'), most: U.t('Most') }[buf] || U.t('More')]); }
-        lines.push([U.t('Position'), S.isLive ? U.t('Live') : U.fmtTime(S.cur) + ' / ' + U.fmtTime(S.dur)]);
+        lines.push([U.t('Position'), S.isLive ? U.t('Live') : U.fmtTime(P.placeNow()) + ' / ' + U.fmtTime(S.dur)]);
         U.clear(el);
         lines.forEach(function (l) {
             var row = U.el('div', 'si-row');

@@ -280,6 +280,8 @@
     // minutes every time, subtitles on or not), so Leave out other subtitle tracks is More than 5
     // there unless chosen, and its tracks get more time to be read (player-core's blankAskMs).
     function oldPlayer() { var m = /\bTizen (\d+)/.exec('' + ((typeof navigator !== 'undefined' && navigator.userAgent) || '')); return !!m && +m[1] <= 4; }
+    // A Tizen 2 TV (2015–2016): a jump freezes it once it took a built-in subtitle switch (see player-core's seekLocks).
+    function tizen2() { return /\bTizen 2(?!\d)/.test('' + ((typeof navigator !== 'undefined' && navigator.userAgent) || '')); }
     function playerCfg() {
         var d = U.store.get(PLAYERCFG_KEY, {}) || {};
         return { aspect: d.aspect || 'fit', seek: SEEK_STEPS.indexOf(+d.seek) !== -1 ? +d.seek : 10,
@@ -287,6 +289,9 @@
             reconnect: d.reconnect === 'off' || d.reconnect === 'always' ? d.reconnect : 'few',
             phone: d.phone === 'infuse' || d.phone === 'link' ? d.phone : 'vlc',   // (Continue on phone: what the QR opens)
             hls: d.hls === 'off' || d.hls === 'all' ? d.hls : 'headers',   // (HLS through StremioK's service: see player-core's viaService; Off only when picked)
+            // (Secure (https) sources on this TV, a 2016 TV only: through the service, or 'direct',
+            // straight to the TV's player, only when picked: see player-core's oldTls)
+            tls: d.tls === 'direct' ? 'direct' : 'service',
             // (the file's details read from its start: player-core's fileInfoAsk. A USB drive's by
             // default, read off the drive itself; a link's or a network folder's are more requests
             // as it starts, so only when chosen)
@@ -353,7 +358,7 @@
     P.writeProgress = writeProgress; P.addToContinue = addToContinue; P.progressFor = progressFor;
     P.getResume = getResume; P.removeProgress = removeProgress; P.continueList = continueList;
     P.rememberSub = rememberSub; P.recallSub = recallSub; P.rememberAudio = rememberAudio;
-    P.recallAudio = recallAudio; P.playerCfg = playerCfg; P.setPlayerCfg = setPlayerCfg; P.oldPlayer = oldPlayer;
+    P.recallAudio = recallAudio; P.playerCfg = playerCfg; P.setPlayerCfg = setPlayerCfg; P.oldPlayer = oldPlayer; P.tizen2 = tizen2;
     P.aspectDef = aspectDef; P.aspectNow = aspectNow; P.setAspectNow = setAspectNow; P.SUB_FONTS = SUB_FONTS; P.SUB_COLORS = SUB_COLORS; P.SUB_BGS = SUB_BGS;
     P.SUB_EDGES = SUB_EDGES; P.SUB_POSITIONS = SUB_POSITIONS; P.ASPECTS = ASPECTS;
     P.isPrivate = isPrivate; P.setPrivate = setPrivate; P.privateNow = privateNow; P.subCfgVersion = subCfgVersion;

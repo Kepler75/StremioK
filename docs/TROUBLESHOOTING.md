@@ -106,9 +106,9 @@ For notices about your account (access refused, a limit), the next source skips 
 other links through the same service, since they'd say the same.
 
 **A few seconds of video, then "not ready yet".** Some debrid services answer a file they're
-still downloading with a short video saying so (Real-Debrid through AIOStreams). A source
-shorter than 2 minutes is taken for that: it isn't marked watched, and StremioK goes back to the
-sources. Try again later.
+still downloading, or a request they refuse, with a short video saying so (Real-Debrid through
+AIOStreams). A source of about 2 minutes or less is taken for that: it isn't marked watched, and
+StremioK goes back to the sources. Try again later.
 
 ## Playback
 

@@ -85,8 +85,8 @@ untried). What's different there:
   sound converted for that TV's player by the service.
 - **Not there:** the DTS conversion, Nuvio plugins, protected (DRM) streams, and streams whose
   pieces are fragmented MP4 (the TV's player refuses them).
-- **Secure sources** whose certificate that TV doesn't know play through the service, on their
-  own.
+- **Secure sources** (https) play through the service, as that TV's player doesn't know many
+  sites' certificates: [*Secure (https) sources on this TV*](SETTINGS.md#seeking--buffering).
 
 ## Tizen Studio (build and sideload)
 

@@ -45,9 +45,12 @@
     // (Not on a YouTube video: its stream's own audio plays, the original, see the service's
     // keepOriginalAudio; switching tracks on one right after it starts can hang the 2017
     // TV's player. The menu still offers the others.)
-    function audioOnStart() { _audioPending = !(S.ctx && S.ctx.yt); _audioSteadySince = 0; }
+    function audioOnStart() { _audioPending = !(S.ctx && S.ctx.yt); _audioSteadySince = 0; _reseek = null; }   // (a reload still due was the last open's)
+    // The sound may still be switched or reloaded (a seek) on its own: a built-in subtitle waits (player-subs).
+    P.audioSettling = function () { return !!(_audioPending || _reseek || _held || S.buffering || S.pendingSeek != null || Date.now() - S.lastSeekAt < AUDIO_QUIET_MS); };
     function audioOnTick() {
-        if (_held && !busyWhy()) { selectAudio(_held.index, _held.message, _held.force); }   // (a switch held: made now it plays)
+        if (_held) { _audioPending = false; }   // (your pick, waiting: not the automatic one over it)
+        if (_held && !busyWhy()) { makeHeld(); }   // (a switch held: made now it plays)
         if (_audioPending) { maybeApplyAudio(); }
         if (_reseek && Date.now() >= _reseek.at) {
             var r = _reseek; _reseek = null;
@@ -152,7 +155,7 @@
     function preferredPos(tracks) {
         if (tracks.length < 2) { return -1; }
         // (an episode: its own choice, else the one made last in the series — by its language)
-        var pos = -1, mem = recallAudio(S.ctx && S.ctx.id) || (seriesOf(S.ctx) && recallAudio(seriesOf(S.ctx)));
+        var pos = -1, mem = (S.ctx && S.ctx._audio) || recallAudio(S.ctx && S.ctx.id) || (seriesOf(S.ctx) && recallAudio(seriesOf(S.ctx)));
         if (mem) { pos = rememberedAudioPos(tracks, mem); }
         if (pos < 0) {
             // preferred language, then the second choice ("Default" = first track, no preference)
@@ -351,7 +354,8 @@
     // sent AUDIO_REWIND_S back, a few seconds play again (in the new language) rather than
     // being skipped.
     function reloadAudio() {
-        var back = Math.max(0, S.cur - AUDIO_REWIND_S);
+        var back = Math.max(0, P.reopenPlace() - AUDIO_REWIND_S);
+        P.moveJump(back);
         S.cur = back;
         doAVSeek(back, 0);
     }
@@ -368,9 +372,10 @@
     // meanwhile), PLAYER_ERROR_INVALID_OPERATION (2.3.0.2, issue 17: the menu ticked the track,
     // the audio stayed). Such a switch is held (_held) and made at the first play-time report
     // once it plays on, steadily; one it still refuses, held again, up to HOLD_TRIES times.
-    var _held = null;            // { index, message, force, tries }
+    var _held = null;            // { index, message, force, tries, file: its track in the file }
     var SEEK_BUSY_MS = 1500, HOLD_TRIES = 4;
     function busyWhy() {
+        if (!S.playStarted) { return 'opening'; }   // (still opening: the TV can take it and not follow it)
         if (P.isPaused()) { return 'paused'; }
         if (S.buffering || S.pendingSeek != null) { return 'buffering'; }
         if (Date.now() - (S.lastSeekAt || 0) < SEEK_BUSY_MS) { return 'jumping'; }
@@ -385,10 +390,24 @@
             return;
         }
         var first = !_held || _held.index !== index;
-        _held = { index: index, message: message, force: force, tries: tries };
+        var tracks = getAudioTracks(), at = tracks.map(function (t) { return t.index; }).indexOf(index);
+        _held = { index: index, message: message, force: force, tries: tries, file: fileOrder(tracks.length)[at] };
         _audioIdx = index;   // (the menu ticks it meanwhile)
         if (first) { U.log('player', 'Audio switch to track ' + index + ' held (' + why + '): made once it plays on'); }
         if (first && why === 'paused') { U.toast(U.t('{what}: when you carry on', { what: message || U.t('Audio track changed') }), 3000); }
+    }
+    // The file's tracks in the order the TV lists them: those the service put first, then the others.
+    function fileOrder(n) {
+        var c = S.ctx, out = ((c && c._audioServed && (c._audioPlays || c._audioOrder)) || []).slice();
+        for (var i = 0; i < n; i++) { if (out.indexOf(i) === -1) { out.push(i); } }
+        return out;
+    }
+    // The switch held, made: the same track of the file, which can have another index by now (opened
+    // again meanwhile with the service's order: lateOrder). Playing already then: nothing to switch.
+    function makeHeld() {
+        var h = _held, tracks = getAudioTracks(), t = tracks[fileOrder(tracks.length).indexOf(h.file)], index = t ? t.index : h.index;
+        if (index !== h.index && index === playingAudioIndex(tracks)) { _held = null; _audioIdx = index; U.toast(h.message || U.t('Audio track changed')); return; }
+        selectAudio(index, h.message, h.force);
     }
     // ----- Diagnostics: what the TV said of its audio tracks around a switch -----
     var SWITCH_CHECK_MS = 2500;
@@ -444,6 +463,7 @@
                     selectAudio(tr.index, U.t('Audio: {track}', { track: audioLabel(tr, x.n) }), tr.index === _audioIdx);
                     var info = trackInfo(tr), fOwn = own && own[x.n];
                     var sel = { url: S.ctx.url, index: tr.index, lang: trackLangOf(info, fOwn), ch: trackChOf(info, fOwn) || '' };
+                    S.ctx._audio = sel;   // (opened again: kept in private viewing too)
                     rememberAudio(S.ctx.id, sel);
                     if (seriesOf(S.ctx)) { rememberAudio(seriesOf(S.ctx), { url: sel.url, index: sel.index, lang: sel.lang, ch: sel.ch }); }
                     closeMenu();
@@ -495,6 +515,7 @@
                 closeMenu();
                 if (cantSwitch()) { U.toast(cantSwitchText(), 6000); return; }
                 var sel = { url: S.ctx.url, index: -1, lang: lang, ch: '' };   // (remembered by its language: the TV's index comes once it's converted)
+                S.ctx._audio = sel; _held = null;   // (over an earlier pick, as in audioMenu; the one still held isn't made after this one)
                 rememberAudio(S.ctx.id, sel);
                 if (seriesOf(S.ctx)) { rememberAudio(seriesOf(S.ctx), sel); }
                 if (P.dtsChoose && P.dtsChoose(h.fi)) { _audioIdx = null; U.toast(U.t('Audio: {track}', { track: parts.join('  ·  ') })); }

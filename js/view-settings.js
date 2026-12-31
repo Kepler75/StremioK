@@ -3421,8 +3421,8 @@
     var BLANKS = [['always', U.t('Always')], ['many', U.t('More than 5 subtitle tracks')], ['jump', U.t('After a jump (more than 5)')], ['never', U.t('Never')]];
     function settingsSeeking(wrap) {
         wrap.appendChild(U.el('h2', null, U.t('Seeking & buffering')));
-        var store = { get: function () { var c = Player.playerCfg(); return { seek: '' + c.seek, buffer: c.buffer, longPause: c.longPause, longBack: '' + c.longBack, jumpWait: '' + c.jumpWait, redirect: c.redirect, reconnect: c.reconnect, hls: c.hls, fileInfo: c.fileInfo, blank: c.blank, usbSvc: c.usbSvc }; },
-            set: function (cfg) { Player.setPlayerCfg({ seek: +cfg.seek || 10, buffer: cfg.buffer, longPause: cfg.longPause, longBack: +cfg.longBack || 0, jumpWait: +cfg.jumpWait || 0, redirect: cfg.redirect, reconnect: cfg.reconnect, hls: cfg.hls, fileInfo: cfg.fileInfo, blank: cfg.blank, usbSvc: cfg.usbSvc }); } };
+        var store = { get: function () { var c = Player.playerCfg(); return { seek: '' + c.seek, buffer: c.buffer, longPause: c.longPause, longBack: '' + c.longBack, jumpWait: '' + c.jumpWait, redirect: c.redirect, reconnect: c.reconnect, hls: c.hls, tls: c.tls, fileInfo: c.fileInfo, blank: c.blank, usbSvc: c.usbSvc }; },
+            set: function (cfg) { Player.setPlayerCfg({ seek: +cfg.seek || 10, buffer: cfg.buffer, longPause: cfg.longPause, longBack: +cfg.longBack || 0, jumpWait: +cfg.jumpWait || 0, redirect: cfg.redirect, reconnect: cfg.reconnect, hls: cfg.hls, tls: cfg.tls, fileInfo: cfg.fileInfo, blank: cfg.blank, usbSvc: cfg.usbSvc }); } };
         wrap.appendChild(subPickRow(U.t('Seek step'), [['5', '5 s'], ['10', '10 s'], ['15', '15 s'], ['30', '30 s']], 'seek', store));
         wrap.appendChild(subPickRow(U.t('Buffer'), [['fastest', U.t('Fastest (1 s)')], ['fast', U.t('Fast (2 s)')], ['normal', U.t('Normal (the TV’s own)')], ['more', U.t('More')], ['most', U.t('Most')]], 'buffer', store));   // (Fast, Fastest: StremioK Fast's)
         wrap.appendChild(subPickRow(U.t('After a jump, wait'), JUMP_WAITS, 'jumpWait', store));
@@ -3430,6 +3430,8 @@
         wrap.appendChild(subPickRow(U.t('After a long pause, go back'), LONG_BACKS, 'longBack', store));
         wrap.appendChild(subPickRow(U.t('Addon links that redirect'), REDIRECTS, 'redirect', store));
         wrap.appendChild(subPickRow(U.t('HLS through StremioK’s service'), HLS_ROUTES, 'hls', store));
+        // (a 2016 TV only: see player-core's oldTls)
+        if (/Tizen 2\./.test((typeof navigator !== 'undefined' && navigator.userAgent) || '')) { wrap.appendChild(subPickRow(U.t('Secure (https) sources on this TV'), [['service', U.t('Through StremioK’s service')], ['direct', U.t('Straight to the player')]], 'tls', store)); }
         wrap.appendChild(subPickRow(U.t('Read the file’s details'), FILE_INFOS, 'fileInfo', store));   // (its codec, HDR, tracks and their names: player-core's fileInfoAsk)
         wrap.appendChild(subPickRow(U.t('Leave out other subtitle tracks'), BLANKS, 'blank', store));
         if (typeof LocalMedia !== 'undefined' && LocalMedia.drives) { wrap.appendChild(subPickRow(U.t('USB files through StremioK’s service'), USB_SVCS, 'usbSvc', store)); }   // (local.js's openUrl)
