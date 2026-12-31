@@ -92,6 +92,14 @@ var YTPlay = (function () {
             });
         });
     }
+    // In-place updates (service/index.js, updControl): '/update/status', '/update/check?get=1', … -> its status
+    function updAsk(path, ms) {
+        if (MODE !== 'wgt') { return Promise.reject(new Error('no updates here')); }
+        return ensureService().then(entryAuth).then(function (a) {
+            var q = a.q ? a.q.replace(/^&/, '') : '';
+            return U.getJSON(PROXY + path + (q ? (path.indexOf('?') === -1 ? '?' : '&') + q : ''), ms || 8000, 65536, null, a.h, null, true);
+        });
+    }
     // Home Assistant over MQTT (js/homeassistant.js): its settings, what's on, or how it's going,
     // POSTed as JSON to the service's /ha -> { on, connected, why, since, config }.
     function haAsk(body, ms) {
@@ -498,6 +506,6 @@ var YTPlay = (function () {
         return MODE === 'tizenbrew' ? U.t('TizenBrew module') : MODE === 'wgt' ? U.t('Sideloaded app (.wgt)') : U.t('Browser (development)');
     }
 
-    return { haAsk: haAsk, ensureService: ensureService, resolverUrl: resolverUrl, infoUrl: infoUrl, canPlay: canPlay, liveOpen: liveOpen, fileOpen: fileOpen, mediaInfo: mediaInfo, linkProbe: linkProbe, speedTest: speedTest, pluginNet: pluginNet, hlsMaster: hlsMaster, aiomAddons: aiomAddons, stalkerList: stalkerList, stalkerVod: stalkerVod, drmLicense: drmLicense, dlcAsk: dlcAsk, stalkerPlayUrl: stalkerPlayUrl, stalkerArchiveUrl: stalkerArchiveUrl, stalkerGenres: stalkerGenres, stalkerLink: stalkerLink, xtvodAsk: xtvodAsk, iptvRead: iptvRead, iptvText: iptvText, iptvForget: iptvForget, epgLoad: epgLoad, epgGet: epgGet, epgFiles: epgFiles, epgClear: epgClear, entryOpen: entryOpen, imageBytes: imageBytes, entryGive: entryGive, bakWrite: bakWrite, bakRead: bakRead, fsDelete: fsDelete, netLog: netLog, ytAccount: ytAccount, ytAppOpen: ytAppOpen, entrySeen: entrySeen, entryPoll: entryPoll, entryClose: entryClose, subsUrl: subsUrl, audioLang: audioLang, setAudioLang: setAudioLang, installMode: function () { return MODE; },
+    return { updAsk: updAsk, haAsk: haAsk, ensureService: ensureService, resolverUrl: resolverUrl, infoUrl: infoUrl, canPlay: canPlay, liveOpen: liveOpen, fileOpen: fileOpen, mediaInfo: mediaInfo, linkProbe: linkProbe, speedTest: speedTest, pluginNet: pluginNet, hlsMaster: hlsMaster, aiomAddons: aiomAddons, stalkerList: stalkerList, stalkerVod: stalkerVod, drmLicense: drmLicense, dlcAsk: dlcAsk, stalkerPlayUrl: stalkerPlayUrl, stalkerArchiveUrl: stalkerArchiveUrl, stalkerGenres: stalkerGenres, stalkerLink: stalkerLink, xtvodAsk: xtvodAsk, iptvRead: iptvRead, iptvText: iptvText, iptvForget: iptvForget, epgLoad: epgLoad, epgGet: epgGet, epgFiles: epgFiles, epgClear: epgClear, entryOpen: entryOpen, imageBytes: imageBytes, entryGive: entryGive, bakWrite: bakWrite, bakRead: bakRead, fsDelete: fsDelete, netLog: netLog, ytAccount: ytAccount, ytAppOpen: ytAppOpen, entrySeen: entrySeen, entryPoll: entryPoll, entryClose: entryClose, subsUrl: subsUrl, audioLang: audioLang, setAudioLang: setAudioLang, installMode: function () { return MODE; },
         installLabel: installLabel, unavailableMessage: unavailableMessage, isRunning: isRunning, port: PORT };
 })();

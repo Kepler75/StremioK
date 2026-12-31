@@ -86,18 +86,18 @@ data](PRIVACY.md); for working on the code, the [developer guide](DEVELOPER-GUID
 ## Discover and Search
 
 - **Genres left out:** a genre an addon lists but returns nothing for twice in a row
-  (MediaFusion's Live TV offers every TV genre it knows) is left out of the genre list for a
-  day. Once isn't enough, since a busy addon can answer nothing now and then.
+  (MediaFusion's Live TV lists every TV genre) is left out of the list for a day (once
+  may be a busy addon). A year up to this one is looked for instead in the unfiltered catalog,
+  keeping that year's titles (a series' first): 30 titles or 20 pages a round; a round with
+  none ends it.
 - **Genre names** an addon took from a web page's title are shown without the site's ending
   (*Wit Studio*, not *Wit Studio - Companies - MyAnimeList.net*); the addon still gets the name
   it listed.
-- **Long catalogs:** however long the catalog (a MediaFusion Live TV has ~16,000 channels), at
-  most 600 cards are on the page. Scrolling on drops rows at the top, scrolling back rebuilds
-  them from what's loaded, and the remote moves between cards by their place in the grid, so
-  it stays quick.
-- **Reopening Discover** shows it as you left it, unless the addons changed meanwhile (one
-  added, removed or refreshed, its link changed, a playlist turned on or off): then it shows
-  the current catalogs.
+- **Long catalogs:** however long (MediaFusion's Live TV: ~16,000 channels), at most 600
+  cards are on the page: scrolling on drops rows at the top, scrolling back rebuilds them, and
+  the remote moves by place in the grid.
+- **Reopening Discover** shows it as you left it, unless the addons changed (one
+  added, removed or refreshed, a playlist turned on or off).
 - **Empty answers:** some addons answer an empty list when they fail (YouTubio does). A catalog
   or search that had titles earlier this session is asked once more after 2 seconds; if it's
   still empty, the titles from earlier come back, marked *from earlier: the addon sent nothing
@@ -493,10 +493,9 @@ channels where it gives one; the rest is read from the source's name and file.
   first (redirects followed, the answer not read; where it led is kept 5 minutes, or until the
   playlists reload, as a server can renumber its channels); one ending on YouTube plays through
   StremioK's YouTube.
-- **The channel browser's preview:** 1.2 s after focus rests on a channel, its first source plays
-  in the box (a YouTube channel at 480p), drawn behind the page; moving off it, or anything else
-  opening, stops it. One that doesn't start says so, silently, and isn't tried again until focus
-  comes back. Not DRM channels.
+- **The channel browser's preview:** auto-preview: 1.2 s after focus rests on a channel, its first source plays
+  in the box (YouTube at 480p), behind the page; moving off, or anything opening, stops it. One that doesn't start says so, silently, and isn't tried again until focus
+  comes back. Preview: OK's pick, kept until OK again. Not DRM.
 - **A YouTube channel's page** (`@handle`, `/channel/`, `/c/`, `/user/`, any tab) plays the
   stream that's live on it now: the page as given, its `/live` page, then its Featured tab. Not
   an upload or an ended stream in its place; with none live, it says so.
@@ -927,6 +926,21 @@ repacking a live channel's choppy sound.
 - The home bar preview is a separate small service, `service/preview.js` (the sideloaded app
   only; see [Home bar preview](#home-bar-preview)).
 
+### In-place updates
+
+The sideloaded app (from 2.5.5, not on Tizen 2.4) updates its code, never its package: its
+`config.xml`, signature and privileges stay. The service asks jsDelivr (then npm) for the latest
+version, reads its `update.json` (every file's SHA-256 and size, and `minShell`: the oldest
+installed version it runs on) and checks `update.sig`, an RSA signature by the maintainer's key,
+against `service/update-key.pem` in the installed package. Then it downloads every file into the
+app's folder (`update/<version>.part`, resumed after a cut, each file checked, renamed whole into
+`update/<version>`), keeping the version before it. A newer `minShell` (a `config.xml` change)
+means a reinstall. At start, the installed service hands over to the ready version's service, in
+its process, with the same data folder; `index.html`'s boot writes that version's page in, with a
+`<base>` at `/app/<version>/`. A version whose service stops 3 times, or whose page doesn't reach
+Home twice, is set aside; a newer `.wgt` installed by hand always wins. Port 28099 never moves:
+a Tizen 3 TV keeps it for the package that used it first.
+
 ### Who it answers
 
 These checks keep web pages out (any page running in the TV's browser engine can reach a local
@@ -956,6 +970,7 @@ Each endpoint's parameters are described at the top of `service/index.js`.
 | Family | Endpoints | What it does | Needs |
 |--------|-----------|--------------|-------|
 | Health | `/health` | "ok": the app waits for it before playing | nothing |
+| Updates | `/app/<version>/…`; `/update/status`, `check`, `ok`, `bad`, `installed`, `restart` | A downloaded version's files, for the page; the updater (below) | files: nothing; the rest: + token or header |
 | YouTube | `/yt`, `/ytinfo`, `/ytsubs`, `/ytsb`, `/ytlist` | A video's HLS master; its audio languages, end screen, cards and chapters; its captions as WebVTT; SponsorBlock sections and DeArrow; searches, channels and playlists | local address, no `Origin` |
 | USB drives | `/fslist`, `/fswalk`, `/fssub`, `/fshash`, `/fsfile` | A folder's listing; every video and subtitle file under a folder (the index); a subtitle file as UTF-8; a video's OpenSubtitles hash; a file served with ranges | + token or header |
 | Network folders | `/dav/…`, `/smb/…`, `/dlna/…`: `list`, `walk`, `sub`, `mi`, `open`; `/smb/shares`, `/dlna/discover` | A folder's listing, index, subtitle file and details; a player's ticket; a server's shares; the media servers found | + token or header |

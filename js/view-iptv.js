@@ -4,8 +4,10 @@
    next from its guide. Only the rows on screen are drawn (a group can hold thousands): UP / DOWN
    at a pane's edge move its window. OK plays a channel (its group the row CH+ / CH− go through),
    hold OK its menu (favorites, schedule, catch-up), as on a channel's card. Below the focused
-   channel's pane, its preview (Settings › Home › IPTV tab: the browser with a preview): it plays
-   there once focus rests on it, unless a channel plays behind the menus. */
+   channel's pane, its preview (Settings › Home › IPTV tab): with auto-preview, the focused channel
+   plays there once focus rests on it; with preview (2.5.4.6), OK plays a channel there and it stays
+   while you move around the browser, OK on it again: full screen, OK on another: that one's
+   preview. Not while a channel plays behind the menus. */
 (function (V) {
     'use strict';
     var G_ROWS = 11, C_ROWS = 9, PICK_MS = 200;   // (at most: as many as fit, see fit)
@@ -206,7 +208,10 @@
                 pickNow(to);
                 return chanNode(b.c) || false;
             };
-            el.__onselect = function () { _pv.tok++; if (_pv.timer) { clearTimeout(_pv.timer); _pv.timer = null; } play(i); };   // (the preview, if any: replaced by the channel full screen)
+            el.__onselect = function () {
+                if (previewOn() && !previewAuto() && !otherPlaying() && m.id !== _pv.at) { b.c = i; stopPreview(); _pv.at = m.id; startPreview(i); return; }   // (preview: its preview first; OK again, full screen)
+                _pv.tok++; if (_pv.timer) { clearTimeout(_pv.timer); _pv.timer = null; } play(i);   // (the preview, if any: replaced by the channel full screen)
+            };
             el.__onplay = el.__onselect;
             el.__onlongpress = function () { if (V.liveSchedule) { V.liveSchedule(m, el); } };   // (an addon's channel too: Watch now, favorites, its schedule from your Extra TV guides, #43)
             b.cEl.appendChild(el);
@@ -261,7 +266,9 @@
 
     // ---- the focused channel's preview ----
     // Settings › Home › IPTV tab: the channel browser with a preview.
-    function previewOn() { return layoutOf(_kind) === 'preview' && typeof Player !== 'undefined' && !!Player.isPreview; }   // (a radio station: its sound)
+    function previewOn() { return /^(pickpreview|autopreview)$/.test(layoutOf(_kind) || '') && typeof Player !== 'undefined' && !!Player.isPreview; }   // (a radio station: its sound)
+    function pipIdle() { return previewAuto() ? U.t('Preview') : U.t('OK: preview here · OK again: full screen'); }   // (the box with nothing in it)
+    function previewAuto() { return layoutOf(_kind) === 'autopreview'; }   // (the focused channel's; else the one OK picked: see the channels' __onselect)
     // Settings › Home › IPTV tab, Sports tab, Radio tab: each its own layout (Sports and Radio
     // inside IPTV: IPTV's).
     function layoutOf(kind) {
@@ -281,14 +288,14 @@
         var b = _b;
         if (!b || !b.pEl) { return; }
         b.pEl.className = 'iptvb-pip' + (otherPlaying() ? ' off' : '');
-        pipText(otherPlaying() ? '' : U.t('Preview'));
+        pipText(otherPlaying() ? '' : pipIdle());
     }
     function stopPreview() {
         if (_pv.timer) { clearTimeout(_pv.timer); _pv.timer = null; }
         _pv.tok++;
         if (_pv.id && Player.isPreview && Player.isPreview()) { Player.exit(); }
         _pv.id = ''; _pv.at = '';
-        if (alive() && _b.pEl) { _b.pEl.className = 'iptvb-pip'; pipText(U.t('Preview')); }
+        if (alive() && _b.pEl) { _b.pEl.className = 'iptvb-pip'; pipText(pipIdle()); }
     }
     function previewSoon(i) {
         stopPreview();
@@ -299,7 +306,7 @@
     function startPreview(i) {
         var b = _b, m = b && b.groups[b.g].list[i], tok = ++_pv.tok;
         if (!m || !alive() || otherPlaying()) { return; }
-        function still() { return tok === _pv.tok && alive() && _b === b && b.c === i && Focus.current() && Focus.current().__ci === i; }
+        function still() { return tok === _pv.tok && alive() && _b === b && (previewAuto() ? b.c === i && Focus.current() && Focus.current().__ci === i : _pv.at === m.id); }
         pipText(U.t('Loading…'));
         (fromPlaylist(m) ? IPTV.streams(m.id) : Stremio.getStreams(m.type || 'tv', m.id)).then(function (list) {
             if (!still()) { return; }
@@ -316,7 +323,7 @@
                 // comes back to it; closed or replaced — watched full screen — it starts again then)
                 ctx.onPreviewEnd = function (failed) {
                     if (_pv.id === m.id) { _pv.id = ''; if (!failed) { _pv.at = ''; } }
-                    if (alive() && _b === b && b.c === i && !(Player.isPreview && Player.isPreview())) { b.pEl.className = 'iptvb-pip'; pipText(failed ? U.t('No preview for this channel') : U.t('Preview')); }
+                    if (alive() && _b === b && (previewAuto() ? b.c === i : _pv.at === m.id || !_pv.at) && !(Player.isPreview && Player.isPreview())) { b.pEl.className = 'iptvb-pip'; pipText(failed ? U.t('No preview for this channel') : pipIdle()); }
                 };
                 _pv.id = m.id;
                 b.pEl.className = 'iptvb-pip playing';
@@ -333,19 +340,21 @@
         }, function () { if (still()) { pipText(U.t('No preview for this channel')); } });
     }
 
-    // Focus on a group picks it (after a moment); on a channel shows its details, and its preview
-    // once focus rests there. Anywhere else (a group, the top menu, another page): no preview.
+    // Focus on a group picks it (after a moment); on a channel shows its details, and (auto-preview)
+    // its preview once focus rests there. Anywhere else (a group, the top menu, another page): no
+    // preview; with preview, the one OK picked stays anywhere in the browser.
     Focus.onFocus(function (node) {
         var onChan = !!(node && alive() && node.__ci != null && _b.cEl.contains(node));
-        if (!onChan && (_pv.id || _pv.timer)) { stopPreview(); }
+        var inside = !!(node && alive() && _b.wrap.contains(node));
+        if ((_pv.id || _pv.timer || _pv.at) && (previewAuto() ? !onChan : !inside)) { stopPreview(); }
         if (!alive() || !node) { return; }
         if (node.__gi != null && _b.gEl.contains(node)) { pickSoon(node.__gi); return; }
         if (onChan && node.__ci !== _b.c) { _b.c = node.__ci; drawInfo(); }
         // (the same channel focused again — its row drawn again, a guide arriving: left as it is)
-        if (onChan && node.__meta && node.__meta.id !== _pv.at) { previewSoon(node.__ci); }
+        if (onChan && previewAuto() && node.__meta && node.__meta.id !== _pv.at) { previewSoon(node.__ci); }
     });
 
     V.iptvBrowser = iptvBrowser;
     // A tab ('tv', 'sport', 'radio') shown as the channel browser.
-    V.iptvBrowserOn = function (tab) { return /^(browser|preview)$/.test(layoutOf(tab || 'tv') || ''); };
+    V.iptvBrowserOn = function (tab) { return /^(browser|pickpreview|autopreview)$/.test(layoutOf(tab || 'tv') || ''); };
 })(ViewParts);

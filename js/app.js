@@ -320,6 +320,7 @@ var App = (function () {
         showScreen('home');
         Views.renderHome();
         U.mark('firstScreen');
+        if (Views.updateStarted) { Views.updateStarted(); }   // (in-place updates: Home reached; see view-settings)
         lastChannel();
         if (typeof LocalMedia !== 'undefined') { LocalMedia.watch(); }   // (a USB drive plugged in? the Local tab; nothing read from it)
         document.addEventListener('visibilitychange', function () { U.sessionState(document.hidden ? 'hidden' : 'running'); }, false);

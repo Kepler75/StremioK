@@ -613,12 +613,25 @@
     // dropped: slow servers took several picks); another choice stops it, its connection freed.
     // The files downloaded (the last SUB_FILES_MAX, while StremioK runs) come back at once.
     var _subLoad = null, SUB_FILES_MAX = 8, _subFiles = [];   // ([{ url, text }], newest last)
+    // Subtitle files that failed this session (not downloaded, unreadable, or only an error from
+    // their server): passed over when one is picked for you. { url: true }
+    var _badSubs = {};
+    // A file that is only its server's error, shown as a subtitle ("error getting sub, Sub ID: …",
+    // OpenSubtitles' when a download fails): 1 or 2 lines saying so. The text, or ''.
+    var SUB_ERROR = /\b(error|errors|sub id|not found|unavailable|quota|limit|denied|forbidden|failed|try again|vip)\b/i;
+    function errorOnly(cues) {
+        if (!cues || cues.length > 2) { return ''; }
+        var t = cues.map(function (c) { return c.text || ''; }).join(' ').replace(/<[^>]*>/g, ' ').replace(/[<>]/g, ' ').replace(/\s+/g, ' ').trim();   // (only matched and logged, never shown as HTML)
+        return t.length <= 200 && SUB_ERROR.test(t) ? t : '';
+    }
+    function hostOf(url) { var u = U.parseUrl(url); return (u && u.hostname) || '?'; }
     function subFile(url) { for (var i = 0; i < _subFiles.length; i++) { if (_subFiles[i].url === url) { return _subFiles[i].text; } } return null; }
     function keepSubFile(url, text) {
         _subFiles = _subFiles.filter(function (f) { return f.url !== url; });
         _subFiles.push({ url: url, text: text });
         if (_subFiles.length > SUB_FILES_MAX) { _subFiles.shift(); }
     }
+    function forgetSubFile(url) { _subFiles = _subFiles.filter(function (f) { return f.url !== url; }); }
     function stopSubLoad() {
         var l = _subLoad;
         _subLoad = null;
@@ -699,7 +712,8 @@
             }, function () { return text; });
         }).then(function (text) { keepSubFile(track.url, text); return text; });
     }
-    function loadTrack(track, onDone) {
+    // onFail (a track picked for you): called when it can't be used, so the next one is tried.
+    function loadTrack(track, onDone, onFail) {
         if (!U.parseUrl(track.url)) { U.toast(U.t('That subtitle track has no usable link')); return; }   // (http(s) only)
         var l = _subLoad;
         if (l && l.url === track.url && l.ctx === S.ctx) {   // (still coming: waited for, not asked for again)
@@ -717,19 +731,27 @@
             mine.timer = setInterval(function () { mine.secs++; if (_subLoad === mine) { U.toast(U.t('Loading subtitles… {n} s', { n: mine.secs }), 1500); } }, 1000);
         }
         function finished() { clearInterval(mine.timer); if (_subLoad === mine) { _subLoad = null; } }
+        function bad(why, toast) {
+            _badSubs[track.url] = true;
+            forgetSubFile(track.url);
+            U.log('subs', 'A subtitle file' + (track.lang ? ' (' + track.lang + ')' : '') + ' from ' + hostOf(track.url) + ' ' + why + (onFail ? ': the next one tried' : ''));
+            if (onFail && onFail()) { return; }
+            U.toast(toast);
+        }
         onDone = function () { mine.done.forEach(function (f) { try { f(); } catch (e) {} }); };
         subText(track, cancel).then(function (text) {
             finished();
             if (stale()) { return; }
-            var cues = parseCues(text);
-            if (!cues.length) { U.toast(U.t('Could not parse subtitles')); return; }
+            var cues = parseCues(text), err = errorOnly(cues);
+            if (!cues.length) { bad('couldn\'t be read', U.t('Could not parse subtitles')); return; }
+            if (err) { bad('was only an error from its server: “' + err + '”', U.t('Failed to download subtitles')); return; }
             embOff();   // an addon track replaces a built-in one
             _cues = cues; _cueIdx = 0; _cueT = 0; _subOn = true; _subLabel = track.lang || 'on'; _subTrackUrl = track.url;
             _subTrackId = (track.id != null) ? track.id : null; _subDelay = 0;
             renderSubs();
             U.toast(U.t('Subtitles: {what}', { what: track.lang || U.t('on') }));
             onDone();
-        }, function () { finished(); if (!stale()) { U.toast(U.t('Failed to download subtitles')); } });
+        }, function (e) { finished(); if (!stale()) { bad('couldn\'t be downloaded (' + ((e && e.message) || 'error') + ')', U.t('Failed to download subtitles')); } });
     }
 
     // ---------- the second subtitle ----------
@@ -993,7 +1015,7 @@
         }
         // (a subtitle file in that language, the variant chosen first, else in the list's order)
         function bestFile(k, pref) {
-            var c = _subTracks.filter(function (t) { return langMatches(k, t.lang); });
+            var c = _subTracks.filter(function (t) { return !_badSubs[t.url] && langMatches(k, t.lang); });
             return c.slice().sort(function (x, y) { return P.variantRank(pref, x) - P.variantRank(pref, y) || c.indexOf(x) - c.indexOf(y); })[0] || null;
         }
         if (w.file && w.file !== embFileKey()) { w = { lang: w.lang, lang2: w.lang2, auto: w.auto }; }   // (reopened with other tracks: its place means nothing there)
@@ -1007,15 +1029,26 @@
         if (!pick && w.early) { return; }   // (only a built-in one, early: the rest once the files are in)
         // (your default language not built in: a subtitle file in it, in the list's order)
         var file = !pick && key && w.auto ? bestFile(key, w.lang) : null;
-        if (file) { loadTrack(file); return; }
+        if (file) { loadTrack(file, null, nextFile(key, w.lang, 3)); return; }
         if (!pick && w.nth != null && S.ctx && S.ctx._relayCc) { pick = tracks[w.nth] || null; }   // (a live channel's closed captions: in the order asked for)
         if (!pick && w.lang2) {   // nothing in the default language anywhere: the second choice, the same way
             var key2 = langKey(w.lang2);
             pick = best(function (t) { return langMatches(key2, textLang(t)); }, w.lang2);
             var dl = pick ? null : bestFile(key2, w.lang2);
-            if (dl) { loadTrack(dl); return; }
+            if (dl) { loadTrack(dl, null, nextFile(key2, w.lang2, 3)); return; }
         }
         if (pick) { selectEmbeddedSub(pick); _embNudge = { index: pick.index, at: Date.now() + EMB_NUDGE_MS }; }
+    }
+    // (a file picked for you that can't be used: the next in that language, up to left more; true: one tried)
+    function nextFile(k, pref, left) {
+        return function () {
+            if (left <= 0) { return false; }
+            var c = _subTracks.filter(function (t) { return !_badSubs[t.url] && langMatches(k, t.lang); });
+            var f = c.slice().sort(function (x, y) { return P.variantRank(pref, x) - P.variantRank(pref, y) || c.indexOf(x) - c.indexOf(y); })[0];
+            if (!f) { return false; }
+            loadTrack(f, null, nextFile(k, pref, left - 1));
+            return true;
+        };
     }
     function selectEmbeddedSub(tr) {
         subsOff();   // addon subtitles (and any other built-in track) off

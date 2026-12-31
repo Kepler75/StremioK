@@ -530,6 +530,9 @@ var ViewParts = {};
             U.toast(portal ? U.t('Asking the portal for its groups…') : U.t('Reading the playlist’s groups…'), portal ? 4000 : 8000);
             IPTV.playlistGroups(playlist.id).then(function (list) {
                 if (!list.length) { U.toast(portal ? U.t('The portal lists no groups') : U.t('The playlist lists no groups'), 4000); return; }
+                if (IPTV.groupOrder) {   // (Countries first, as on the IPTV page: your countries' groups at the top)
+                    list = IPTV.groupOrder(list.map(function (g) { return { name: g.title, g: g }; })).map(function (x) { return x.g; });
+                }
                 pickMany(U.t('Groups to read from “{name}”', { name: label }), list.map(function (g) { return { key: g.id, label: g.title, n: g.n, note: g.n ? U.tn(g.n, '{n} channel', '{n} channels') : '' }; }), {
                     on: playlist.genres, none: true, phone: true,
                     button: function (n) { return n ? U.tn(n, 'Read {n} group', 'Read {n} groups') : portal ? U.t('Read as Stalker channels says') : U.t('Read every group'); }

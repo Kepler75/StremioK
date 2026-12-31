@@ -1,6 +1,6 @@
 {
   "name": "stremiok",
-  "version": "2.5.4",
+  "version": "2.5.5",
   "description": "StremioK streaming client for Tizen 3.0+ Samsung TVs (TizenBrew app module).",
   "packageType": "app",
   "appName": "StremioK",
@@ -13,6 +13,8 @@
     "js",
     "service",
     "!service/vendor/src",
+    "update.json",
+    "update.sig",
     "icon.png",
     "config.xml",
     "README.md",

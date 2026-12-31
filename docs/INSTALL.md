@@ -127,6 +127,11 @@ The docs and scripts stay out of the package.
   documentation for how and when it refreshes a module). TizenBrew can list a new version some
   hours before it reaches the TV: if the version at the bottom right of Settings is older than
   TizenBrew's, close StremioK and open it again later.
+- **Apps2Samsung or Tizen Studio, from 2.5.5:** StremioK can update itself (Settings › About ›
+  *Updates*: Automatic, Ask first, **Off**). It downloads the newer version to the TV, checks
+  it's the one StremioK published, and opens in it the next time you start StremioK. A version
+  that needs TV permissions yours hasn't got says so in About: install its `.wgt`. Not yet on
+  2016 TVs.
 - **Apps2Samsung:** install the newer release's `.wgt` the same way.
 - **Tizen Studio:** build and install again from the newer code.
 

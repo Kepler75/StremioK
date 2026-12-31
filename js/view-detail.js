@@ -57,7 +57,7 @@
 
     function renderLive(type, id, preview, channels, opts) {
         newPage();
-        _d = { type: type, id: id, meta: preview || { id: id, type: type }, mode: 'streams',
+        _d = { type: type, id: id, openedAs: type, meta: preview || { id: id, type: type }, mode: 'streams',
             season: null, preview: preview || null, target: null,
             streamId: id, streamLabel: (preview && (preview.name || preview.title)) || '', streams: null,
             exitToBack: true, live: true, channels: channels || null };
@@ -93,7 +93,7 @@
     // opts.resume: a Continue Watching entry to play straight away (see startResume).
     function renderDetail(type, id, preview, target, opts) {
         newPage();
-        _d = { type: type, id: id, meta: null, mode: 'info', season: null, preview: preview || null, target: target || null };
+        _d = { type: type, id: id, openedAs: type, meta: null, mode: 'info', season: null, preview: preview || null, target: target || null };
         var resume = (opts && opts.resume) || null, playBest = !!(opts && opts.playBest);   // (playBest: the remote's Play key)
         var s = scr('detail');
         U.clear(s);
@@ -1883,6 +1883,33 @@
         if (_d.type !== 'movie' || _d.addonType || !/^tt\d+$/.test(tt) || /^tt\d/.test(videoId) || videoId !== (m.id || _d.id)) { return []; }
         return [tt];
     }
+    // The title's own sources (not an episode's) asked by the ids Stremio would use too (2.5.5.1):
+    // its details' defaultVideoId (behaviorHints: "ask by this id"), its only video when that has
+    // an id of its own (no files of its own), and its details' id when the card's was another.
+    // Content that's no film or series (an addon's "tv", "events", "other"…) is often served so.
+    function titleIdsAlso(videoId) {
+        var m = _d.meta || {}, out = [], bh = m.behaviorHints || {};
+        if (videoId !== _d.id && videoId !== m.id) { return out; }
+        function add(x) { x = typeof x === 'string' ? x : ''; if (x && x.length <= 400 && x !== videoId && out.indexOf(x) === -1) { out.push(x); } }
+        add(bh.defaultVideoId);
+        var vids = Array.isArray(m.videos) ? m.videos.filter(function (v) { return v && v.id; }) : [];
+        if (vids.length === 1 && !(vids[0].streams && vids[0].streams.length)) { add('' + vids[0].id); }
+        add(m.id);
+        return out;
+    }
+    // ...and by the type it was opened as, or its details say, when the type asked found none
+    // (2.5.5.1: a title shown as a series, or a film, whose addons serve it as "other", "tv"…).
+    function streamsAnyType(ids, onUpdate, force) {
+        var tried = [addonType()], m = _d.meta || {};
+        function next(list) {
+            if (list && list.length) { return list; }
+            var t = [_d.openedAs, m.type].filter(function (x) { return typeof x === 'string' && x && tried.indexOf(x) === -1; })[0];
+            if (!t) { if (list) { return list; } throw new Error('no sources'); }
+            tried.push(t);
+            return streamsFor(t, ids, onUpdate, force).then(next, function () { return next(null); });
+        }
+        return streamsFor(tried[0], ids, onUpdate, force).then(next, function () { return next(null); });
+    }
     // Sources for several ids of one title, as one list (as each answers, like getStreams).
     function streamsFor(type, ids, onUpdate, force) {
         if (ids.length === 1) { return Stremio.getStreams(type, ids[0], onUpdate, force); }
@@ -1954,7 +1981,7 @@
                 setTimeout(function () { _d._redrawAfterModal = false; if (here() && !V.isModalOpen() && !Player.isActive()) { redrawKeepingFocus(); } }, 0);
             });
         }
-        streamsFor(addonType(), [videoId].concat(imdbAlso(videoId)), function (list, pending) {
+        streamsAnyType([videoId].concat(imdbAlso(videoId), titleIdsAlso(videoId)), function (list, pending) {
             if (pending > 0 && list.length) { show(list, pending); }   // partial: only once there's something to pick
         }, force).then(function (list) {
             if (!here() && !Player.isActive()) { U.spinner(false); }
@@ -2289,6 +2316,13 @@
         return vids;
     }
 
+    // The episode after this one, as the player's Next goes (only those out; no date: out).
+    function nextOut(id) {
+        if (_d.type !== 'series' || !_d.meta || !_d.meta.videos) { return null; }
+        var now = Date.now(), ord = orderedEpisodes(_d.meta).filter(function (v) { return v.id === id || !(airsAt(v) > now); });
+        var i = ord.findIndex(function (v) { return v.id === id; });
+        return (i >= 0 && i < ord.length - 1) ? ord[i + 1] : null;
+    }
     function epMeta(v) {
         var at = airsAt(v);
         return { type: 'series', id: v.id,
@@ -2389,9 +2423,14 @@
             if (direct && !page.directFailed && _d === page) { App.back(); return; }   // (Home redrawn if Continue Watching changed)
             // a channel's video played straight away: back on the channel's videos, on it
             if (directList && !page.directFailed && _d === page && hasEpisodeList()) { _d.mode = 'info'; _d.target = videoId; drawDetail(); return; }
-            // A finished series episode (now marked watched) returns to the episode list,
-            // focused on that episode; otherwise back to the source list it was played from.
-            if (how && how.finished && hasEpisodeList()) { _d.mode = 'info'; _d.target = videoId; }
+            // A finished series episode (now marked watched) returns to the episode list, focused
+            // on the next one out (the next season's first after a season's last; the last of
+            // all: on it); otherwise back to the source list it was played from.
+            if (how && how.finished && hasEpisodeList()) {
+                var after = nextOut(videoId);
+                _d.mode = 'info'; _d.target = after ? after.id : videoId;
+                if (after && _d.season !== null) { _d.season = (after.season === undefined ? 1 : after.season); }
+            }
             else if (_d.mode === 'info') { _d.target = videoId; }   // back on a list: focus what was playing
             drawDetail();
         };

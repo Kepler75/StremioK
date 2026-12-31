@@ -348,7 +348,7 @@
         }));
         // The IPTV, Sports and Radio tabs: rows, or the channel browser (js/view-iptv.js); Sports and
         // Radio: their own tabs, or inside IPTV (then IPTV's layout is theirs)
-        var LAYOUTS = [['rows', U.t('Rows (default)')], ['browser', U.t('Channel browser: groups, channels, what’s on')], ['preview', U.t('Channel browser: groups, channels, what’s on, preview')]];
+        var LAYOUTS = [['rows', U.t('Rows (default)')], ['browser', U.t('Channel browser: groups, channels, what’s on')], ['pickpreview', U.t('Channel browser: groups, channels, what’s on, preview')], ['autopreview', U.t('Channel browser: groups, channels, what’s on, auto-preview')]];
         function layoutRow(label, pref) {
             wrap.appendChild(subPickRow(label, LAYOUTS, 'v', {
                 get: function () { var o = {}; o.v = Stremio.getPrefs()[pref]; return o; },
@@ -1045,18 +1045,87 @@
     }
     function latestKnown() { var l = U.store.get(LATEST_KEY, null); return l && typeof l.v === 'string' ? l : null; }
     // opening: true when StremioK opens (the notice, if on and not told for that version yet)
+    // ----- In-place updates (the sideloaded .wgt): service/index.js (updCheck … updHandoff) and
+    // index.html's boot. Settings › About › Updates: Automatic (downloaded on its own, opens on the
+    // next start), Ask first (said; Download in About), Off (the notice only, as before). Not on
+    // 2016 TVs yet (Tizen 2.4: not tried there).
+    var UPD_LS = 'stremiok.upd.', UPD_EVERY = 6 * 3600 * 1000, _updStatus = null, _updRestarted = false;
+    function updLs(k, v) {
+        try { if (v === undefined) { return localStorage.getItem(UPD_LS + k); } if (v === null) { localStorage.removeItem(UPD_LS + k); } else { localStorage.setItem(UPD_LS + k, v); } } catch (e) {}
+        return null;
+    }
+    function updOn() { return typeof YTPlay !== 'undefined' && !!YTPlay.updAsk && YTPlay.installMode() === 'wgt' && !/Tizen 2\./.test((typeof navigator !== 'undefined' && navigator.userAgent) || ''); }
+    function updAsk(path, ms) {
+        return YTPlay.updAsk(path, ms).then(function (st) {
+            _updStatus = st && typeof st === 'object' ? st : null;
+            // (the boot follows the service: its version ready, none when set aside or back to the installed one)
+            if (_updStatus) { if (_updStatus.ready && newer(_updStatus.ready, _updStatus.shell)) { updLs('ver', _updStatus.ready); } else if (!_updStatus.ready) { updLs('ver', null); } }
+            return _updStatus;
+        });
+    }
+    function updWait() {   // (until a download ends: -> its status)
+        return new Promise(function (resolve) {
+            (function poll(n) {
+                setTimeout(function () {
+                    updAsk('/update/status').then(function (st) { if (st && st.state === 'downloading' && n < 400) { poll(n + 1); } else { resolve(st); } }, function () { resolve(null); });
+                }, 3000);
+            })(0);
+        });
+    }
+    // Asked, and downloaded when Automatic (or get): -> its status; said once a version when ready
+    function updRun(get) {
+        var mode = Stremio.getPrefs().updates;
+        if (!updOn() || (mode === 'off' && !get)) { return Promise.resolve(null); }
+        return updAsk(mode === 'auto' || get ? '/update/check?get=1' : '/update/check', 30000).then(function (st) {
+            return st && st.state === 'downloading' ? updWait() : st;
+        }).then(function (st) {
+            if (st && st.state === 'ready' && st.ready && st.ready !== appVersion() && updLs('told') !== st.ready && Stremio.getPrefs().updateNotices && !(typeof Player !== 'undefined' && Player.isActive())) {
+                updLs('told', st.ready);
+                U.toast(U.t('StremioK {version} is ready: it opens the next time you start StremioK', { version: st.ready }), 8000);
+            }
+            return st;
+        }, function () { return null; });
+    }
+    // StremioK reached Home: its tries counted from 0 again; a version whose page didn't start set
+    // aside; a service still running the other version's code (started before) started again
+    function updateStarted() {
+        if (!updOn()) { return; }
+        updLs('tries', null);
+        var failed = updLs('failed');
+        (failed ? updAsk('/update/bad?v=' + encodeURIComponent(failed) + '&why=' + encodeURIComponent('its page didn’t reach Home')).then(function () {
+            updLs('failed', null);
+            U.toast(U.t('StremioK {version} didn’t start: back to the installed version', { version: failed }), 8000);
+        }) : Promise.resolve()).then(function () { return updAsk('/update/ok'); }).then(function (st) {
+            var page = appVersion(), after = st && (st.ready && newer(st.ready, st.shell) ? st.ready : st.shell);
+            if (st && page && st.own && st.own !== page && after === page && !_updRestarted) {
+                _updRestarted = true;
+                U.log('update', 'The service runs StremioK ' + st.own + ', this page ' + page + ': started again');
+                YTPlay.updAsk('/update/restart').then(null, function () {});
+            }
+        }).then(null, function () {});
+        setInterval(function () { if (!(typeof Player !== 'undefined' && Player.isActive())) { checkVersion(true); } }, UPD_EVERY);
+    }
+    V.updateStarted = updateStarted;
+    function updRestart() {   // (StremioK opens again: the service too, so the version ready runs)
+        updLs('tries', null);
+        var go = function () { setTimeout(function () { try { window.location.reload(); } catch (e) {} }, 800); };
+        YTPlay.updAsk('/update/restart').then(go, go);
+    }
     function checkVersion(opening) {
-        if (opening && !Stremio.getPrefs().updateNotices) { return Promise.resolve(null); }
+        var p = Stremio.getPrefs(), auto = updOn() && p.updates === 'auto';
+        if (opening && !p.updateNotices && !auto) { return Promise.resolve(null); }
         return U.getJSON(NPM_LATEST, 8000, 65536, null, null, null, true).then(function (j) {
             var v = j && typeof j.version === 'string' && /^\d+\.\d+\.\d+$/.test(j.version) ? j.version : '';
             if (!v) { return null; }
             var was = latestKnown() || {}, l = { v: v, at: Date.now(), told: was.told || '' };
-            if (opening && newer(v, appVersion()) && l.told !== v && !(typeof Player !== 'undefined' && Player.isActive())) {
-                l.told = v;
-                U.toast(U.t('StremioK {version} is out: Settings › About', { version: v }), 8000);
-            }
             U.store.set(LATEST_KEY, l);
-            return l;
+            return (opening && auto && newer(v, appVersion()) ? updRun(false) : Promise.resolve(null)).then(function (st) {
+                if (opening && p.updateNotices && newer(v, appVersion()) && l.told !== v && !(st && /^(ready|downloading)$/.test(st.state)) && !(typeof Player !== 'undefined' && Player.isActive())) {
+                    l.told = v; U.store.set(LATEST_KEY, l);
+                    U.toast(U.t('StremioK {version} is out: Settings › About', { version: v }), 8000);
+                }
+                return l;
+            });
         }, function () { return null; });
     }
     V.checkVersion = checkVersion;
@@ -1078,14 +1147,44 @@
         wrap.appendChild(U.el('h2', null, U.t('About')));
         var ver = appVersion(), l = latestKnown(), tb = typeof YTPlay !== 'undefined' && YTPlay.installMode && YTPlay.installMode() === 'tizenbrew';
         var row = function (name, val, el) { var r = el || U.el('div', 'addon-item focusable diag-row'); r.appendChild(U.el('div', 'a-name', name)); if (val) { r.appendChild(U.el('div', 'a-url', val)); } wrap.appendChild(r); return r; };
-        row(U.t('Installed version'), 'StremioK ' + (ver || '?') + (typeof YTPlay !== 'undefined' && YTPlay.installLabel ? '   ·   ' + YTPlay.installLabel() : ''));
+        var on = updOn(), st = on ? _updStatus : null, upMode = Stremio.getPrefs().updates, fromUpd = !!(st && st.shell && ver && ver !== st.shell);
+        row(U.t('Installed version'), 'StremioK ' + (ver || '?') + (fromUpd ? '   ·   ' + U.t('downloaded; installed: {version}', { version: st.shell }) : '') + (typeof YTPlay !== 'undefined' && YTPlay.installLabel ? '   ·   ' + YTPlay.installLabel() : ''));
         var up = l && newer(l.v, ver);
-        row(U.t('Latest version'), !l ? U.t('Not checked yet') : up ? U.t('StremioK {version}: {how}', { version: l.v, how: tb ? U.t('TizenBrew gets it on its own; open StremioK again in a while') : U.t('install its .wgt from your computer, as before') }) : U.t('StremioK {version}: you have it', { version: l.v }));
+        var how = tb ? U.t('TizenBrew gets it on its own; open StremioK again in a while')
+            : !on || upMode === 'off' || !st ? U.t('install its .wgt from your computer, as before')
+            : st.state === 'downloading' ? U.t('downloading: {done} of {total} files', { done: st.done, total: st.total })
+            : st.ready === l.v ? U.t('downloaded: it opens the next time you start StremioK')
+            : st.state === 'available' ? U.t('ready to download (below)')
+            : st.state === 'reinstall' ? U.t('it needs a new install: its .wgt from your computer, as before')
+            : U.t('install its .wgt from your computer, as before') + (st.why ? ' (' + st.why + ')' : '');
+        row(U.t('Latest version'), !l ? U.t('Not checked yet') : up ? U.t('StremioK {version}: {how}', { version: l.v, how: how }) : U.t('StremioK {version}: you have it', { version: l.v }));
+        if (on && st) {
+            var act = function (name, sub, fn) { var r = row(name, sub); r.__onselect = fn; return r; };
+            if (st.state === 'available' && st.latest) {
+                act(U.t('Download StremioK {version}', { version: st.latest }), U.t('It opens the next time you start StremioK'), function () {
+                    U.toast(U.t('Downloading StremioK {version}…', { version: st.latest }), 4000);
+                    updRun(true).then(function () { if (_settingsSection === 'about') { renderSettings(); } });
+                });
+            }
+            if (st.ready && st.ready !== ver && newer(st.ready, st.shell)) { act(U.t('Restart StremioK now'), U.t('StremioK {version} opens', { version: st.ready }), updRestart); }
+            if (fromUpd) {
+                act(U.t('Go back to the installed version'), U.t('StremioK {version}, as installed from your computer', { version: st.shell }), function () {
+                    YTPlay.updAsk('/update/installed').then(function () { updLs('ver', null); updRestart(); }, function () { U.toast(U.t('StremioK’s service didn’t answer'), 5000); });
+                });
+            }
+        }
         wrap.appendChild(subPickRow(U.t('New version notices'), [['on', U.t('On')], ['off', U.t('Off')]], 'updateNotices', {
             get: function () { return { updateNotices: Stremio.getPrefs().updateNotices ? 'on' : 'off' }; },
             set: function (cfg) { Stremio.setPref('updateNotices', cfg.updateNotices === 'on'); }
         }));
         wrap.appendChild(U.el('div', 'hint', U.t('When StremioK opens, it asks npm for the latest version and says once when there’s a newer one.')));
+        if (on) {
+            wrap.appendChild(subPickRow(U.t('Updates'), [['auto', U.t('Automatic')], ['ask', U.t('Ask first')], ['off', U.t('Off')]], 'updates', {
+                get: function () { return { updates: Stremio.getPrefs().updates }; },
+                set: function (cfg) { Stremio.setPref('updates', cfg.updates); }
+            }));
+            wrap.appendChild(U.el('div', 'hint', U.t('Automatic: a newer StremioK is downloaded to the TV, checked as the one StremioK published, and opens the next time you start it; your settings stay. A version that needs a new install says so.')));
+        }
         wrap.appendChild(U.el('h2', 'about-changes', U.t('What changed')));
         var box = U.el('div', null);
         wrap.appendChild(box);
@@ -1109,6 +1208,11 @@
                 .then(function () { if (_settingsSection === 'about') { fill(); } });
         }
         checkVersion(false).then(function (n) { if (n && _settingsSection === 'about' && (!l || n.v !== l.v)) { renderSettings(); } });   // (asked again: the latest now)
+        if (on) {   // (the updater's own status, asked again (Off: not asked): shown again when it changed)
+            var same = function (a) { return JSON.stringify(a, function (k, x) { return k === 'checkedAt' ? undefined : x; }); }, was = same(st);
+            var recent = st && st.checkedAt && Date.now() - st.checkedAt < 60000;   // (asked a minute ago: its status only, no loop)
+            updAsk(upMode === 'off' || recent || (st && /^(checking|downloading)$/.test(st.state)) ? '/update/status' : '/update/check', 30000).then(function (n2) { if (_settingsSection === 'about' && same(n2) !== was) { renderSettings(); } }, function () {});
+        }
         focusSettings();
     }
     function appVersion() {

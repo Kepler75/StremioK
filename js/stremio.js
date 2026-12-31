@@ -197,6 +197,7 @@ var Stremio = (function () {
             searchPeople: p.searchPeople !== false,   // Settings › Home › Search results: the People row (TMDB) in Search (on unless turned off): view-search's hasPeople
             homeLibrary: p.homeLibrary !== false,   // Settings › Home › Library under Continue Watching (on unless turned off): view-home's libraryRow
             updateNotices: p.updateNotices !== false,   // Settings › About › New version notices (on unless turned off): Views.checkVersion
+            updates: p.updates === 'ask' || p.updates === 'auto' ? p.updates : 'off',   // Settings › About › Updates (the sideloaded .wgt): downloaded on their own, asked first, or not at all (Views.checkVersion); Off until you choose (2.5.5)
             watchedCards: p.watchedCards === 'dim' || p.watchedCards === 'hide' ? p.watchedCards : 'show',   // Settings > Appearance: watched titles' cards ticked, dimmed too, or left out of rows
             homePreview: p.homePreview !== false,      // Settings > Home: Continue Watching on the TV's home bar (js/hubpreview.js)
             homePreviewOrder: p.homePreviewOrder === 'watching' ? 'watching' : 'recent',   // ...its tiles: the latest first, or as in Watching
@@ -204,9 +205,9 @@ var Stremio = (function () {
             menuOrder: wordList(p.menuOrder, 20, 20),     // ...and the menu's order (see ViewParts.menuOrder)
             startTab: /^[a-z]{1,20}$/.test(p.startTab || '') ? p.startTab : 'continue',   // Settings > Home > Start on: the Home tab a launch opens on
             liveBehind: p.liveBehind === true,   // Settings › Playback › Live TV: BACK on a live channel plays it on behind the menus
-            iptvLayout: p.iptvLayout === 'browser' || p.iptvLayout === 'preview' ? p.iptvLayout : 'rows',   // Settings › Home › IPTV tab: rows, the channel browser, or the browser with a preview of the focused channel (js/view-iptv.js)
-            sportLayout: p.sportLayout === 'browser' || p.sportLayout === 'preview' ? p.sportLayout : 'rows',   // (the Sports tab and the Radio tab: the same three, js/view-iptv.js)
-            radioLayout: p.radioLayout === 'browser' || p.radioLayout === 'preview' ? p.radioLayout : 'rows',
+            iptvLayout: p.iptvLayout === 'preview' ? 'autopreview' : /^(browser|pickpreview|autopreview)$/.test(p.iptvLayout || '') ? p.iptvLayout : 'rows',   // (2.5.4.6: 'preview', the focused channel's before, is 'autopreview'; OK's pick: 'pickpreview') Settings › Home › IPTV tab: rows, the channel browser, or the browser with a preview of the focused channel (js/view-iptv.js)
+            sportLayout: p.sportLayout === 'preview' ? 'autopreview' : /^(browser|pickpreview|autopreview)$/.test(p.sportLayout || '') ? p.sportLayout : 'rows',   // (the Sports tab and the Radio tab: the same three, js/view-iptv.js)
+            radioLayout: p.radioLayout === 'preview' ? 'autopreview' : /^(browser|pickpreview|autopreview)$/.test(p.radioLayout || '') ? p.radioLayout : 'rows',
             liveTabs: p.liveTabs === 'iptv' ? 'iptv' : 'own',   // Settings › Home › Sports and Radio: their own tabs, or inside IPTV (js/view-home.js catsForTab)
             hideWords: wordList(p.hideWords, 30, 40),     // Settings > Source ranking: sources with these words at the bottom
             hideTitles: wordList(p.hideTitles, 30, 40),   // Settings › Home › Hide titles with these words: left out of addon catalogs (getCatalog)

@@ -3103,6 +3103,7 @@ function handle(req, res) {
         res.setHeader('Cache-Control', 'no-store');
         res.setHeader('X-Content-Type-Options', 'nosniff');
         if (path === '/health' && req.method === 'GET') { send(res, 200, 'text/plain', 'ok'); return; }
+        if (/^\/app\/\d/.test(path) && req.method === 'GET' && callerProblem(req) !== 'host') { updServe(path, res); return; }   // (a downloaded version's files, for the page: see updServe)
         var who = callerProblem(req);
         // The app's own guide POSTs: a browser sends an Origin with every POST (the app's page is
         // file://: "null"); let through with the token, or the guide ticket (for an app that can't
@@ -3132,6 +3133,7 @@ function handle(req, res) {
             res.on('close', function () { clearTimeout(deadline); if (!res.finished) { leaveAll(); } });
         }
 
+        if (/^\/update\//.test(path)) { updControl(req, res, path, parts[1]); return; }   // (in-place updates: see updControl)
         if (givePost) {
             if (+(req.headers['content-length'] || 0) > GIVE_MAX) { send(res, 413, 'text/plain', 'too much'); req.resume(); return; }
             var gbody = '', gover = false;
@@ -9080,6 +9082,10 @@ function m3uXtream(src, put, end, setHeader) {
         var o = null;
         try { o = JSON.parse(acct); } catch (e) { o = null; }
         var si = o && o.server_info, ts = si && +si.timestamp_now, local = si && Date.parse(String(si.time_now || '').replace(' ', 'T') + 'Z');
+        // (2.5.4.5: an account that allows only MPEG-TS (allowed_output_formats ["ts"]) answers HLS
+        // links with 403: its channels as MPEG-TS, whatever its Format says)
+        var fmts = o && o.user_info && o.user_info.allowed_output_formats;
+        if (ext === 'm3u8' && Array.isArray(fmts) && fmts.length && fmts.indexOf('m3u8') === -1 && fmts.indexOf('ts') !== -1) { ext = 'ts'; log('iptv: this Xtream account allows only MPEG-TS: its channels as MPEG-TS'); }
         if (ts > 0 && local > 0) {
             var mins = Math.round((local / 1000 - ts) / 900) * 15;
             if (mins >= -720 && mins <= 840) { setHeader('#EXTM3U x-tz-offset="' + mins + '"'); }
@@ -9896,6 +9902,332 @@ function entryPage(req, res) {
     } catch (err) { send(res, 500, 'text/plain', 'error'); }
 }
 
+// ---------- In-place updates (dev 2.5.4.4) ----------
+// The installed .wgt stays as it is (its config.xml, its signature); a newer StremioK, from npm
+// through jsDelivr, runs instead of its code: this service checks it, downloads it whole into
+// <app data>/update/<version>/ and, from its next start, hands over to that copy's service
+// (updHandoff, at the end of this file); index.html's boot writes that copy's page in, its files
+// served from /app/<version>/. Only what the maintainer signed is used: update.json (every file's
+// SHA-256 and size, the oldest installed version it runs on: minShell) and update.sig (its RSA
+// signature, checked with service/update-key.pem). What needs a new .wgt (config.xml changed:
+// a privilege, a service) says so and is left to your computer. A copy that doesn't start (its
+// service three times, its page twice) is set aside; a newer .wgt installed by hand always wins.
+// Only the sideloaded .wgt (TizenBrew updates itself). Nothing about you is sent.
+var UPD_LATEST = ['https://data.jsdelivr.com/v1/packages/npm/stremiok/resolved?specifier=latest', 'https://registry.npmjs.org/stremiok/latest'];
+var UPD_CDN = 'https://cdn.jsdelivr.net/npm/stremiok@{v}/';
+var UPD_TRIES = 3, UPD_STALL_MS = 30000, UPD_PARALLEL = 2, UPD_MAX_FILES = 3000, UPD_MAX_BYTES = 200 * 1048576, UPD_SPARE = 16 * 1048576;
+var _upd = { state: 'idle', why: '', latest: '', minShell: '', total: 0, done: 0, bytes: 0, size: 0, checkedAt: 0 };
+var _updAgent = null;
+function updNewer(a, b) {   // (is version a newer than b: "2.5.10" > "2.5.9")
+    var x = String(a || '').split('.'), y = String(b || '').split('.');
+    for (var i = 0; i < Math.max(x.length, y.length); i++) { var d = (+x[i] || 0) - (+y[i] || 0); if (d) { return d > 0; } }
+    return false;
+}
+function updVersionOk(v) { return typeof v === 'string' && /^\d{1,4}(\.\d{1,4}){2,3}$/.test(v); }
+// The version a config.xml next to a service file names (its <widget version="…">)
+function updConfigVersion(serviceFile) {
+    try {
+        var t = String(require('fs').readFileSync(require('path').join(require('path').dirname(serviceFile), '..', 'config.xml'), 'utf8'));
+        var m = /<widget\b[^>]*\sversion="([^"]+)"/.exec(t);
+        return m && updVersionOk(m[1]) ? m[1] : '';
+    } catch (e) { return ''; }
+}
+// What runs here (this file's version), and the installed .wgt's (the shell's: what an update must fit)
+function updOwn() { return typeof __filename === 'string' ? updConfigVersion(__filename) : ''; }
+function updShell() { return (typeof global !== 'undefined' && global.__stremiokUpd && global.__stremiokUpd.shell) || updOwn(); }
+function updShellFile() { return (typeof global !== 'undefined' && global.__stremiokUpd && global.__stremiokUpd.shellFile) || (typeof __filename === 'string' ? __filename : ''); }
+// Where updates are kept: the app's own folder (never the system's temporary one: emptied on a
+// restart), null when there's none (or under TizenBrew)
+function updDir() {
+    if (UNDER_TIZENBREW || typeof __filename !== 'string') { return null; }
+    var d = saveDir();
+    if (!d || /\/stremiok-(app|tb)$/.test(d)) { return null; }
+    return d + '/update';
+}
+function updKey() {
+    try {
+        var k = String(require('fs').readFileSync(require('path').join(require('path').dirname(updShellFile()), 'update-key.pem'), 'utf8'));
+        return /-----BEGIN PUBLIC KEY-----/.test(k) ? k : '';
+    } catch (e) { return ''; }
+}
+function updRead() {
+    var s = null, d = updDir();
+    try { s = JSON.parse(String(require('fs').readFileSync(d + '/state.json', 'utf8'))); } catch (e) {}
+    s = s && typeof s === 'object' ? s : {};
+    if (!s.bad || typeof s.bad !== 'object') { s.bad = {}; }
+    return s;
+}
+function updWrite(s) {
+    var d = updDir();
+    if (!d) { return; }
+    try { updMkdirs(d); require('fs').writeFileSync(d + '/state.json.tmp', JSON.stringify(s), { mode: 384 }); require('fs').renameSync(d + '/state.json.tmp', d + '/state.json'); } catch (e) { log('update: state not saved: ' + e.message); }
+}
+function updMkdirs(p) {
+    var parts = p.split('/'), cur = '', fs = require('fs');
+    for (var i = 1; i < parts.length; i++) { cur += '/' + parts[i]; try { fs.mkdirSync(cur, 448); } catch (e) {} }
+}
+function updRemove(p) {   // (a folder and what's in it)
+    var fs = require('fs');
+    try {
+        if (fs.lstatSync(p).isDirectory()) { fs.readdirSync(p).forEach(function (n) { updRemove(p + '/' + n); }); fs.rmdirSync(p); }
+        else { fs.unlinkSync(p); }
+    } catch (e) {}
+}
+// A manifest checked: signed with the key, this version, safe paths, sizes in bounds -> it, or why not
+function updManifest(text, sig, key, version) {
+    var ok = false;
+    try { var v = crypto.createVerify('RSA-SHA256'); v.update(text); ok = v.verify(key, String(sig || '').trim(), 'base64'); } catch (e) { ok = false; }
+    if (!ok) { return { why: 'its signature isn’t StremioK’s' }; }
+    var m = null;
+    try { m = JSON.parse(text); } catch (e) { return { why: 'unreadable' }; }
+    if (!m || m.version !== version || !updVersionOk(m.minShell || '') || !m.files || typeof m.files !== 'object') { return { why: 'not this version’s' }; }
+    var names = Object.keys(m.files), total = 0;
+    if (!names.length || names.length > UPD_MAX_FILES || !m.files['index.html'] || !m.files['service/index.js']) { return { why: 'incomplete' }; }
+    for (var i = 0; i < names.length; i++) {
+        var f = m.files[names[i]];
+        if (!/^[A-Za-z0-9_][A-Za-z0-9_.\-]*(\/[A-Za-z0-9_][A-Za-z0-9_.\-]*)*$/.test(names[i]) || /(^|\/)\.\.?(\/|$)/.test(names[i]) || !f || !/^[0-9a-f]{64}$/.test(f[0]) || !(f[1] >= 0)) { return { why: 'a file it names isn’t safe: ' + names[i].slice(0, 80) }; }
+        total += f[1];
+    }
+    if (total > UPD_MAX_BYTES) { return { why: 'too large' }; }
+    m.size = total;
+    return { manifest: m };
+}
+function updAgent() {
+    if (!_updAgent) {
+        var o = { keepAlive: true, maxSockets: UPD_PARALLEL };
+        if (caList().length) { o.ca = caList(); }
+        _updAgent = new https.Agent(o);
+    }
+    return _updAgent;
+}
+// One answer over https (redirects followed), at most max bytes -> cb(err, Buffer)
+function updGet(url, max, cb, hops) {
+    cb = once(cb);
+    try {
+        var pu = urllib.parse(url), sec = pu.protocol === 'https:';
+        if (!sec && !(pu.protocol === 'http:' && updSource())) { cb(new Error('not https')); return; }
+        var rq = (sec ? https : http).get({ hostname: pu.hostname, port: pu.port || (sec ? 443 : 80), path: pu.path, agent: sec ? updAgent() : undefined, headers: { 'User-Agent': 'StremioK' } }, function (r) {
+            if (r.statusCode >= 300 && r.statusCode < 400 && r.headers.location && (hops || 0) < 3) { r.resume(); updGet(urllib.resolve(url, r.headers.location), max, cb, (hops || 0) + 1); return; }
+            if (r.statusCode !== 200) { r.resume(); cb(new Error('HTTP ' + r.statusCode)); return; }
+            var parts = [], n = 0;
+            r.on('data', function (c) { n += c.length; if (n > max) { rq.abort(); cb(new Error('too large')); return; } parts.push(c); });
+            r.on('end', function () { cb(null, Buffer.concat(parts)); });
+            r.on('error', function (e) { cb(e); });
+        });
+        rq.on('error', function (e) { cb(e); });
+        rq.setTimeout(20000, function () { rq.abort(); cb(new Error('timed out')); });
+    } catch (e) { cb(e); }
+}
+// One file, streamed into <file>.part, its SHA-256 worked out as it comes; stalled 30 s: given up
+function updFetchTo(url, file, cb, hops) {
+    cb = once(cb);
+    var fs = require('fs'), h = crypto.createHash('sha256'), n = 0, out = null, last = Date.now(), stall = null, rq = null;
+    function end(e, hex) { clearInterval(stall); if (out && e) { try { out.end(); } catch (x) {} } cb(e, hex, n); }
+    try {
+        var pu = urllib.parse(url), sec = pu.protocol === 'https:';
+        if (!sec && !(pu.protocol === 'http:' && updSource())) { end(new Error('not https')); return; }
+        rq = (sec ? https : http).get({ hostname: pu.hostname, port: pu.port || (sec ? 443 : 80), path: pu.path, agent: sec ? updAgent() : undefined, headers: { 'User-Agent': 'StremioK' } }, function (r) {
+            if (r.statusCode >= 300 && r.statusCode < 400 && r.headers.location && (hops || 0) < 3) { r.resume(); clearInterval(stall); updFetchTo(urllib.resolve(url, r.headers.location), file, cb, (hops || 0) + 1); return; }
+            if (r.statusCode !== 200) { r.resume(); end(new Error('HTTP ' + r.statusCode)); return; }
+            out = fs.createWriteStream(file + '.part', { mode: 420 });
+            out.on('error', function (e) { end(e); });
+            r.on('data', function (c) { last = Date.now(); h.update(c); n += c.length; out.write(c); });
+            r.on('error', function (e) { end(e); });
+            r.on('aborted', function () { end(new Error('cut off')); });
+            r.on('end', function () { clearInterval(stall); out.end(function () { cb(null, h.digest('hex'), n); }); });
+        });
+        rq.on('error', function (e) { end(e); });
+        stall = setInterval(function () { if (Date.now() - last > UPD_STALL_MS) { try { rq.abort(); } catch (e) {} end(new Error('nothing for 30 s')); } }, 5000);
+    } catch (e) { end(e); }
+}
+function updFileHex(p) { try { return crypto.createHash('sha256').update(require('fs').readFileSync(p)).digest('hex'); } catch (e) { return ''; } }
+// A test source, for trying an update on a TV before it's public: <app data>/update/source.json,
+// { "latest": "<version>", "base": "http(s)://<host>/…/" } (put there by hand). What it offers is
+// still checked with the installed key.
+function updSource() {
+    var o = null;
+    try { o = JSON.parse(String(require('fs').readFileSync(updDir() + '/source.json', 'utf8'))); } catch (e) { return null; }
+    return o && updVersionOk(o.latest) && /^https?:\/\/[^\s]+\/$/.test(o.base || '') ? o : null;
+}
+function updBase(v) { var src = updSource(); return src ? src.base + v + '/' : UPD_CDN.replace('{v}', v); }
+function updLatest(i, cb) {
+    var src = i === 0 ? updSource() : null;
+    if (src) { log('update: test source ' + src.base + ', latest ' + src.latest); cb(null, src.latest); return; }
+    if (i >= UPD_LATEST.length) { cb(new Error('no answer')); return; }
+    updGet(UPD_LATEST[i], 65536, function (err, b) {
+        var v = '';
+        if (!err) { try { v = JSON.parse(b.toString('utf8')).version; } catch (e) {} }
+        if (updVersionOk(v)) { cb(null, v); } else { updLatest(i + 1, cb); }
+    });
+}
+function updSet(state, why) { _upd.state = state; _upd.why = why || ''; if (why) { log('update: ' + state + ': ' + why); } }
+// Asks for the latest version; download: true fetches it too (Automatic, or asked in Settings)
+function updCheck(download, cb) {
+    cb = once(cb || function () {});
+    if (/^(checking|downloading)$/.test(_upd.state)) { cb(); return; }
+    var key = updKey();
+    if (!updDir()) { updSet('off', 'nowhere to keep it'); cb(); return; }
+    if (!key) { updSet('off', 'this version has no update key'); cb(); return; }
+    updSet('checking');
+    updLatest(0, function (err, latest) {
+        _upd.checkedAt = Date.now();
+        if (err) { updSet('failed', 'the latest version couldn’t be asked: ' + err.message); cb(); return; }
+        _upd.latest = latest;
+        var s = updRead(), own = updOwn();
+        if (!updNewer(latest, own)) { updSet('current'); cb(); return; }
+        if (s.ready === latest && updHas(latest)) { updSet('ready'); cb(); return; }
+        if (s.bad[latest]) { updSet('bad', s.bad[latest]); cb(); return; }
+        var base = updBase(latest);
+        updGet(base + 'update.json', 1048576, function (e1, text) {
+            if (e1) { updSet('noupdate', 'StremioK ' + latest + ' has no update package (' + e1.message + ')'); cb(); return; }
+            updGet(base + 'update.sig', 8192, function (e2, sig) {
+                var r = e2 ? { why: 'no signature' } : updManifest(text.toString('utf8'), sig.toString('utf8'), key, latest);
+                if (!r.manifest) { updSet('failed', 'StremioK ' + latest + '’s update package: ' + r.why); cb(); return; }
+                _upd.minShell = r.manifest.minShell; _upd.size = r.manifest.size;
+                if (updNewer(r.manifest.minShell, updShell())) { updSet('reinstall', 'StremioK ' + latest + ' needs ' + r.manifest.minShell + ' or newer installed'); cb(); return; }
+                if (!download) { updSet('available'); cb(); return; }
+                updDownload(r.manifest, cb);
+            });
+        });
+    });
+}
+function updHas(v) {   // (a version kept here, whole)
+    try { return require('fs').statSync(updDir() + '/' + v + '/index.html').isFile() && require('fs').statSync(updDir() + '/' + v + '/service/index.js').isFile(); } catch (e) { return false; }
+}
+function updDownload(m, cb) {
+    var fs = require('fs'), d = updDir(), part = d + '/' + m.version + '.part', names = Object.keys(m.files), next = 0, running = 0, failed = '', t0 = Date.now();
+    dfOf(updDir().replace(/\/update$/, ''), function (df) {
+        if (df && df.free < m.size * 2 + UPD_SPARE) { updSet('failed', 'not enough room: ' + Math.round(df.free / 1048576) + ' MB free, ' + Math.round((m.size * 2 + UPD_SPARE) / 1048576) + ' MB needed'); cb(); return; }
+        updMkdirs(part);
+        _upd.total = names.length; _upd.done = 0; _upd.bytes = 0;
+        updSet('downloading');
+        log('update: downloading StremioK ' + m.version + ', ' + names.length + ' files');
+        function one() {
+            if (failed) { if (!running) { updSet('failed', failed); cb(); } return; }
+            if (next >= names.length) {
+                if (running) { return; }
+                try {
+                    fs.writeFileSync(part + '/update.json', JSON.stringify(m));
+                    updRemove(d + '/' + m.version);
+                    fs.renameSync(part, d + '/' + m.version);
+                } catch (e) { updSet('failed', 'not kept: ' + e.message); cb(); return; }
+                var s = updRead();
+                if (s.ready && s.ready !== m.version) { s.prev = s.ready; }
+                s.ready = m.version; s.tries = 0;
+                updWrite(s);
+                updTidy(s);
+                log('update: StremioK ' + m.version + ' ready (' + names.length + ' files, ' + Math.round(_upd.bytes / 1024) + ' KB in ' + (Date.now() - t0) + ' ms)');
+                updSet('ready'); cb(); return;
+            }
+            var name = names[next++], f = m.files[name], p = part + '/' + name;
+            try { if (fs.statSync(p).size === f[1] && updFileHex(p) === f[0]) { _upd.done++; one(); return; } } catch (e) {}   // (from a run cut short)
+            running++;
+            updMkdirs(p.split('/').slice(0, -1).join('/'));
+            updFetchTo(updBase(m.version) + name, p, function (err, hex, n) {
+                running--;
+                if (err) { failed = failed || name + ': ' + err.message; }
+                else if (hex !== f[0] || n !== f[1]) { failed = failed || name + ': not the file that was signed'; try { fs.unlinkSync(p + '.part'); } catch (e) {} }
+                else { try { fs.renameSync(p + '.part', p); _upd.done++; _upd.bytes += n; } catch (e) { failed = failed || name + ': ' + e.message; } }
+                one();
+            });
+        }
+        for (var k = 0; k < UPD_PARALLEL; k++) { one(); }
+    });
+}
+// Only the ready version, the one before it (to go back to) and the one running are kept
+function updTidy(s) {
+    var d = updDir(), keep = {}, fs = require('fs');
+    if (!d) { return; }
+    [s.ready, s.prev, typeof global !== 'undefined' && global.__stremiokUpd && global.__stremiokUpd.ver].forEach(function (v) { if (v) { keep[v] = true; } });
+    try { fs.readdirSync(d).forEach(function (n) { if (/^\d/.test(n) && !keep[n] && n.indexOf('.part') === -1) { updRemove(d + '/' + n); } }); } catch (e) {}
+}
+// /app/<version>/<file>: a kept version's files, for the page (index.html's boot). Read-only,
+// public code: no token needed (only the host is checked).
+var UPD_TYPES = { js: 'application/javascript', css: 'text/css', html: 'text/html; charset=utf-8', json: 'application/json', png: 'image/png', jpg: 'image/jpeg', svg: 'image/svg+xml', wasm: 'application/wasm', woff: 'font/woff', woff2: 'font/woff2', ttf: 'font/ttf', md: 'text/plain; charset=utf-8', xml: 'text/xml' };
+function updServe(path, res) {
+    var m = /^\/app\/(\d{1,4}(?:\.\d{1,4}){2,3})\/(.+)$/.exec(path), d = updDir(), rel = '';
+    try { rel = m ? decodeURIComponent(m[2]) : ''; } catch (e) { rel = ''; }
+    var running = typeof global !== 'undefined' && global.__stremiokUpd && global.__stremiokUpd.ver;
+    if (!m || !d || !rel || /(^|\/)\.\.?(\/|$)/.test(rel) || /[\x00\\]/.test(rel) || rel.charAt(0) === '/' || !(m[1] === updRead().ready || m[1] === running) || !updHas(m[1])) { send(res, 404, 'text/plain', 'not found'); return; }   // (the version ready, or the one running: not one set aside)
+    require('fs').readFile(d + '/' + m[1] + '/' + rel, function (err, b) {
+        if (err) { send(res, 404, 'text/plain', 'not found'); return; }
+        send(res, 200, UPD_TYPES[rel.split('.').pop().toLowerCase()] || 'application/octet-stream', b);
+    });
+}
+function updStatus() {
+    var s = updRead();
+    return { state: _upd.state, why: _upd.why, own: updOwn(), shell: updShell(), latest: _upd.latest, ready: s.ready && updHas(s.ready) ? s.ready : '', prev: s.prev || '',
+        bad: s.bad, minShell: _upd.minShell, total: _upd.total, done: _upd.done, bytes: _upd.bytes, size: _upd.size, checkedAt: _upd.checkedAt, keyed: !!updKey(), dir: !!updDir() };
+}
+// /update/status, /update/check?get=1 (asks; get: downloads too), /update/ok (StremioK reached its
+// Home: its tries counted again from 0), /update/bad?v= (its page didn't start: set aside),
+// /update/installed (back to the installed .wgt), /update/source?latest=&base= (a test source,
+// see updSource; none: cleared), /update/restart (this service stops; StremioK
+// starts it again, which hands over to the version ready). StremioK only (entryAllowed).
+function updControl(req, res, path, query) {
+    if (!entryAllowed(req, query)) { send(res, 403, 'text/plain', 'not allowed'); return; }
+    var q = {};
+    String(query || '').split('&').forEach(function (kv) { var i = kv.indexOf('='); if (i > 0) { try { q[kv.slice(0, i)] = decodeURIComponent(kv.slice(i + 1)); } catch (e) {} } });
+    var s;
+    if (path === '/update/status') { send(res, 200, 'application/json', JSON.stringify(updStatus())); return; }
+    if (path === '/update/check') {
+        if (q.get === '1') { updCheck(true); setTimeout(function () { send(res, 200, 'application/json', JSON.stringify(updStatus())); }, 50); return; }
+        updCheck(false, function () { send(res, 200, 'application/json', JSON.stringify(updStatus())); });
+        return;
+    }
+    if (path === '/update/ok') { s = updRead(); if (s.tries) { s.tries = 0; updWrite(s); } send(res, 200, 'application/json', JSON.stringify(updStatus())); return; }
+    if (path === '/update/bad' && updVersionOk(q.v || '')) {
+        s = updRead(); s.bad[q.v] = String(q.why || 'it didn’t start').slice(0, 200);
+        if (s.ready === q.v) { s.ready = ''; }
+        updWrite(s); updSet('bad', s.bad[q.v]); log('update: StremioK ' + q.v + ' set aside: ' + s.bad[q.v]);
+        send(res, 200, 'application/json', JSON.stringify(updStatus())); return;
+    }
+    if (path === '/update/source') {   // (the test source set, or cleared: see updSource)
+        try {
+            if (q.latest && q.base) { updMkdirs(updDir()); require('fs').writeFileSync(updDir() + '/source.json', JSON.stringify({ latest: q.latest, base: q.base }), { mode: 384 }); }
+            else { require('fs').unlinkSync(updDir() + '/source.json'); }
+        } catch (e) {}
+        send(res, 200, 'application/json', JSON.stringify({ source: updSource() })); return;
+    }
+    if (path === '/update/installed') { s = updRead(); s.ready = ''; updWrite(s); if (_upd.state === 'ready') { updSet('idle'); } send(res, 200, 'application/json', JSON.stringify(updStatus())); return; }
+    if (path === '/update/restart') {
+        send(res, 200, 'text/plain', 'restarting');
+        log('update: restarting, as StremioK asked');
+        setTimeout(function () { try { process.exit(0); } catch (e) {} }, 300);
+        return;
+    }
+    send(res, 404, 'text/plain', 'not found');
+}
+// At start: the version ready runs instead of this one, its service from its folder in this
+// process (its data where this one's is: STREMIOK_DATA). Not when this already is that copy, a
+// newer .wgt was installed by hand since, or it failed to start UPD_TRIES times. -> true: handed over.
+function updHandoff() {
+    if (UNDER_TIZENBREW || typeof __filename !== 'string' || typeof global === 'undefined' || global.__stremiokUpd) { return false; }
+    if (typeof process !== 'undefined' && process.env && process.env.STREMIOK_DATA) { return false; }   // (Android: its own)
+    var d = updDir();
+    if (!d) { return false; }
+    var s = updRead(), v = s.ready, own = updOwn();
+    if (!v) { return false; }
+    if (!updNewer(v, own) || !updHas(v)) { if (!updNewer(v, own)) { s.ready = ''; updWrite(s); log('update: StremioK ' + own + ' installed, newer than ' + v + ': that one put aside'); } return false; }
+    if ((s.tries || 0) >= UPD_TRIES) { s.bad[v] = 'its service didn’t keep running'; s.ready = ''; s.tries = 0; updWrite(s); log('update: StremioK ' + v + ' set aside: its service stopped ' + UPD_TRIES + ' times'); return false; }
+    var file = d + '/' + v + '/service/index.js', m = null;
+    try { m = JSON.parse(String(require('fs').readFileSync(d + '/' + v + '/update.json', 'utf8'))); } catch (e) {}
+    if (!m || !m.files || !m.files['service/index.js'] || updFileHex(file) !== m.files['service/index.js'][0]) { s.bad[v] = 'its files changed on the TV'; s.ready = ''; updWrite(s); log('update: StremioK ' + v + ' set aside: its service isn’t the one checked'); return false; }
+    s.tries = (s.tries || 0) + 1; updWrite(s);
+    try {
+        process.env.STREMIOK_DATA = saveDir();
+        global.__stremiokUpd = { ver: v, shell: own, shellFile: __filename };
+        log('update: StremioK ' + v + ' runs instead of the installed ' + own);
+        require(file);
+        return true;
+    } catch (e) {
+        try { delete global.__stremiokUpd; delete process.env.STREMIOK_DATA; } catch (e2) {}
+        s = updRead(); s.bad[v] = 'its service failed: ' + String(e && e.message).slice(0, 120); s.ready = ''; updWrite(s);
+        log('update: StremioK ' + v + ' set aside: ' + s.bad[v]);
+        return false;
+    }
+}
+
 var server = http.createServer(handle);
 server.maxConnections = MAX_CONNECTIONS;
 server.on('error', function (err) { log('listen error: ' + (err && (err.code || err.message))); });
@@ -10024,6 +10356,9 @@ function packedToTs(buf) {
     return Buffer.concat(out);
 }
 
-server.listen(PORT, '127.0.0.1', function () {
-    log('YouTube resolver on 127.0.0.1:' + PORT + (UNDER_TIZENBREW ? ' (TizenBrew)' : ''));
-});
+// (a newer version downloaded and ready runs instead: its own service listens; see updHandoff)
+if (!updHandoff()) {
+    server.listen(PORT, '127.0.0.1', function () {
+        log('YouTube resolver on 127.0.0.1:' + PORT + (UNDER_TIZENBREW ? ' (TizenBrew)' : '') + (typeof global !== 'undefined' && global.__stremiokUpd ? ' (StremioK ' + global.__stremiokUpd.ver + ', downloaded)' : ''));
+    });
+}

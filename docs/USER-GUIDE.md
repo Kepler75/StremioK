@@ -308,8 +308,8 @@ reopens where you left it, unless your addons changed meanwhile.
 - **People** (a type of its own, with a TMDB key): TMDB's popular people, or the people called
   what you search (*Search a name*). OK on one opens their page: their movies and series, best
   known first.
-- A genre that came back empty twice in a row is left out of the genre list for a day; *Show
-  N left out* at the end of the list brings them back.
+- A genre empty twice in a row is left out for a day (*Show N left out* brings it back); a
+  year sent empty is sought through the whole catalog.
 - When an addon sends an empty list for a catalog that had titles earlier, those titles come
   back marked *from earlier: the addon sent nothing just now*; with nothing to fall back on,
   **↻ Try again** asks again.
@@ -547,11 +547,11 @@ HDR10 · Atmos · 5.1 · MKV`).
 
 ### Next episode
 
-- Previous / Next and the episode queued at the credits skip episodes that haven't aired yet.
+- Previous / Next and the episode queued at the credits skip unaired episodes.
 - The next episode plays a source like the one you were watching (the same addon, resolution
   and release group). Its sources are fetched shortly before the credits, so it starts at once.
 - Reaching the credits marks the episode or movie watched (once 80% of it has played) and
-  queues the next episode in Continue Watching.
+  queues the next episode in Continue Watching; leaving, the episode list is on it.
 
 ### Also good to know
 
@@ -728,8 +728,8 @@ An Xtream account's films and series come with its channels, as do a Stalker por
   channel, OK or BACK go back). Not DRM, YouTube or one-connection playlists.
 - **The channel browser** (Settings › Home › *IPTV tab*): the IPTV tab as groups (addons' TV
   feeds last), a group's channels with what's on now, and the focused one's now and next. In the
-  channels, the groups fold to a strip for room; RIGHT on a channel shows the next group. OK watches it, hold OK for its menu. *With preview*: rest on a channel and it plays in the box below, with sound;
-  not while one plays behind the menus.
+  channels, the groups fold to a strip for room; RIGHT on a channel shows the next group. OK watches it, hold OK for its menu. *Preview*: OK plays it in the box below (OK again: full
+  screen); *auto-preview*: the focused one. Not with one playing behind.
 - **Behind the menus** (Settings › Playback › Live TV, off by default): BACK keeps a channel playing
   behind Home. ▶ brings it back full screen, ■ stops it, CH+ / CH− change it; opening anything
   else stops it.

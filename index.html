@@ -4,8 +4,45 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=1920, height=1080, user-scalable=no">
     <title>StremioK</title>
-    <link rel="stylesheet" href="css/style.css?v=2.5.4">
-    <link rel="stylesheet" href="css/modern.css?v=2.5.4">
+    <script>
+    // In-place updates (service/index.js, updHandoff): a newer StremioK, downloaded, checked and
+    // ready (stremiok.upd.ver), is written in here, its files from the service; the rest of this
+    // page goes unread. Not reaching Home twice in a row: set aside (Settings › About says so).
+    (function () {
+        var B = 'http://127.0.0.1:28099', K = 'stremiok.upd.';
+        function ls(k, v) { try { if (v === undefined) { return localStorage.getItem(K + k); } if (v === null) { localStorage.removeItem(K + k); } else { localStorage.setItem(K + k, v); } } catch (e) {} return null; }
+        function newer(a, b) { var x = String(a).split('.'), y = String(b).split('.'); for (var i = 0; i < Math.max(x.length, y.length); i++) { var d = (+x[i] || 0) - (+y[i] || 0); if (d) { return d > 0; } } return false; }
+        if (window.__skUpd || !window.tizen || /^https?:/.test(location.protocol)) { return; }
+        var v = ls('ver'), inst = '';
+        if (!v) { return; }
+        if (ls('skip') === v) { ls('skip', null); return; }   // (this once the installed one: the service didn't answer)
+        try { inst = tizen.application.getAppInfo().version; } catch (e) {}
+        if (!newer(v, inst)) { ls('ver', null); return; }   // (a newer .wgt installed since)
+        var tries = +(ls('tries') || 0);
+        if (tries >= 2) { ls('ver', null); ls('tries', null); ls('failed', v); return; }
+        var html = '', status = 0;
+        try { var x = new XMLHttpRequest(); x.open('GET', B + '/app/' + v + '/index.html', false); x.send(); status = x.status; html = status === 200 ? x.responseText : ''; } catch (e) {}
+        if (status && !html) { ls('ver', null); return; }   // (the service has no such version now)
+        if (!html) {
+            // The service isn't running yet: started, waited for (8 s at most), then this page again
+            document.write('<div style="position:fixed;left:0;top:0;right:0;bottom:0;background:#000"></div><plaintext style="display:none">');
+            try { tizen.application.launchAppControl(new tizen.ApplicationControl('http://tizen.org/appcontrol/operation/service'), tizen.application.getCurrentApplication().appInfo.packageId + '.StremioKProxy', function () {}, function () {}); } catch (e) {}
+            var t0 = new Date().getTime();
+            (function poll() {
+                var y = new XMLHttpRequest();
+                y.onload = function () { location.reload(); };
+                y.onerror = function () { if (new Date().getTime() - t0 > 8000) { ls('skip', v); location.reload(); } else { setTimeout(poll, 250); } };
+                try { y.open('GET', B + '/health', true); y.send(); } catch (e) { y.onerror(); }
+            })();
+            return;
+        }
+        ls('tries', '' + (tries + 1));
+        window.__skUpd = v;
+        document.write('<base href="' + B + '/app/' + v + '/">' + html.replace(/<!DOCTYPE[^>]*>/i, '').replace(/<html[^>]*>/i, '').replace(/<head[^>]*>/i, '') + '<plaintext style="display:none">');
+    })();
+    </script>
+    <link rel="stylesheet" href="css/style.css?v=2.5.5">
+    <link rel="stylesheet" href="css/modern.css?v=2.5.5">
 </head>
 <body>
     <!-- CSS-applied sentinel (kept off-screen); app.js waits for its width before rendering -->
@@ -55,55 +92,55 @@
 
     <!-- Load order matters: polyfills -> util -> iptv -> data -> input -> tvapps -> player parts -> player -> ytplay -> view parts -> views -> app -->
     <!-- ?v= busts the TV webview cache on every release (keep in sync with package.json) -->
-    <script src="js/polyfills.js?v=2.5.4"></script>
-    <script src="js/profiles.js?v=2.5.4"></script>
-    <script src="js/lang/languages.js?v=2.5.4"></script>
-    <script src="js/i18n.js?v=2.5.4"></script>
-    <script src="js/util.js?v=2.5.4"></script>
-    <script src="js/iptv.js?v=2.5.4"></script>
-    <script src="js/xtvod.js?v=2.5.4"></script>
-    <script src="js/stvod.js?v=2.5.4"></script>
-    <script src="js/plugins.js?v=2.5.4"></script>
-    <script src="js/jellyfin.js?v=2.5.4"></script>
-    <script src="js/plex.js?v=2.5.4"></script>
-    <script src="js/epg.js?v=2.5.4"></script>
-    <script src="js/youtube.js?v=2.5.4"></script>
-    <script src="js/stremio.js?v=2.5.4"></script>
-    <script src="js/trakt.js?v=2.5.4"></script>
-    <script src="js/keys.js?v=2.5.4"></script>
-    <script src="js/focus.js?v=2.5.4"></script>
-    <script src="js/tvapps.js?v=2.5.4"></script>
-    <script src="js/player-core.js?v=2.5.4"></script>
-    <script src="js/player-store.js?v=2.5.4"></script>
-    <script src="js/player-lang.js?v=2.5.4"></script>
-    <script src="js/player-quality.js?v=2.5.4"></script>
-    <script src="js/player-subs.js?v=2.5.4"></script>
-    <script src="js/player-audio.js?v=2.5.4"></script>
-    <script src="js/player-controls.js?v=2.5.4"></script>
-    <script src="js/second-channel.js?v=2.5.4"></script>
-    <script src="js/player.js?v=2.5.4"></script>
-    <script src="js/ytplay.js?v=2.5.4"></script>
-    <script src="js/netfolders.js?v=2.5.4"></script>
-    <script src="js/local.js?v=2.5.4"></script>
-    <script src="js/downloads.js?v=2.5.4"></script>
-    <script src="js/stremio-account.js?v=2.5.4"></script>
-    <script src="js/nuvio-import.js?v=2.5.4"></script>
-    <script src="js/nuvio-sync.js?v=2.5.4"></script>
-    <script src="js/stremio-sync.js?v=2.5.4"></script>
-    <script src="js/osk-text.js?v=2.5.4"></script>
-    <script src="js/osk-layouts.js?v=2.5.4"></script>
-    <script src="js/osk.js?v=2.5.4"></script>
-    <script src="js/view-core.js?v=2.5.4"></script>
-    <script src="js/view-home.js?v=2.5.4"></script>
-    <script src="js/view-guide.js?v=2.5.4"></script>
-    <script src="js/view-iptv.js?v=2.5.4"></script>
-    <script src="js/view-detail.js?v=2.5.4"></script>
-    <script src="js/view-search.js?v=2.5.4"></script>
-    <script src="js/view-settings.js?v=2.5.4"></script>
-    <script src="js/view-discover.js?v=2.5.4"></script>
-    <script src="js/views.js?v=2.5.4"></script>
-    <script src="js/app.js?v=2.5.4"></script>
-    <script src="js/hubpreview.js?v=2.5.4"></script>
-    <script src="js/homeassistant.js?v=2.5.4"></script>
+    <script src="js/polyfills.js?v=2.5.5"></script>
+    <script src="js/profiles.js?v=2.5.5"></script>
+    <script src="js/lang/languages.js?v=2.5.5"></script>
+    <script src="js/i18n.js?v=2.5.5"></script>
+    <script src="js/util.js?v=2.5.5"></script>
+    <script src="js/iptv.js?v=2.5.5"></script>
+    <script src="js/xtvod.js?v=2.5.5"></script>
+    <script src="js/stvod.js?v=2.5.5"></script>
+    <script src="js/plugins.js?v=2.5.5"></script>
+    <script src="js/jellyfin.js?v=2.5.5"></script>
+    <script src="js/plex.js?v=2.5.5"></script>
+    <script src="js/epg.js?v=2.5.5"></script>
+    <script src="js/youtube.js?v=2.5.5"></script>
+    <script src="js/stremio.js?v=2.5.5"></script>
+    <script src="js/trakt.js?v=2.5.5"></script>
+    <script src="js/keys.js?v=2.5.5"></script>
+    <script src="js/focus.js?v=2.5.5"></script>
+    <script src="js/tvapps.js?v=2.5.5"></script>
+    <script src="js/player-core.js?v=2.5.5"></script>
+    <script src="js/player-store.js?v=2.5.5"></script>
+    <script src="js/player-lang.js?v=2.5.5"></script>
+    <script src="js/player-quality.js?v=2.5.5"></script>
+    <script src="js/player-subs.js?v=2.5.5"></script>
+    <script src="js/player-audio.js?v=2.5.5"></script>
+    <script src="js/player-controls.js?v=2.5.5"></script>
+    <script src="js/second-channel.js?v=2.5.5"></script>
+    <script src="js/player.js?v=2.5.5"></script>
+    <script src="js/ytplay.js?v=2.5.5"></script>
+    <script src="js/netfolders.js?v=2.5.5"></script>
+    <script src="js/local.js?v=2.5.5"></script>
+    <script src="js/downloads.js?v=2.5.5"></script>
+    <script src="js/stremio-account.js?v=2.5.5"></script>
+    <script src="js/nuvio-import.js?v=2.5.5"></script>
+    <script src="js/nuvio-sync.js?v=2.5.5"></script>
+    <script src="js/stremio-sync.js?v=2.5.5"></script>
+    <script src="js/osk-text.js?v=2.5.5"></script>
+    <script src="js/osk-layouts.js?v=2.5.5"></script>
+    <script src="js/osk.js?v=2.5.5"></script>
+    <script src="js/view-core.js?v=2.5.5"></script>
+    <script src="js/view-home.js?v=2.5.5"></script>
+    <script src="js/view-guide.js?v=2.5.5"></script>
+    <script src="js/view-iptv.js?v=2.5.5"></script>
+    <script src="js/view-detail.js?v=2.5.5"></script>
+    <script src="js/view-search.js?v=2.5.5"></script>
+    <script src="js/view-settings.js?v=2.5.5"></script>
+    <script src="js/view-discover.js?v=2.5.5"></script>
+    <script src="js/views.js?v=2.5.5"></script>
+    <script src="js/app.js?v=2.5.5"></script>
+    <script src="js/hubpreview.js?v=2.5.5"></script>
+    <script src="js/homeassistant.js?v=2.5.5"></script>
 </body>
 </html>

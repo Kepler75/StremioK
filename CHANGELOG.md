@@ -3,6 +3,31 @@
 What changed in each version of StremioK, newest first. How everything works is in the
 [user guide](docs/USER-GUIDE.md).
 
+## 2.5.5 — 2026-12-31
+New:
+- **StremioK can update itself** (Off by default, starting from 2.5.5): *Settings › About ›
+  Updates*: Automatic, Ask first or Off. A newer version is downloaded, checked as the one
+  StremioK published, and opens the next time you start StremioK; your settings stay.
+- **Two channel browser previews:** *Settings › Home › IPTV tab*. *Preview* plays the channel you
+  press OK on and keeps it while you browse; OK again watches it full screen. *Auto-preview*
+  plays the focused one (as before).
+
+Changed:
+- **Channel groups** lists your *Countries first* groups at the top, as the IPTV page does.
+- **After an episode played to the end**, the episode list is on the next one (after a season's
+  last, the next season's first), not on the one just watched.
+- **StremioK's keyboard:** `_` and `|` on the symbols page.
+
+Fixed:
+- **An Xtream account that allows only MPEG-TS** played nothing when its link or *Format* said
+  HLS: its channels now play as MPEG-TS.
+- **A subtitle file that is only its server's error** (*error getting sub, Sub ID: …*) was shown
+  as the subtitles. It now counts as failed, and one picked for you moves on to the next.
+- **A year in Discover that showed nothing** though the catalog has titles from it: StremioK now
+  reads the catalog page by page and keeps that year's titles.
+- **Sources for content that's no film or series** (an addon's "tv", "other"…) said "no addon
+  sent any sources": they're now asked as Stremio asks.
+
 ## 2.5.4 — 2026-12-30
 New:
 - **StremioK's own keyboard:** *Settings › Appearance › Keyboard* (the TV's stays the default):

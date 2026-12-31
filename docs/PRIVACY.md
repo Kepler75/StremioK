@@ -61,6 +61,7 @@ is shown or appears in an error message, and in the logs.
 | IPTV providers, extra TV guides you add | Requests for your playlists, guides and channels, with the username and password in their links and a channel's own headers; a Stalker portal gets your MAC address, through StremioK's service. Xtream and Stalker ones are also asked for films and series (a portal, by title) | As you load playlists and watch |
 | Mux, Apple (test videos) | Requests for two public test videos | Only during the multiview test |
 | Subtitle-file hosts | Requests for the subtitle files your addons list | As something plays |
+| npm, jsDelivr | A request for StremioK's latest version; with *Updates* on, its files | When StremioK opens, then every 6 hours |
 | Image hosts | Posters, pictures, addon logos, profile picture links; episodes' IMDb ids for missing stills (`episodes.metahub.space`) | As you browse |
 
 StremioK has no analytics and sends nothing to its developers.

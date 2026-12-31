@@ -102,7 +102,7 @@ var OSKLayouts = (function () {
     // syllables as they're typed (가 from ㄱ ㅏ), and ← takes back one letter of the last.
     add('ko', { label: '한', abc: '가나다', name: '한국어', rows: ['ㅃㅉㄸㄲㅆㅒㅖ', 'ㅂㅈㄷㄱㅅㅛㅕㅑㅐㅔ', 'ㅁㄴㅇㄹㅎㅗㅓㅏㅣ', 'ㅋㅌㅊㅍㅠㅜㅡ'], offsets: [0, 0, 0.25, 0.75],
         compose: function (text, ch) { return Hangul.add(text, ch); }, erase: function (text) { return Hangul.erase(text); } });
-    add('sym', { label: '&123', symbols: true, rows: ['1234567890', '-\':!?&().,', '#+/"@%'], offsets: [0, 0.25, 0.75] });
+    add('sym', { label: '&123', symbols: true, rows: ['1234567890', '-\':!?&().,', '#+/"@%_|'], offsets: [0, 0.25, 0.5] });
 
     return { Hangul: Hangul, add: add, get: get, next: next, letters: letters, keys: keys, rowCount: rowCount, typed: typed, forLang: forLang };
 })();

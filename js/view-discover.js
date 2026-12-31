@@ -134,6 +134,20 @@
         return out;
     }
     function leftOut(e) { return !!e && e.n >= 2; }
+    // A year StremioK looks for by itself when the addon sends nothing for it (scanYear): this
+    // year or earlier, in an addon's catalog that pages and also answers with no filter. Such
+    // years are never left out of the list.
+    var YEAR = /^(19|20)\d{2}$/;
+    function canScan(cat, value) {
+        var f = cat && genreFilter(cat), v = '' + (value || '');
+        return YEAR.test(v) && +v <= new Date().getFullYear() && !!f && !f.required &&
+            !(cat.addon && cat.addon.__local) && pages(cat);
+    }
+    // The year a title came out (a series: its first): "2019–2023" is 2019.
+    function yearOf(m) {
+        var y = /(?:^|\D)((?:19|20)\d{2})(?!\d)/.exec('' + (m.releaseInfo || m.year || m.released || ''));
+        return y ? y[1] : '';
+    }
     // A genre as shown: without the ending of the web page an addon took it from ("Wit Studio -
     // Companies - MyAnimeList.net": "Wit Studio"); the addon still gets the name it listed.
     var PAGE_END = /(?:\s+[-–|]\s+[^-–|]{1,40})?\s+[-–|]\s+[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.(?:net|com|org|io|tv|jp)$/i;
@@ -281,7 +295,7 @@
     // lists them all again (all: that list).
     function genrePicker(f, all) {
         var gone = emptyGenres(), ck = Stremio.catalogKey(_dv.cat) + '|';
-        var left = all ? [] : f.options.filter(function (o) { return leftOut(gone[ck + o]) && '' + o !== _dv.value; });
+        var left = all ? [] : f.options.filter(function (o) { return leftOut(gone[ck + o]) && !canScan(_dv.cat, o) && '' + o !== _dv.value; });
         var shown = f.options.filter(function (o) { return left.indexOf(o) === -1; });
         var opts = (f.required ? [] : [['', U.t('All')]]).concat(shown.map(function (o) { return ['' + o, genreLabel(o)]; }));
         if (left.length) { opts.push([SHOW_ALL, U.t('Show {n} left out (empty lately)', { n: left.length })]); }
@@ -353,7 +367,7 @@
     function startLoad() {
         leaveDiscover();
         _dvCancel = U.cancelToken ? U.cancelToken() : null;
-        _dv.items = []; _dv.seen = {}; _dv.hidden = 0; _dv.done = false; _dv.error = false; _dv.loading = false; _dv.offset = 0; _dv.page = 0; _dv.stale = false;
+        _dv.items = []; _dv.seen = {}; _dv.hidden = 0; _dv.done = false; _dv.error = false; _dv.loading = false; _dv.offset = 0; _dv.page = 0; _dv.stale = false; _dv.scan = null;
         _dv.gen++; _dv.focusFirst = true;
         drawGrid();
         loadMore();
@@ -561,8 +575,43 @@
             failed();
         });
     }
+    // A year the addon lists but sends nothing for (or fails on): the catalog read with no
+    // filter, page by page, its titles of that year kept. A round goes on until SCAN_ENOUGH
+    // such titles, the catalog's end or SCAN_PAGES pages; scrolling down starts the next; a
+    // round with none ends it. Skip counts every title the addon sent (your words' too).
+    var SCAN_ENOUGH = 30, SCAN_PAGES = 20;
+    function scanYear() {
+        var gen = _dv.gen, cat = _dv.cat, year = '' + _dv.value, scan = _dv.scan, found = 0, read = 0;
+        _dv.loading = true;
+        updateCount();
+        function next() {
+            Stremio.getCatalog(cat, scan.skip ? { skip: scan.skip } : {}, _dvCancel).then(function (metas) {
+                if (gen !== _dv.gen) { return; }
+                metas = metas || [];
+                if (metas.stale) { _dv.stale = true; }
+                var sent = metas.length + (metas.hiddenTitles || 0);
+                read++;
+                scan.skip += sent;
+                var match = metas.filter(function (m) {
+                    if (!m || !m.id || _dv.seen[m.id] || yearOf(m) !== year) { return false; }
+                    _dv.seen[m.id] = 1; return true;
+                });
+                found += match.length;
+                if (!sent || (read >= SCAN_PAGES && !found)) { _dv.done = true; }
+                var more = !_dv.done && found < SCAN_ENOUGH && read < SCAN_PAGES;
+                _dv.loading = more;
+                gotItems(match);
+                if (more) { next(); }
+            }, function () {
+                if (gen !== _dv.gen) { return; }
+                failed();
+            });
+        }
+        next();
+    }
     function loadMore() {
         if (!_dv.cat || _dv.loading || _dv.done) { return; }
+        if (_dv.scan) { scanYear(); return; }
         if (_dv.cat.__people) { loadPeople(); return; }
         if (_dv.cat.__tmdb) { loadTmdb(); return; }
         var gen = _dv.gen, cat = _dv.cat, extra = {}, genre = true;
@@ -575,11 +624,13 @@
             if (_dv.items.length && !pages(cat)) { _dv.done = true; updateCount(); return; }
             extra.skip = _dv.items.length + (_dv.hidden || 0);   // (the watched ones left out counted: Watched titles: Hide)
         }
+        var scannable = genre && !_dv.query && !_dv.items.length && !_dv.hidden && canScan(cat, _dv.value);   // (a year's first page)
         _dv.loading = true;
         updateCount();
         Stremio.getCatalog(cat, extra, _dvCancel).then(function (metas) {
             if (gen !== _dv.gen) { return; }
             _dv.loading = false;
+            if (scannable && !(metas && (metas.length || metas.hiddenTitles))) { _dv.scan = { skip: 0 }; scanYear(); return; }   // (nothing for that year: looked for)
             if (metas && metas.stale) { _dv.stale = true; }   // (the addon sent nothing: the titles from earlier)
             if (metas && metas.hiddenTitles) { _dv.hidden = (_dv.hidden || 0) + metas.hiddenTitles; }   // (Hide titles with these words: counted in skip too)
             var fresh = (metas || []).filter(function (m) {
@@ -595,6 +646,7 @@
             gotItems(fresh);
         }, function () {
             if (gen !== _dv.gen) { return; }
+            if (scannable) { _dv.loading = false; _dv.scan = { skip: 0 }; scanYear(); return; }   // (the year failed: looked for)
             failed();
         });
     }
