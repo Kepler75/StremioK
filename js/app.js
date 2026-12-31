@@ -264,6 +264,11 @@ var App = (function () {
         Keys.init();
         Keys.setHandler(onKey);
         Views.applyAppearance();   // background / accent color from Settings
+        // A 2016 TV (Tizen 2.x): its service takes about two minutes to start, so it is
+        // started here, while you browse, not at the first play that needs it (YTPlay.ensureService).
+        if (/Tizen 2\./.test((typeof navigator !== 'undefined' && navigator.userAgent) || '') && typeof YTPlay !== 'undefined' && YTPlay.ensureService && YTPlay.installMode() === 'wgt') {
+            setTimeout(function () { YTPlay.ensureService().then(function () { U.log('player', 'StremioK’s service is up (started at launch)'); }, function () {}); }, 8000);
+        }
         // Who's watching (two or more profiles, unless you turned the question off; not when opened
         // from a home bar tile): asked before anything else starts, so nothing is sent to Trakt,
         // a Stremio account or a media server for the wrong person (js/profiles.js).

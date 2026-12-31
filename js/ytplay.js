@@ -445,7 +445,17 @@ var YTPlay = (function () {
     // A 2016 TV (Tizen 2.x) starts the service slowly (131 s the first time, Tizen 2.4 probe 2):
     // waited for up to 3 minutes there (360 checks, half a second apart), 20 s elsewhere.
     var SLOW_START = typeof navigator !== 'undefined' && /Tizen 2\./.test(navigator.userAgent || '');
+    // One start at a time. A second caller while the service starts (the warm-up at launch,
+    // then a play: js/app.js) waits for the same answer, not a second launch and a second wait.
+    var _starting = null;
     function ensureService() {
+        if (_starting) { return _starting; }
+        var p = _starting = startService();
+        function done() { if (_starting === p) { _starting = null; } }
+        p.then(done, done);
+        return p;
+    }
+    function startService() {
         return new Promise(function (resolve, reject) {
             function poll(left) {
                 U.getText(PROXY + '/health', 2500, 4096, null, true).then(function () { resolve(); }, function () {
