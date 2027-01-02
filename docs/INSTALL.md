@@ -80,9 +80,9 @@ Each [release](https://github.com/Kepler75/StremioK/releases) has an unsigned
 The same `.wgt` installs on a 2016 TV, through Apps2Samsung or Tizen Studio (TizenBrew there is
 untried). What's different there:
 
-- **YouTube and trailers** wait for StremioK's service, which can take up to 2 minutes to start
-  after the TV is turned on. They play YouTube's H.264 versions, their sound converted for that
-  TV's player by the service.
+- **YouTube and trailers** wait for StremioK's service. It starts when StremioK opens, and can
+  take up to 2 minutes just after the TV is turned on. They play YouTube's H.264 versions, their
+  sound converted for that TV's player by the service.
 - **Not there:** the DTS conversion, Nuvio plugins, protected (DRM) streams, and streams whose
   pieces are fragmented MP4 (the TV's player refuses them).
 - **Secure sources** whose certificate that TV doesn't know play through the service, on their
