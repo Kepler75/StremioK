@@ -1138,8 +1138,8 @@ in byte ranges: 16 MB, 10 reads, 20 s at most, two at once; redirects as the fil
 redirects), 8 s at most: an HTTP error or a web page ends that source's start at once.
 A web page sent to the file relay instead of the file is refused there too.
 
-**The service at launch** (a Tizen 2.x TV, the sideloaded app): started 8 s after StremioK opens,
-as it can take about 2 minutes there. A play that needs it meanwhile waits for that same start.
+**The service at launch** (Tizen 2.x, the .wgt): started 8 s after StremioK opens; a play
+meanwhile waits for that start.
 
 **Files through StremioK's service** (`/live/file`, `/live/<id>/f`): a non-HLS source needing
 headers the TV's player can't send (Origin, Accept, Accept-Language; any, under TizenBrew), or

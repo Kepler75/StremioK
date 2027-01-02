@@ -3441,11 +3441,12 @@
     var BACKS = [['once', U.t('Leave at once (default)')], ['twice', U.t('Press twice: the first one asks')], ['osd', U.t('Hide the progress bar, or leave')]];
     var TIMES = [['ends', U.t('The length, and when it ends (default)')], ['left', U.t('What’s left (−42:10)')], ['both', U.t('What’s left, and when it ends')], ['clock', U.t('Just the time of day')]];
     var OSD_TIMES = [['normal', U.t('4 seconds (default)')], ['double', U.t('8 seconds')], ['always', U.t('Always')]];
+    var PAUSE_OSD_TIMES = [['bar', U.t('Like the progress bar (default)')], ['double', U.t('8 seconds')], ['long', U.t('30 seconds')], ['whole', U.t('The whole pause')]];
     var CLOCK_TIMES = [['bar', U.t('With the progress bar (default)')], ['double', U.t('8 seconds')], ['always', U.t('Always')]];
     function settingsPlayerScreen(wrap) {
         wrap.appendChild(U.el('h2', null, U.t('Player screen')));
-        var store = { get: function () { var c = Player.playerCfg(); return { back: c.back, time: c.time, osd: c.osd, clock: c.clock, pause: c.pause }; },
-            set: function (cfg) { Player.setPlayerCfg({ back: cfg.back, time: cfg.time, osd: cfg.osd, clock: cfg.clock, pause: cfg.pause }); } };
+        var store = { get: function () { var c = Player.playerCfg(); return { back: c.back, time: c.time, osd: c.osd, clock: c.clock, pause: c.pause, pauseOsd: c.pauseOsd }; },
+            set: function (cfg) { Player.setPlayerCfg({ back: cfg.back, time: cfg.time, osd: cfg.osd, clock: cfg.clock, pause: cfg.pause, pauseOsd: cfg.pauseOsd }); } };
         // (Android: another app plays videos — VLC, MX Player…: player-core's externalPlay)
         if (typeof AndroidPlayers !== 'undefined') {
             var apps = [['', U.t('StremioK’s own (default)')]].concat(AndroidPlayers.players().map(function (a) { return [a.pkg, a.name]; }), [['ask', U.t('Ask each time')]]);
@@ -3456,6 +3457,7 @@
         wrap.appendChild(subPickRow(U.t('Progress bar on screen'), OSD_TIMES, 'osd', store));
         wrap.appendChild(subPickRow(U.t('Clock on screen'), CLOCK_TIMES, 'clock', store));
         wrap.appendChild(subPickRow(U.t('While paused'), [['bar', U.t('The progress bar')], ['details', U.t('The title’s details too')]], 'pause', store));
+        wrap.appendChild(subPickRow(U.t('Progress bar while paused'), PAUSE_OSD_TIMES, 'pauseOsd', store));
         wrap.appendChild(U.el('div', 'hint', U.t('Press twice: BACK only says “Press BACK again to leave”, and leaves if pressed again within 3 seconds. A live channel kept behind the menus isn’t asked.')));
         if (typeof AndroidPlayers !== 'undefined') { wrap.appendChild(U.el('div', 'hint', U.t('Play videos in another app: live channels and trailers still play here. MX Player says where you stopped, for Continue Watching; VLC starts where you were. Hold OK on a source: Play in another app, this once.'))); }
         focusSettings();

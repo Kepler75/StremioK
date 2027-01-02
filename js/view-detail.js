@@ -1003,6 +1003,31 @@
         var p = videoId ? Player.progressFor((_d.collection || _d.type === 'movie') ? 'movie' : 'series', videoId) : null;
         return (p && p.position > 0) ? p : null;
     }
+    // Your place in it as Trakt or your Stremio account has it (watched on another device: Continue
+    // Watching shows it), when newer than this TV's: { sec } (Stremio's, in seconds) or { pct } (Trakt's,
+    // a percentage: made seconds once the video's length is known), or null. Matched by the id, or by
+    // the title's IMDb id and the episode's season and number (the page's ids can be another addon's).
+    function syncedPlace(videoId) {
+        if (!_d || !_d.meta || !videoId || _d.live) { return null; }
+        var kind = (_d.collection || _d.type === 'movie') ? 'movie' : 'series', m = _d.meta, all = [];
+        if (typeof Trakt !== 'undefined' && Trakt.isConnected && Trakt.isConnected() && Trakt.continueList) { all = all.concat(Trakt.continueList()); }
+        if (typeof StremioSync !== 'undefined' && StremioSync.isConnected && StremioSync.isConnected() && StremioSync.continueList) { all = all.concat(StremioSync.continueList()); }
+        var tt = /^tt\d+$/.test('' + (m.imdb_id || '')) ? '' + m.imdb_id : /^tt\d+$/.test('' + m.id) ? '' + m.id : /^tt\d+$/.test('' + _d.id) ? '' + _d.id : '';
+        var v = kind === 'series' ? (m.videos || []).filter(function (x) { return x && x.id === videoId; })[0] : null;
+        var sn = v ? (v.season === undefined ? 1 : v.season) : null, en = v ? (v.episode || v.number) : null;
+        var best = null;
+        all.forEach(function (e) {
+            if (!e || e.type !== kind || !(e.position > 0)) { return; }
+            var id = '' + e.id, ok = id === videoId;
+            if (!ok && tt && kind === 'movie') { ok = id === tt && videoId === (m.id || _d.id); }
+            if (!ok && tt && v && en) { var p = id.split(':'); ok = p.length === 3 && p[0] === tt && +p[1] === +sn && +p[2] === +en; }
+            if (ok && (!best || (e.updated || 0) > (best.updated || 0))) { best = e; }
+        });
+        if (!best) { return null; }
+        var mine = Player.progressFor(kind, videoId);
+        if (mine && mine.position > 0 && (mine.updated || 0) >= (best.updated || 0)) { return null; }   // (this TV's is newer)
+        return best._trakt ? (best.position < 100 ? { pct: best.position } : null) : { sec: Math.floor(best.position) };
+    }
     // A page opened to play from the start (Play SxEx from the start, no source saved): how
     // everything played from it plays.
     function howHere() { return (_d && _d.fromStart) ? { fromStart: true } : null; }
@@ -2465,6 +2490,8 @@
             titleIds: titleIdsOf(_d.meta, videoId), stream: stream, nextSource: nextSourceFor, liveFallbacks: !!(_d.fallbacks || (lists && (_d.streams || []).filter(Stremio.isPlayable).length > 1)) || undefined,   // (an IPTV channel's other copies, if this one doesn't play)
             downloadAs: typeof Downloads !== 'undefined' ? downloadTitle(videoId) : undefined, info: pauseInfo(videoId),
             onStarted: learn.onStarted, onFailed: learn.onFailed, learnFor: learnFor };
+        var synced = (!how || !how.fromStart) && !lists ? syncedPlace(videoId) : null;   // (watched on another device: from where it got to)
+        if (synced && synced.sec > 5) { ctx.resumeSec = synced.sec; } else if (synced && synced.pct > 0) { ctx.resumePct = synced.pct; }
         if (_d.type === 'series' && _d.meta.videos) {
             // (only episodes that are out: Previous / Next, the near-the-end preload and the next
             // episode queued at the credits never point at one that hasn't aired; no date: out)

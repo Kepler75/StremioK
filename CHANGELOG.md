@@ -3,6 +3,22 @@
 What changed in each version of StremioK, newest first. How everything works is in the
 [user guide](docs/USER-GUIDE.md).
 
+## 2.5.6 — 2027-01-02
+New:
+- **Progress bar while paused:** *Settings › Playback › Player screen*, under *While paused*: like
+  the progress bar (as before), 8 seconds, 30 seconds or the whole pause. The title's details stay
+  with it.
+
+Changed:
+- **2016 TVs:** StremioK's service starts a few seconds after StremioK opens, not at the first play
+  that needs it, as it can take about 2 minutes to start there (by tbogdan in #55, thanks!).
+- **The player's clock** and its *Ends* line are right-aligned at the screen's edge.
+
+Fixed:
+- **An episode or film watched on another device** (its place in Continue Watching from Trakt or
+  your Stremio account) started from the beginning when you picked a source. It now plays from
+  that place.
+
 ## 2.5.5 — 2026-12-31
 New:
 - **StremioK can update itself** (Off by default, starting from 2.5.5): *Settings › About ›

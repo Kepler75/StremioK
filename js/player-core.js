@@ -178,6 +178,13 @@ var PlayerParts = {};
     // since the last one (paused); a stop, a leave or a jump always saves.
     var _savedSig = '', _savedAt = 0, SAVE_EVERY_MS = 60000;
     // Opened at a place to resume and not moved yet: the TV says 0:00, which isn't where you are.
+    // A place given as a percentage (Trakt's, watched on another device): made seconds once the
+    // video's length is known, then gone (a reload or another source resumes from the seconds).
+    function pctPlace() {
+        if (!S.ctx || !(S.ctx.resumePct > 0)) { return; }
+        if (!S.isLive && S.dur > 0 && S.ctx.resumePct < 100) { S.ctx.resumeSec = Math.floor(S.dur * S.ctx.resumePct / 100); }
+        S.ctx.resumePct = 0;
+    }
     function stuckAtStart() { return !!(useAV && S.ctx && !S.ctx._played && S.cur < 1 && S.ctx.resumeSec > 5); }
     // Where to open again (a reload, a retry, another source): where it is, else where it was to open.
     function placeNow() { return stuckAtStart() ? S.ctx.resumeSec : S.cur; }
@@ -241,7 +248,13 @@ var PlayerParts = {};
     // Settings › Playback › Player screen › Progress bar on screen: OSD_MS (as it always was), twice
     // that, or always (until hidden: BACK, with that choice, or a key that hides it).
     var OSD_MS = 4000;
-    function osdMs() { var v = P.playerCfg ? P.playerCfg().osd : 'normal'; return v === 'always' ? 0 : v === 'double' ? OSD_MS * 2 : OSD_MS; }
+    // Paused by you (Progress bar while paused): 8 s, 30 s or the whole pause (until it plays, or
+    // it's hidden) — the title's details with it; 'bar': as above.
+    function osdMs() {
+        var c = P.playerCfg ? P.playerCfg() : {}, v = c.osd || 'normal', pz = c.pauseOsd || 'bar';
+        if (pz !== 'bar' && S.active && userPaused()) { return pz === 'whole' ? 0 : pz === 'long' ? 30000 : OSD_MS * 2; }
+        return v === 'always' ? 0 : v === 'double' ? OSD_MS * 2 : OSD_MS;
+    }
     // ...Clock on screen: the time of day (and when it ends) at the top right with the progress bar
     // (as it always was), or on its own after the bar has gone, OSD_MS more (twice the bar's time), or
     // always while something plays (not behind the menus, nor a channel's preview).
@@ -513,7 +526,7 @@ var PlayerParts = {};
     // is what's learned from it (s.stream, through ctx.learnFor); the title, its episodes and
     // whether it's private stay.
     var SOURCE_FIELDS = ['url', 'variantUrl', 'initialQualityHeight', 'yt', 'ytLang', '_headers', 'localSubs', 'localFile', 'subExtra', 'sourceSubs', 'formatInfo', 'onStarted', 'onFailed', 'stream',
-        '_reported', 'fromStart', 'resumeSec', 'switching', 'viaService', '_relay', '_relayFor', '_relayCc', '_relayFix', '_ownUrl', '_av', '_played', '_svcTried', '_svcRetry', '_fmp4', '_gaveUp',
+        '_reported', 'fromStart', 'resumeSec', 'resumePct', 'switching', 'viaService', '_relay', '_relayFor', '_relayCc', '_relayFix', '_ownUrl', '_av', '_played', '_svcTried', '_svcRetry', '_fmp4', '_gaveUp',
         '_blank', '_blankOf', '_blankChecked', '_audioOrder', '_sub2', '_audioServed', '_dts', '_dtsTrack', '_dtsTried', '_dtsDone', '_dtsServer', '_dtsWatch'];   // (_ownUrl: each copy its own link, see formatStart; _played: this source has played a second, reloads or not; _blank…: Leave out other subtitle tracks, each file its own — the next source read anew; _dts…: its DTS converted on the TV, see dtsCheck)
     // keep: a source that didn't start gives way to the next (nextSourceOnFail): the same place to
     // resume, and Play from the start as it was.
@@ -532,7 +545,7 @@ var PlayerParts = {};
         var learn = (old.learnFor && s.stream) ? old.learnFor(s.stream, { converted: !!s.converted }) : {};   // (converted: not what the TV plays itself)
         ctx.onStarted = learn.onStarted; ctx.onFailed = learn.onFailed;
         ctx.resumeSec = keep ? old.resumeSec : (S.isLive ? 0 : placeNow());
-        if (keep) { ctx.fromStart = old.fromStart; }
+        if (keep) { ctx.fromStart = old.fromStart; ctx.resumePct = old.resumePct; }
         ctx.private = !!old.private;
         ctx.switching = true;
         saveProgress();
@@ -675,6 +688,7 @@ var PlayerParts = {};
         if (S.isLive) { vodCheck(ctx); }   // (one whose manifest says it's a film: not live after all)
         formatStart(ctx);
         S.ctx.resumeSec = (ctx.trailer || ctx.fromStart) ? 0 : (ctx.resumeSec || getResume(ctx.type, ctx.id));   // (Play from start: 0:00)
+        if (ctx.trailer || ctx.fromStart || S.isLive) { S.ctx.resumePct = 0; } else if (S.ctx.resumePct > 0 && !ctx.resumeSec) { S.ctx.resumeSec = 0; }   // (Trakt's place, a percentage: see pctPlace)
         // (a Jellyfin source: where Jellyfin last had it, when that's later than StremioK's place)
         if (!ctx.trailer && !ctx.fromStart && !ctx.switching && ctx.stream && ctx.stream._jf && typeof Jellyfin !== 'undefined' && Jellyfin.resumeFor) {
             var jfAt = Jellyfin.resumeFor(ctx.stream._jf, P.progressFor ? P.progressFor(ctx.type, ctx.id) : null, S.ctx.resumeSec);
@@ -1162,6 +1176,7 @@ var PlayerParts = {};
                 S.settleFrom = Date.now();   // (the start, or the resume jump just below: no other jump for a while, see player-audio's SETTLE_MS)
                 audioOnStart();   // the audio track is picked once playback is running…
                 var picked = audioOnReady();   // …or now, before it plays (Quick): the seek below loads its audio
+                pctPlace();
                 if (!S.isLive && S.ctx.resumeSec > 5) { try { avplay.seekTo(S.ctx.resumeSec * 1000); } catch (e4) {} }
                 else if (picked) { try { avplay.seekTo(0); } catch (e5) {} }
                 avplay.play();
@@ -1331,6 +1346,7 @@ var PlayerParts = {};
             askSegments();
             updateHint();
             try { applyPreferredAudio(); } catch (eA) {}
+            pctPlace();
             if (!S.isLive && S.ctx.resumeSec > 5) { try { S.videoEl.currentTime = S.ctx.resumeSec; } catch (e) {} }
             reportStart(true);
             spinner(false); showOSD(false);

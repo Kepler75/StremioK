@@ -315,6 +315,7 @@
             time: d.time === 'left' || d.time === 'both' || d.time === 'clock' ? d.time : 'ends',   // ('clock': the length on the bar, the time of day alone at the top right)
             // (how long the progress bar stays: 4 s, 8 s or always; the clock: with it, 8 s or always)
             pause: d.pause === 'details' ? 'details' : 'bar',   // (While paused: the bar only, or the title's details too — player-core's renderPause)
+            pauseOsd: /^(double|long|whole)$/.test(d.pauseOsd || '') ? d.pauseOsd : 'bar',   // (Progress bar while paused: like the progress bar, 8 s, 30 s, or the whole pause — player-core's osdMs)
             osd: d.osd === 'double' || d.osd === 'always' ? d.osd : 'normal',
             clock: d.clock === 'double' || d.clock === 'always' ? d.clock : 'bar' };
     }
