@@ -29,7 +29,7 @@ var Player = (function (P) {
             var started = !!S.playing || S.cur > 0;   // (before that the player counts as paused: opening)
             var info = null;
             try { info = P.streamFacts ? P.streamFacts() : null; } catch (e) {}
-            return { info: info, ctx: S.ctx, cur: S.cur, dur: S.dur, isLive: !!S.isLive, playing: started, buffering: !!S.buffering, paused: started && !!(P.isPaused && P.isPaused()) };
+            return { info: info, ctx: S.ctx, cur: P.placeNow(), dur: S.dur, isLive: !!S.isLive, playing: started, buffering: !!S.buffering, paused: started && !!(P.isPaused && P.isPaused()) };
         },
         // Home Assistant's selects: the audio tracks and subtitle languages as the menus list them
         // (labels made unique), the chosen ones; haPick: one chosen by its label -> true if found.

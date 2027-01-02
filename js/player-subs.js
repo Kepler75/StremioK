@@ -38,6 +38,8 @@
     var _embSub = null;      // index of the selected built-in text track, or null
     var _embLang = '';
     var _embWant = null;     // { index?, lang } to select once playback runs
+    var _embLate = null;     // one waiting for the sound to settle (a 2015–2016 TV: see applyEmbeddedWant)
+    var _picks = 0, _picksBase = 0;   // your own picks so far, and as this playback began (see subPicked)
     var _embTimer = null;
     var _embDelay = 0;       // seconds a built-in track's lines are held back (later only: see showEmbeddedText)
     var _embQueue = [];      // held lines: { due (playback s), from (s when it came), text, duration }
@@ -51,9 +53,9 @@
     // read, Leave out other subtitle tracks — and a pick made meanwhile took that file's tracks,
     // or your second choice's subtitle file)
     function resetSubs() {
-        _subGen++; stopSubLoad(); _ticked = false;
+        _subGen++; stopSubLoad(); _ticked = false; _picksBase = _picks;
         _subTracks = []; _cues = null; _subOn = false; _subLabel = ''; _subTrackUrl = '';
-        _subDelay = 0; _subTrackId = null; _embSub = null; _embLang = ''; _embWant = null;
+        _subDelay = 0; _subTrackId = null; _embSub = null; _embLang = ''; _embWant = null; _embLate = null;
         _embDelay = 0; _embQueue = []; _embNudge = null; _rw = null; _rwShown = false;
         if (_embTimer) { clearTimeout(_embTimer); _embTimer = null; }
         S.subsEl.className = 'hidden'; U.clear(S.subsEl);
@@ -103,7 +105,7 @@
             // their order, then a USB drive's, then YouTube's; built-in tracks before all: applyEmbeddedWant)
             var all = (ctx.sourceSubs || []).concat(r[0] || [], localSubs, r[3] || [], r[1] || []);
             if (!S.active || S.ctx !== ctx) { return; }   // (another playback started meanwhile: not its tracks)
-            if (early || _subOn || _embSub != null) { _subTracks = all; updateHint(); startSecond(); return; }
+            if (early || _subOn || _embSub != null || pickedHere()) { _subTracks = all; updateHint(); startSecond(); return; }
             pickSubs(all, false);
             startSecond();
         });
@@ -112,9 +114,10 @@
         // chosen unless one of them is it. Returns whether something was chosen.
         function pickSubs(tracks, partial) {
             if (!S.active || S.ctx !== ctx) { return false; }
-            if (partial && (_subOn || _embSub != null)) { return false; }
+            if (partial && !pickedHere() && (_subOn || _embSub != null)) { return false; }
             _subTracks = tracks || [];
             updateHint();
+            if (partial && pickedHere()) { return false; }   // (in the menu; your pick stays)
 
             // 1) A remembered choice for this exact title wins: an addon track (subtitle id,
             //    then url, then any track in that language), a built-in track, or "off".
@@ -178,11 +181,13 @@
     // again once it plays.
     function subsBeforeOpen() {
         _ticked = false;
+        if (_embLate) { _embWant = _embLate; _embLate = null; }
         if (_embSub != null) { _embWant = { index: _embSub, lang: _embLang, file: embFileKey() }; _embSub = null; }
     }
     // The attempt reports play time: built-in tracks can be switched now.
     function subsOnTick() {
         if (!_ticked) { _ticked = true; if (_embWant) { try { applyEmbeddedWant(); } catch (eS) {} } }
+        if (_embLate && !P.audioSettling()) { _embWant = _embLate; try { applyEmbeddedWant(); } catch (eL) {} }
         if (_embNudge && Date.now() >= _embNudge.at && !S.buffering && S.pendingSeek == null) { try { nudgeEmbedded(); } catch (eN) {} }
     }
     // A built-in track picked on its own when playback starts (remembered, or your language)
@@ -194,9 +199,10 @@
     // as with audio; its lines meanwhile not shown), then a look at what the TV reports a few
     // seconds on (EMB_CHECK_MS): not the track picked, picked once more.
     var EMB_NUDGE_MS = 2500, EMB_NUDGE_GAP_MS = 1000, EMB_CHECK_MS = 4000, _embNudge = null, _embQuiet = 0;
+    // (taken: noted for this open, see player-core's seekLocks)
     function selectText(index) {
-        try { avplay.setSelectTrack('TEXT', index); }
-        catch (e) { try { avplay.setSelectTrack('TEXT', '' + index); } catch (e2) {} }
+        try { avplay.setSelectTrack('TEXT', index); S.textSwitched = true; }
+        catch (e) { try { avplay.setSelectTrack('TEXT', '' + index); S.textSwitched = true; } catch (e2) {} }
     }
     function textNow() {   // the text track the TV reports playing, or null
         try { var l = avplay.getCurrentStreamInfo() || []; for (var i = 0; i < l.length; i++) { if (('' + l[i].type).toUpperCase() === 'TEXT') { return '' + l[i].index; } } } catch (e) {}
@@ -608,7 +614,7 @@
     // A subtitle file's time to arrive: some servers build it when asked (12 s, seen from an
     // OpenSubtitles proxy); the video plays on meanwhile.
     var SUB_FILE_MS = 20000;
-    // The download under way (_subLoad: { url, ctx, cancel, timer, done }): the same track picked
+    // The download under way (_subLoad: { url, ctx, cancel, timer, done, onFail }): the same track picked
     // again while it comes waits for it (it used to be asked for again, what was on its way
     // dropped: slow servers took several picks); another choice stops it, its connection freed.
     // The files downloaded (the last SUB_FILES_MAX, while StremioK runs) come back at once.
@@ -718,25 +724,29 @@
         var l = _subLoad;
         if (l && l.url === track.url && l.ctx === S.ctx) {   // (still coming: waited for, not asked for again)
             if (onDone) { l.done.push(onDone); }
+            l.onFail = onFail || null;   // (picked by you while it came for you: yours now, no next one tried)
             U.toast(U.t('Still loading subtitles… {n} s', { n: l.secs }), 1500);
             return;
         }
         stopSubLoad();
         var forCtx = S.ctx, gen = ++_subGen;
         function stale() { return !S.active || S.ctx !== forCtx || gen !== _subGen; }   // (another playback, or another choice, meanwhile)
-        var cancel = U.cancelToken(), mine = { url: track.url, ctx: forCtx, cancel: cancel, secs: 0, done: onDone ? [onDone] : [], timer: null };
+        var cancel = U.cancelToken(), mine = { url: track.url, ctx: forCtx, cancel: cancel, secs: 0, done: onDone ? [onDone] : [], onFail: onFail || null, timer: null };
         if (subFile(track.url) === null) {   // (a download: how long it's been, every second, till it's in)
             _subLoad = mine;
             U.toast(U.t('Loading subtitles…'), 1500);
             mine.timer = setInterval(function () { mine.secs++; if (_subLoad === mine) { U.toast(U.t('Loading subtitles… {n} s', { n: mine.secs }), 1500); } }, 1000);
         }
+        // (it isn't coming: the built-in one that waited meanwhile, now, or once it plays)
+        function notLoaded() { if (_embWant && _ticked) { wantEmbedded(_embWant); } }
         function finished() { clearInterval(mine.timer); if (_subLoad === mine) { _subLoad = null; } }
         function bad(why, toast) {
             _badSubs[track.url] = true;
             forgetSubFile(track.url);
-            U.log('subs', 'A subtitle file' + (track.lang ? ' (' + track.lang + ')' : '') + ' from ' + hostOf(track.url) + ' ' + why + (onFail ? ': the next one tried' : ''));
-            if (onFail && onFail()) { return; }
+            U.log('subs', 'A subtitle file' + (track.lang ? ' (' + track.lang + ')' : '') + ' from ' + hostOf(track.url) + ' ' + why + (mine.onFail ? ': the next one tried' : ''));
+            if (mine.onFail && mine.onFail()) { return; }
             U.toast(toast);
+            notLoaded();
         }
         onDone = function () { mine.done.forEach(function (f) { try { f(); } catch (e) {} }); };
         subText(track, cancel).then(function (text) {
@@ -745,7 +755,7 @@
             var cues = parseCues(text), err = errorOnly(cues);
             if (!cues.length) { bad('couldn\'t be read', U.t('Could not parse subtitles')); return; }
             if (err) { bad('was only an error from its server: “' + err + '”', U.t('Failed to download subtitles')); return; }
-            embOff();   // an addon track replaces a built-in one
+            _embWant = null; _embLate = null; embOff();   // an addon track replaces a built-in one (one still waiting too)
             _cues = cues; _cueIdx = 0; _cueT = 0; _subOn = true; _subLabel = track.lang || 'on'; _subTrackUrl = track.url;
             _subTrackId = (track.id != null) ? track.id : null; _subDelay = 0;
             renderSubs();
@@ -949,10 +959,23 @@
         return { title: U.t('Second subtitle: {language}', { language: langName(k) }), items: items, idx: idx };
     }
 
+    // Your own pick in the menu (Off, a built-in track, an addon's, closed captions; Home
+    // Assistant's too): a built-in one still waiting to be put on (your default, the one from
+    // before the film opened again) is dropped, not put on over it. (Not in subsOff:
+    // selectEmbeddedSub calls that for the waiting one itself.)
+    // keep: a pick that has yet to come (an addon's file, captions): what was on, or picked, before
+    // the film opened again goes on waiting, in case it doesn't.
+    function subPicked(keep) {
+        _picks++;
+        if (!keep || !yours(_embWant)) { _embWant = null; }
+        if (!keep || !yours(_embLate)) { _embLate = null; }
+    }
+    function yours(w) { return !!w && !!(w.file || w.picked); }   // (it was on, or you picked it: not a default still waiting)
+    function pickedHere() { return _picks !== _picksBase; }   // (you have picked in this playback: nothing is chosen for you any more)
     function subsOff() {
         _subGen++; stopSubLoad();   // (a download under way for a track: stopped)
         _subOn = false; _cues = null; _subLabel = ''; _subTrackUrl = ''; _subTrackId = null; _subDelay = 0;
-        embOff();
+        _embLate = null; embOff();
         S.subsEl.className = 'hidden'; U.clear(S.subsEl);
     }
 
@@ -998,8 +1021,9 @@
     // The file's details in (or not to be had): a pick that waited for them, now.
     P.subsMiIn = function () { if (_embWant && _ticked) { try { applyEmbeddedWant(); } catch (e) {} } try { startSecond(); } catch (e2) {} };   // (the file's tracks known: a built-in second subtitle may be one of them)
     function applyEmbeddedWant() {
-        var w = _embWant; _embWant = null;
-        if (!w || _subOn) { return; }   // an addon track was chosen meanwhile
+        var w = _embWant; _embWant = null; _embLate = null;
+        if (!w || (_subOn && !w.picked)) { return; }   // an addon track was chosen meanwhile (captions you picked replace it)
+        if (_subLoad && (w.nth == null || w.picked)) { _embWant = w; return; }   // (its file is still coming: kept in case it doesn't, see loadTrack; captions turned on by themselves don't wait for that)
         var tracks = getTextTracks(), pick = null, key = w.lang ? langKey(w.lang) : '';
         // (of a language's tracks, by the file's header: a plain one in text, then SDH, then a
         // forced one — a picture one, PGS, shows nothing here, so last)
@@ -1018,7 +1042,7 @@
             var c = _subTracks.filter(function (t) { return !_badSubs[t.url] && langMatches(k, t.lang); });
             return c.slice().sort(function (x, y) { return P.variantRank(pref, x) - P.variantRank(pref, y) || c.indexOf(x) - c.indexOf(y); })[0] || null;
         }
-        if (w.file && w.file !== embFileKey()) { w = { lang: w.lang, lang2: w.lang2, auto: w.auto }; }   // (reopened with other tracks: its place means nothing there)
+        if (w.file && w.file !== embFileKey()) { w = { lang: w.lang, lang2: w.lang2, auto: w.auto, file: embFileKey() }; }   // (reopened with other tracks: its place means nothing there)
         if (w.index != null) {
             pick = tracks.find(function (t) { return t.index === w.index && (!key || langKey(textLang(t)) === key); }) || null;
         }
@@ -1037,6 +1061,8 @@
             var dl = pick ? null : bestFile(key2, w.lang2);
             if (dl) { loadTrack(dl, null, nextFile(key2, w.lang2, 3)); return; }
         }
+        // (a 2015–2016 TV: the sound's own switch and its reload first — after this one, that reload opens the film again)
+        if (pick && !S.isLive && P.tizen2() && P.audioSettling()) { _embLate = w; return; }
         if (pick) { selectEmbeddedSub(pick); _embNudge = { index: pick.index, at: Date.now() + EMB_NUDGE_MS }; }
     }
     // (a file picked for you that can't be used: the next in that language, up to left more; true: one tried)
@@ -1053,8 +1079,7 @@
     function selectEmbeddedSub(tr) {
         subsOff();   // addon subtitles (and any other built-in track) off
         try { avplay.setSilentSubtitle(false); } catch (e) {}
-        try { avplay.setSelectTrack('TEXT', tr.index); }
-        catch (e2) { try { avplay.setSelectTrack('TEXT', '' + tr.index); } catch (e3) {} }
+        selectText(tr.index);
         _embSub = tr.index; _embLang = textLang(tr);
         U.toast(U.t('Subtitles: {what}', { what: (_embLang || U.t('on')) + ' ' + (S.ctx && S.ctx._relayCc ? U.t('(closed captions)') : U.t('(built-in)')) }), 1800);
     }
@@ -1265,7 +1290,7 @@
             var na = langName(a), nb = langName(b);
             return na < nb ? -1 : na > nb ? 1 : 0;
         });
-        var items = [{ label: U.t('Off'), lang: true, sel: !_subOn && _embSub == null, run: function () { subsOff(); secondOff(); rememberSub(S.ctx.id, { off: true }); closeMenu(); } }];
+        var items = [{ label: U.t('Off'), lang: true, sel: !_subOn && _embSub == null, run: function () { subPicked(); subsOff(); secondOff(); rememberSub(S.ctx.id, { off: true }); closeMenu(); } }];
         order.forEach(function (k) {
             var list = groups[k], n = list.length, emb = list.filter(function (x) { return x.emb; }).length;
             items.push({ label: langName(k),
@@ -1293,7 +1318,11 @@
             if (x.cc) {   // (turning a live channel's closed captions on: it restarts with them)
                 var c = x.cc;
                 return { label: U.t('Closed captions ({ch})', { ch: c.ch }), detail: U.t('The channel restarts with them'),
-                    run: function () { closeMenu(); rememberSub(S.ctx.id, { embedded: true, nth: x.n, lang: c.lang }); P.ccOn(c); } };
+                    run: function () {
+                        closeMenu(); subPicked(true); _subGen++; stopSubLoad();   // (an addon's file under way: not over this pick)
+                        if (_embWant && _ticked) { wantEmbedded(_embWant); }   // (the built-in one that waited for that file: on, in case the captions don't come)
+                        rememberSub(S.ctx.id, { embedded: true, nth: x.n, lang: c.lang }); P.ccOn(c);
+                    } };
             }
             if (x.emb) {
                 var tr = x.emb, l = textLang(tr), own = P.fileTrack ? P.fileTrack('subs', getTextTracks(), x.n) : null;
@@ -1302,7 +1331,10 @@
                 return { label: (S.ctx && S.ctx._relayCc ? U.t('Closed captions') : U.t('Built into the file')) + (named ? '  ·  ' + named : l ? '  (' + l + ')' : '  ·  ' + U.t('track {n}', { n: x.n + 1 })), sel: _embSub === tr.index,
                     detail: own && P.fileTrackNote ? P.fileTrackNote(own) || undefined : undefined,   // (its own name and marks, from the file's header)
                     run: function () {
-                        _embDelay = 0; _embQueue = []; _embNudge = null; selectEmbeddedSub(tr); rememberEmb({ index: tr.index, lang: l });
+                        subPicked(); _embDelay = 0; _embQueue = []; _embNudge = null;
+                        // (before the first play-time report: put on then; a switch ahead of the opening jump freezes a 2015–2016 TV)
+                        if (_ticked) { selectEmbeddedSub(tr); } else { subsOff(); _embWant = { index: tr.index, lang: l, file: embFileKey() }; }
+                        rememberEmb({ index: tr.index, lang: l });
                         if (menuOpen()) { replaceTop(langTracksMenu(key, list)); }
                     } };
             }
@@ -1313,6 +1345,7 @@
                     (t.lang && langName(t.lang).toLowerCase() !== ('' + t.lang).toLowerCase() ? '  (' + t.lang + ')' : ''),
                 sel: (_subTrackUrl === t.url),
                 run: function () {
+                    subPicked(true);   // (a built-in one still waiting: not put on over this pick)
                     loadTrack(t, function () {
                         if (menuOpen()) { replaceTop(langTracksMenu(key, list)); }
                     });
@@ -1386,6 +1419,6 @@
     P.fileHints = fileHints; P.looksZipped = looksZipped; P.episodeOf = episodeOf; P.parseCues = parseCues; P.drawCues = drawCues; P.loadTrack = loadTrack; P.subsOff = subsOff;
     P.resetSubs = resetSubs; P.closeSubs = closeSubs; P.startSubtitles = startSubtitles;
     P.subsBeforeOpen = subsBeforeOpen; P.subsOnTick = subsOnTick; P.subtitleSummary = subtitleSummary; P.secondSummary = secondSummary;
-    P.wantEmbedded = wantEmbedded;
+    P.wantEmbedded = wantEmbedded; P.subPicks = function () { return _picks; }; P.subPickedHere = pickedHere;
     P.renderSubs = renderSubs; P.showEmbeddedText = showEmbeddedText; P.subConfigMenu = subConfigMenu; P.langMenu = langMenu;
 })(PlayerParts);

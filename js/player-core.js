@@ -22,7 +22,7 @@ var PlayerParts = {};
     function qualityHeight() { return P.qualityHeight.apply(null, arguments); }   // quality
     function qualityOnStart() { return P.qualityOnStart.apply(null, arguments); }   // quality
     function resetQuality() { return P.resetQuality.apply(null, arguments); }   // quality
-    function tryFallback() { return P.tryFallback.apply(null, arguments); }   // quality
+    function tryFallback() { _auto = true; try { return P.tryFallback.apply(null, arguments); } finally { _auto = false; } }   // quality
     function closeSubs() { return P.closeSubs.apply(null, arguments); }   // subs
     function renderSubs() { return P.renderSubs.apply(null, arguments); }   // subs
     function resetSubs() { return P.resetSubs.apply(null, arguments); }   // subs
@@ -86,6 +86,8 @@ var PlayerParts = {};
     var _osdTimer = null;
     var _seekRecovering = false;
     var _playToken = 0;      // invalidates callbacks from closed/replaced AVPlay attempts
+    var _relayGen = 0, _relayWait = null;   // (the file relay being opened: only the latest one starts, see startFileRelay)
+    var _playsAt = '';       // the address behind the addon's link that this attempt opened, straight or through the service (see addressPlayed)
     var _prefetchedNext = false; // the next episode's sources were requested
     var _lastTickMs = null;  // this attempt's last play time, and how much it has actually played (2 s: the
     var _playedMs = 0;       // source counts as played, reportStart; a seek's jump doesn't count)
@@ -107,8 +109,9 @@ var PlayerParts = {};
     var _pausedOnce = false; // paused since this was opened (it only happens after pauses)
     var _pausedSince = 0;    // when it was paused (Date.now), 0 playing: a long pause re-anchors the TV's player (play_)
     var _jumpBack = null;    // a jump taken back: { to (s), at (ms), tries }, checked on the next play times (checkJump)
-    var _asked = null;       // a jump you asked for (a seek, a skip): { to (s), at (ms) }, till it lands or ASKED_MS
-    var ASKED_MS = 20000;
+    var _asked = null;       // a jump you asked for (a seek, a skip): { to (s), sent (Date.now its seek last went to the TV, 0 not yet) }: see askJump
+    var _sent = null;        // where the last seek this page sent the TV goes (s), asked for or not, see checkJump
+    var ASKED_MS = 20000, ASK_SETTLE_MS = 6000;
 
     function init() {
         objEl = U.byId('av-player');
@@ -128,31 +131,76 @@ var PlayerParts = {};
     // Samsung asks of apps that go to the background) and restored on the way back, where a
     // paused video waits for you; a live channel plays on. If the player can't be restored,
     // the stream is opened again where it was.
-    var _bg = null;   // { paused, suspended } while in the background with a playback open
-    function onVisibility() {
-        var hidden = false;
-        try { hidden = !!document.hidden; } catch (e) {}
-        if (hidden) { toBackground(); } else { fromBackground(); }
+    var _bg = null;   // { paused, suspended, reopen } while in the background with a playback open
+    // Paused by you, or on the way to the background, with something open or not: what opens then
+    // opens paused. Until Play, a Reload, another title, or a quality or sound you pick (_auto: a
+    // change the player makes itself keeps it). A live channel is only held while in the background.
+    var _hold = false, _auto = false;
+    function held() { return !!(_bg || (_hold && !S.isLive)); }
+    function picked() { if (!_auto) { _hold = false; } }
+    // A film that has played, opened again and paused before a second of it played: no play time comes
+    // in, so S.playing stays false. An error then isn't a start that failed (see onerror).
+    var _pausedAt = -1;   // the open (_playToken) that was paused so
+    function ran() { var c = S.ctx; return !!(S.playing || (c && c._played && !S.isLive && S.playStarted && _pausedAt === _playToken)); }
+    // Just after a stream starts, the TV's player takes pause() without an error and plays on (some 300 ms,
+    // its buffering not counted). So a pause is asked again until the player says PAUSED: every 40 ms, 25
+    // times, then at each play time it tells. Over with Play, another open or an exit.
+    var _pausing = null, PAUSE_TRIES = 25, PAUSE_GIVEUP_MS = 2000;   // { tok, n (tries), moved (ms played), last, timer }
+    function pausing() { return !!(_pausing && _pausing.tok === _playToken && _hold); }
+    function askPause() { _pausing = { tok: _playToken, n: 0, moved: 0, last: null, timer: null }; pauseAgain(); }
+    function pauseAgain() { if (!pausing()) { return; } _pausing.n = 0; if (!_pausing.timer) { pauseTry(_pausing); } }
+    function pauseTry(job) {
+        if (_pausing !== job) { return; }
+        job.timer = null;
+        if (!pausing()) { _pausing = null; return; }
+        if (_bg) { return; }   // (suspended: asked again on the way back)
+        if (state() === 'PLAYING') { try { avplay.pause(); } catch (e) {} }
+        if (state() !== 'PLAYING') { _pausing = null; renderPause(); return; }
+        if (++job.n < PAUSE_TRIES) { job.timer = setTimeout(function () { pauseTry(job); }, 40); }
     }
+    // It plays, though a pause is asked. After 2 s of that the player won't pause: said so, and it plays on.
+    function pauseMoved(ms) {
+        if (!pausing()) { return; }
+        var d = _pausing.last === null ? 0 : ms - _pausing.last;
+        _pausing.last = ms;
+        if (d > 0 && d < 1500 * (S.speed || 1)) { _pausing.moved += d; }
+        if (_pausing.moved < PAUSE_GIVEUP_MS) { pauseAgain(); return; }
+        _pausing = null; _hold = false; _pausedSince = 0;
+        U.log('player', 'The TV\'s player didn\'t pause: it plays on');
+        lagResume(); updateHint(); screenSaver(false); renderPause();
+    }
+    // Asked by whatever opens the player: in the background nothing does, it's opened on the way back.
+    function away() {
+        if (!_bg) { return false; }
+        _bg.reopen = true; _openedAt = 0;
+        return true;
+    }
+    function appHidden() { try { return !!document.hidden; } catch (e) { return false; } }
+    function onVisibility() { if (appHidden()) { toBackground(); } else { fromBackground(); } }
     function toBackground() {
         if (!S.active || _bg) { return; }
-        _bg = { paused: false, suspended: false };
+        _bg = { paused: false, suspended: false, reopen: false };
         if (U.crumb) { U.crumb('player in the background'); }
-        if (!S.isLive && S.playStarted && !isPaused()) { pause_(); _bg.paused = true; }
+        jumpPlace();
+        if (!S.isLive && !_hold && (useAV || nothingOpen())) { pause_(); _bg.paused = true; }   // (one that opens too: it opens paused)
         saveProgress();
         // (where you stopped to Trakt; past 80% nothing: Trakt takes no paused place there, and you
         // may come back)
-        if (!S.isLive && !_creditsHandled && S.ctx && !S.ctx.trailer && !S.ctx.private && !isNotice() && !/^iptv:/.test(S.ctx.id || '') && S.cur > 60 && typeof Trakt !== 'undefined' && Trakt.onProgress &&
+        if (!S.isLive && !_creditsHandled && S.ctx && !notStarted() && !S.ctx.trailer && !S.ctx.private && !isNotice() && !/^iptv:/.test(S.ctx.id || '') && S.cur > 60 && typeof Trakt !== 'undefined' && Trakt.onProgress &&
             !(S.dur > 0 && S.cur / S.dur >= 0.8)) {
             Trakt.onProgress(S.ctx.type, S.ctx.id, S.cur, S.dur, S.ctx.name);
         }
+        // (just opened, and the pause not taken yet: closed, as one still opening is)
+        if (pausing() && !S.playing) { away(); ++_playToken; try { avplay.stop(); } catch (e1) {} try { avplay.close(); } catch (e2) {} return; }
         if (useAV && S.playStarted) { try { avplay.suspend(); _bg.suspended = true; } catch (e) {} }
     }
     function fromBackground() {
         var bg = _bg;
         _bg = null;
         if (!bg || !S.active) { return; }
+        if (S.ctx._played && S.ctx._relay) { S.ctx._redirOld = true; }   // (its address may have expired meanwhile: opened again, it's asked for again)
         _stall.t = -1; _stall.since = 0; _stall.bufSince = 0;   // (time away isn't a stall)
+        if (bg.reopen) { reopen(U.t('Opening the stream again…')); return; }   // (it had to open meanwhile)
         if (bg.suspended) {
             try {
                 avplay.restore();
@@ -164,7 +212,11 @@ var PlayerParts = {};
                 return;
             }
         }
+        if (_openedAt && !S.playing) { _openedAt = Date.now(); setTimeout(startCheck, startMs() + 500); }   // (its time to start, again from here)
         if (S.isLive) { if (isPaused()) { play_(); } return; }
+        if (_hold && useAV && state() === 'PLAYING') { askPause(); }   // (not pause_(): paused since you left)
+        jumpHeld();
+        if (!_hold && isPaused()) { play_(); return; }   // (Play, sent while it was in the background)
         fastPrebuffer(true);   // (Buffer while paused: buffered again while it waits for you)
         if (bg.paused) { showOSD(true); }   // (paused where you left: OK plays on)
     }
@@ -177,13 +229,45 @@ var PlayerParts = {};
     // fromTicker: the save while it plays, at most every SAVE_EVERY_MS: skipped when nothing moved
     // since the last one (paused); a stop, a leave or a jump always saves.
     var _savedSig = '', _savedAt = 0, SAVE_EVERY_MS = 60000;
-    // Opened at a place to resume and not moved yet: the TV says 0:00, which isn't where you are.
-    function stuckAtStart() { return !!(useAV && S.ctx && !S.ctx._played && S.cur < 1 && S.ctx.resumeSec > 5); }
+    // Opened (or opened again) at a place to resume and not playing yet: the TV says 0:00, which isn't where you are.
+    function stuckAtStart() { return !!(useAV && S.ctx && !S.playing && S.cur < 1 && opensAhead()); }
+    // Opens at a place, not at 0:00: past 5 s, or wherever a jump made as it opened went.
+    function opensAhead() { return S.ctx.resumeSec > (S.ctx._jumped ? 0 : 5); }
     // Where to open again (a reload, a retry, another source): where it is, else where it was to open.
     function placeNow() { return stuckAtStart() ? S.ctx.resumeSec : S.cur; }
     P.placeNow = placeNow;
+    // A jump you ask for is noted, its place standing in for the play time the TV reports: that one
+    // says the old place till the jump lands, and nothing in it tells whether it has. So it's held for
+    // ASK_SETTLE_MS from when the seek last went to the TV (it may wait first: buffering, a relay),
+    // then till a play time near it, ASKED_MS at most (checkJump). A new open keeps it: it opens there,
+    // and its time counts from then.
+    // Whatever opens next (a reload, the service, see directRetry) starts there too, 0:00 included
+    // (_jumped: not the place saved, on the next source either), or, once it plays, where it is.
+    // Not from S.cur before that: the TV says 0:00 first.
+    function askJump(to) {
+        if (!useAV) { return; }
+        _asked = { to: to, sent: 0 };
+        if (S.ctx) { S.ctx.resumeSec = Math.floor(to); S.ctx._jumped = true; }
+    }
+    function jumpSent(to) { S.pendingSeek = null; _sent = to; if (_asked) { _asked.sent = Date.now(); } }   // (the newest seek counts: one still waiting is over)
+    // (the sound's reload goes a little back: a jump still noted goes there now)
+    P.moveJump = function (to) { if (_asked) { askJump(to); } };
+    // (a pause, or time away, doesn't use up a jump's time: the first play time near it ends it, see checkJump)
+    function jumpHeld() { if (_asked && _asked.sent) { _asked.sent = Math.max(_asked.sent, Date.now() - ASK_SETTLE_MS); } }
+    // (playback taken back elsewhere, see checkJump: that jump is over, unless its seek still waits)
+    function jumpDropped() { if (_asked && _asked.sent) { _asked = null; } }
+    // The film's place is where that jump goes, written down too: it outlives a new open.
+    function jumpPlace() { if (_asked) { S.cur = _asked.to; } }
+    // Whatever opens the film again, or moves on from its place, asks here for it (P.placeNow only shows it).
+    function reopenPlace() { jumpPlace(); return _asked ? _asked.to : placeNow(); }
+    P.reopenPlace = reopenPlace;
+    // The source hasn't played yet (_played: kept through a reload, not by another source; the page's
+    // video never sets it): it changes nothing in Continue Watching, watched or your accounts.
+    function notStarted() { return !!(useAV && S.ctx && !S.ctx._played); }
     function saveProgress(fromTicker) {
-        if (stuckAtStart()) { return; }   // (0:00 would delete the place saved)
+        if (notStarted()) { return; }
+        // (opened again, at 0:00 on the clock: that would delete the place saved; only a jump's place is saved)
+        if (stuckAtStart()) { if (fromTicker || !_asked) { return; } jumpPlace(); }
         if (!S.ctx || typeof S.ctx.id !== 'string' || !S.ctx.id || !S.dur || S.isLive || S.ctx.trailer || S.ctx.private || isNotice() || /^iptv:/.test(S.ctx.id || '')) { return; }   // (a notice clip, private viewing, a film in a playlist: nothing saved, nothing removed)
         var sig = progressKey(S.ctx) + '|' + Math.floor(S.cur) + '|' + Math.floor(S.dur);
         if (fromTicker && (sig === _savedSig || Date.now() - _savedAt < SAVE_EVERY_MS)) { return; }
@@ -336,7 +420,7 @@ var PlayerParts = {};
             }
         }
         if (line) {
-            var txt = key ? chapterLabel(chapterAt(S.cur)) : '';
+            var txt = key ? chapterLabel(chapterAt(placeNow())) : '';
             line.textContent = txt;
             line.className = txt ? '' : 'hidden';
         }
@@ -402,7 +486,7 @@ var PlayerParts = {};
     // while paused). The bar's clock, and the one on its own (Clock on screen).
     function fillClock(ck) {
         ck.textContent = clock(Date.now() / 1000);
-        var left = !S.isLive && S.dur > 0 ? S.dur - S.cur : 0;
+        var left = !S.isLive && S.dur > 0 ? S.dur - placeNow() : 0;
         if (left > 30 && timeShown() !== 'left' && timeShown() !== 'clock') { ck.appendChild(U.el('div', 'osd-ends', U.t('Ends {time}', { time: clock(Date.now() / 1000 + left / (S.speed || 1)) }))); }
     }
     // While paused (Settings › Playback › Player screen › While paused: The title's details): the
@@ -453,11 +537,11 @@ var PlayerParts = {};
         }
         U.byId('osd-bar').style.display = '';
         U.byId('osd-cur').className = '';
-        var pct = S.dur > 0 ? (S.cur / S.dur * 100) : 0;
+        var at = placeNow(), pct = S.dur > 0 ? (at / S.dur * 100) : 0;
         U.byId('osd-progress').style.width = pct + '%';
-        U.byId('osd-cur').textContent = U.fmtTime(S.cur);
+        U.byId('osd-cur').textContent = U.fmtTime(at);
         // (Settings › Playback › Player screen › Time shown: the length, or what's left as −mm:ss)
-        U.byId('osd-dur').textContent = timeShown() === 'ends' || timeShown() === 'clock' || !(S.dur > 0) ? U.fmtTime(S.dur) : '−' + U.fmtTime(Math.max(0, S.dur - S.cur));
+        U.byId('osd-dur').textContent = timeShown() === 'ends' || timeShown() === 'clock' || !(S.dur > 0) ? U.fmtTime(S.dur) : '−' + U.fmtTime(Math.max(0, S.dur - at));
         if (scrubbing()) { renderScrub(); }
     }
 
@@ -514,12 +598,12 @@ var PlayerParts = {};
     // whether it's private stay.
     var SOURCE_FIELDS = ['url', 'variantUrl', 'initialQualityHeight', 'yt', 'ytLang', '_headers', 'localSubs', 'localFile', 'subExtra', 'sourceSubs', 'formatInfo', 'onStarted', 'onFailed', 'stream',
         '_reported', 'fromStart', 'resumeSec', 'switching', 'viaService', '_relay', '_relayFor', '_relayCc', '_relayFix', '_ownUrl', '_av', '_played', '_svcTried', '_svcRetry', '_fmp4', '_gaveUp',
-        '_blank', '_blankOf', '_blankChecked', '_audioOrder', '_sub2', '_audioServed', '_dts', '_dtsTrack', '_dtsTried', '_dtsDone', '_dtsServer', '_dtsWatch'];   // (_ownUrl: each copy its own link, see formatStart; _played: this source has played a second, reloads or not; _blank…: Leave out other subtitle tracks, each file its own — the next source read anew; _dts…: its DTS converted on the TV, see dtsCheck)
-    // keep: a source that didn't start gives way to the next (nextSourceOnFail): the same place to
-    // resume, and Play from the start as it was.
+        '_blank', '_blankOf', '_blankChecked', '_audioOrder', '_sub2', '_audioServed', '_audioPlays', '_dts', '_dtsTrack', '_dtsTried', '_dtsDone', '_dtsServer', '_dtsWatch', '_directTried', '_directHost', '_lateOrder', '_svcOrderFailed', '_redirFor', '_redirTo', '_redirHost', '_redirOld', '_redirPlayed', '_relayTo'];   // (_ownUrl: each copy its own link, see formatStart; _played: this source has played a second, reloads or not; _blank…: Leave out other subtitle tracks, each file its own — the next source read anew; _dts…: its DTS converted on the TV, see dtsCheck; _directTried, _lateOrder, _svcOrderFailed: see directRetry, lateOrder, svcGone; _audioPlays: see startFileRelay; _redir…: where its own link led, see resolveRedirect)
+    // Play from the start stays as it was. keep: a source that failed gives way to the next
+    // (nextSourceOnFail): one that hadn't played, at the same place to resume; else where it was.
     function replaceSource(s, keep) {
         if (!S.active || !S.ctx || !s || !s.url) { return; }
-        var old = S.ctx, ctx = {};
+        var place = reopenPlace(), old = S.ctx, ctx = {};
         if (S.behind) { _stayBehind = Date.now() + 20000; }   // (live TV behind the menus: the next copy stays behind them)
         Object.keys(old).forEach(function (k) { if (SOURCE_FIELDS.indexOf(k) === -1) { ctx[k] = old[k]; } });
         ctx.url = s.url; ctx.variantUrl = s.variantUrl; ctx.initialQualityHeight = s.initialQualityHeight;
@@ -531,10 +615,14 @@ var PlayerParts = {};
         ctx.stream = s.stream;   // (the addon's source: ⬇ Download, player-controls)
         var learn = (old.learnFor && s.stream) ? old.learnFor(s.stream, { converted: !!s.converted }) : {};   // (converted: not what the TV plays itself)
         ctx.onStarted = learn.onStarted; ctx.onFailed = learn.onFailed;
-        ctx.resumeSec = keep ? old.resumeSec : (S.isLive ? 0 : placeNow());
-        if (keep) { ctx.fromStart = old.fromStart; }
+        // (the page's video, not loaded yet: S.cur is 0:00, its place the one it was to open at)
+        var unread = !useAV && !S.isLive && S.cur < 1 && (!S.dur || !S.videoEl.readyState);
+        ctx.resumeSec = (keep && !S.playing) || unread ? old.resumeSec : (S.isLive ? 0 : place);
+        ctx._farJump = (!S.dur || isNotice()) && !!(_asked || old._farJump);   // (a jump no film's length has held back yet: this one's will)
+        ctx.fromStart = old.fromStart;
         ctx.private = !!old.private;
         ctx.switching = true;
+        ctx._held = _hold && keep !== undefined;   // (the player's own change of source, not one you picked: paused stays paused)
         saveProgress();
         play(ctx, _onExit);
     }
@@ -568,7 +656,7 @@ var PlayerParts = {};
             // refused or too slow, seen on the 2017 TV; the second waits for the first's answer)
             var f = _miFlight[key];
             if (f) { return f; }
-            f = _miFlight[key] = YTPlay.mediaInfo(url, U.sanitizeHeaders(ctx._headers), lan, c).then(function (m) { return miReal(ctx, m, size); });
+            f = _miFlight[key] = readHeader(ctx, url, lan, size, c);
             f.then(function () { if (_miFlight[key] === f) { delete _miFlight[key]; } }, function () { if (_miFlight[key] === f) { delete _miFlight[key]; } });
             return f;
         } };
@@ -577,24 +665,55 @@ var PlayerParts = {};
     // at once, say) can answer with a short stand-in clip instead (Real-Debrid: an 8 s, 0.4 MB
     // 720p MP4). Its details, kept as the file's, made an MKV look like an MP4 with no tracks for
     // the rest of the session (Leave out other subtitle tracks never applied). Not kept: under
-    // 8 MB and under a minute, or under half the size the source says. (Not any size other than
-    // the source's: a Usenet source's is the whole post's, recovery files too — 9186 MB said for
-    // a 7414 MB file, 2.4.21.3 — and its real file's tracks were thrown away: never left out.)
-    var STANDIN_BYTES = 8 * 1048576, STANDIN_S = 60;
+    // 8 MB and as short as a notice (NOTICE_MAX_S), or under half the size the source says. (Not
+    // any size other than the source's: a Usenet source's is the whole post's, recovery files too
+    // — 9186 MB said for a 7414 MB file, 2.4.21.3 — and its real file's tracks were thrown away:
+    // never left out.)
+    var STANDIN_BYTES = 8 * 1048576;
     function miReal(ctx, m, size) {
         if (!m || typeof m !== 'object' || !m.container || !(m.size > 0)) { return m; }
-        var off = (m.size < STANDIN_BYTES && m.duration > 0 && m.duration < STANDIN_S) || (size > 0 && m.size < size / 2);
+        var off = (m.size < STANDIN_BYTES && m.duration > 0 && m.duration < NOTICE_MAX_S) || (size > 0 && m.size < size / 2);
         if (!off) { return m; }
         if (stillOn(ctx)) { U.log('player', 'The host sent something else than the file (' + (m.container + '').toUpperCase() + ', ' + Math.round(m.duration || 0) + ' s, ' + (m.size / 1048576).toFixed(1) + ' MB' + (size > 0 ? ' of ' + (size / 1048576).toFixed(0) + ' MB' : '') + '): its details not kept'); }
         return null;
     }
+    // The header read at the address found for this source, if there is one (relayAddress). At the
+    // link itself, or when that address is refused, a small file may be a notice's clip, whatever
+    // its length: where the link leads is asked, and only the file's own details are given.
+    function readHeader(ctx, url, lan, size, c) {
+        var at = relayAddress(ctx, lan);
+        function read(u) { return YTPlay.mediaInfo(u, U.sanitizeHeaders(ctx._headers), lan, c).then(function (m) { return miReal(ctx, m, size); }); }
+        function readLink() {
+            return read(url).then(function (m) {
+                if (!m || !m.container || m.size >= NOTICE_MAX) { return m; }
+                // (still to be downloaded, or links opened as they are: not asked, so not kept)
+                if (REDIRECT_LINK.test(url) && (notReady(ctx) || P.playerCfg().redirect === 'as')) { return null; }
+                return new Promise(function (resolve, reject) {
+                    c.onCancel(function () { var e = new Error('cancelled'); e.cancelled = true; reject(e); });   // (whereLeads says nothing then)
+                    whereLeads(ctx, url, 8000, c, resolve);
+                }).then(function (to) {
+                    if (to === url) { return m; }
+                    var ok = hopOk(url, to, lan);
+                    if (to && ok && !noticeName(to)) { return read(to); }
+                    if (stillOn(ctx)) { U.log('player', 'The addon\'s link ' + (to ? (ok ? 'led to a notice' : 'led to an address that isn\'t allowed') : 'didn\'t say where it leads') + ': the details read there not kept'); }
+                    return null;
+                });
+            });
+        }
+        if (at === url) { return readLink(); }
+        return read(at).then(null, function (e) {
+            if (c.cancelled || !/HTTP 4\d\d/.test((e && e.message) || '')) { throw e; }
+            return readLink();
+        });
+    }
     function startFileInfo(ctx) {
         if (_miLook) { _miLook.cancel(); _miLook = null; }
         S.mi = null;
-        var job = fileInfoAsk(ctx);
-        if (!job) { return; }
-        var known = _miSeen.get(job.key);
+        // (one read earlier this session: nothing to ask, so given whatever the setting says)
+        var kept = fileInfoAsk(ctx, true), known = kept && _miSeen.get(kept.key);
         if (known) { fileInfoIn(ctx, known); return; }
+        var job = fileInfoAsk(ctx);
+        if (!job || (_addrLook && _addrLook.first)) { return; }   // (its address asked for first: read once that is known, see play)
         var look = _miLook = U.cancelToken();
         // (meanwhile a built-in subtitle pick waits for it when the TV states no language: P.miPending)
         function over() { if (_miLook === look) { _miLook = null; } if (P.subsMiIn && S.ctx === ctx && S.active) { P.subsMiIn(); } }
@@ -656,8 +775,8 @@ var PlayerParts = {};
         if (S.pip) { pipClosed(false); }   // (a preview replaced: by another, or by what's opened)
         // (the IPTV channel playing, replaced by another: the last channel, for 0 / PRE-CH)
         if (S.active && S.isLive && S.ctx && ctx && S.ctx.id !== ctx.id && /^iptv:/.test(S.ctx.id || '') && /^iptv:/.test(ctx.id || '')) { _lastLive = S.ctx.id; }
-        if (S.ctx !== ctx) { stopLiveLook(); }   // (another channel: the look at the one before stopped)
-        stopFileLook();
+        if (S.ctx !== ctx) { stopLiveLook(); ++_playToken; }   // (another channel: the look at the one before stopped; what the TV still says about the one before isn't about this one)
+        stopFileLook(); stopAddrLook(); _hold = !!ctx._held; ctx._held = false;
         S.ctx = ctx; _onExit = onExit;
         // (private viewing, a link played as it is, or one started from a private playback —
         // a video followed from it, another source: nothing recorded, see player-store)
@@ -665,7 +784,8 @@ var PlayerParts = {};
         if (ctx.private && !ctx.switching && !ctx.preview) { toast(U.t('Private viewing: not tracked'), 2500); }
         if (_exitTimer) { clearTimeout(_exitTimer); _exitTimer = null; }
         if (U.crumb) { U.crumb('play ' + (ctx.type || '') + ' ' + (ctx.private ? '(private)' : /^file:/i.test(ctx.url || '') ? 'file .' + ('' + ctx.url).split('.').pop() : ('' + (ctx.url || '')).replace(/^https?:\/\/([^\/?#]+).*$/i, '$1'))); }   // (Diagnostics, after an unexpected close)
-        S.active = true; S.cur = 0; S.dur = 0; _bg = null; S.actual = null;
+        S.active = true; S.cur = 0; S.dur = 0; S.actual = null;
+        _bg = appHidden() ? { paused: false, suspended: false, reopen: false } : null;
         if (!ctx.switching) {   // (another source of the same title: its speed kept)
             S.speed = 1;
             if (S.videoEl) { try { S.videoEl.defaultPlaybackRate = 1; S.videoEl.playbackRate = 1; } catch (eS) {} }
@@ -674,7 +794,7 @@ var PlayerParts = {};
         S.isLive = !(ctx.stream && ctx.stream._vod) && ((ctx.type === 'tv' || ctx.type === 'radio') || /^iptv:/.test(ctx.id || '') || !!ctx.isLive);   // (an IPTV channel: live, a sports one too; a film in a playlist isn't)
         if (S.isLive) { vodCheck(ctx); }   // (one whose manifest says it's a film: not live after all)
         formatStart(ctx);
-        S.ctx.resumeSec = (ctx.trailer || ctx.fromStart) ? 0 : (ctx.resumeSec || getResume(ctx.type, ctx.id));   // (Play from start: 0:00)
+        S.ctx.resumeSec = (ctx.trailer || (ctx.fromStart && !ctx.switching)) ? 0 : (ctx.resumeSec || (ctx._jumped || ctx.fromStart ? 0 : getResume(ctx.type, ctx.id)));   // (Play from start: 0:00, another source of it where it was; _jumped: see seekTo)
         // (a Jellyfin source: where Jellyfin last had it, when that's later than StremioK's place)
         if (!ctx.trailer && !ctx.fromStart && !ctx.switching && ctx.stream && ctx.stream._jf && typeof Jellyfin !== 'undefined' && Jellyfin.resumeFor) {
             var jfAt = Jellyfin.resumeFor(ctx.stream._jf, P.progressFor ? P.progressFor(ctx.type, ctx.id) : null, S.ctx.resumeSec);
@@ -692,7 +812,7 @@ var PlayerParts = {};
         _stall = { t: -1, since: 0, bufSince: 0, recoveries: [] };
         recoReset();
         _prefetchedNext = false; S.playStarted = false; S.playing = false;
-        _segments = null; _creditsSec = null; _creditsHandled = false; _segmentsFor = null; openingReset(); if (_jumpWait && _jumpWait.timer) { clearTimeout(_jumpWait.timer); } _jumpWait = null;
+        _segments = null; _creditsSec = null; _creditsHandled = false; _segmentsFor = null; openingReset(); if (_jumpWait && _jumpWait.timer) { clearTimeout(_jumpWait.timer); } _jumpWait = null; _blankAsk = null;
         S.buffering = false; S.pendingSeek = null; S.lastSeekAt = 0; S.settleFrom = 0; S.avCheckFrom = 0; _seekRecovering = false; _jumpUndone = null; _pausedOnce = false; _pausedSince = 0; _jumpBack = null; _asked = null; _fastPre = null;
         _openedAt = 0;   // (#53: the last title's start time cleared — its 45 s check, still pending, gave up on this one while it read its audio file beside it)
         lagReset();
@@ -713,6 +833,7 @@ var PlayerParts = {};
         var go = function () { blankBefore(ctx, function () { sub2Before(ctx, function () {
             if (ctx._gaveUp) { return; }   // (its link found dead meanwhile: linkCheck)
             var bj = !ctx._blank && fileInfoAsk(ctx, true), bmi = bj && _miSeen.get(bj.key);   // (its tracks known: see blankFits)
+            if (bmi && !S.mi) { fileInfoIn(ctx, bmi); }   // (the link known only now, _pickFile: startFileInfo couldn't look)
             if (bmi && blankFits(ctx, bmi)) { setBlank(ctx, bmi); }
             sub2Preset(ctx);
             xaBefore(ctx, function () {
@@ -727,15 +848,19 @@ var PlayerParts = {};
             var plain = go;
             go = function () { prep.then(function () { if (S.ctx === ctx && S.active) { plain(); } }, function () { if (S.ctx === ctx && S.active) { plain(); } }); };
         }
-        if (redirectable(ctx)) {   // (an addon's redirect link: where it leads, asked once first)
+        if (redirectable(ctx)) {   // (an addon's redirect link: where it leads, asked first)
             var unresolved = go;
-            go = function () { resolveRedirect(ctx).then(function () { if (S.ctx === ctx && S.active && !ctx._gaveUp) { unresolved(); } }); };
+            // (the source before stopped: its time, and a jump of yours, would be this one's meanwhile)
+            go = function () { stopBefore(); resolveRedirect(ctx, true).then(function () {
+                if (S.ctx !== ctx || !S.active || ctx._gaveUp) { return; }
+                unresolved();
+                if (!S.mi && !_miLook) { startFileInfo(ctx); }
+            }); };
         }
         if (ctx.stream && ctx.stream._pickFile && typeof Stremio !== 'undefined' && Stremio.torrentFile) {
             // (the source before stopped first: its callbacks are about it, not this one)
             ++_playToken; _openedAt = 0;
-            if (useAV) { try { avplay.stop(); } catch (e0) {} try { avplay.close(); } catch (e1) {} }
-            else if (S.videoEl) { try { S.videoEl.pause(); S.videoEl.removeAttribute('src'); } catch (e2) {} }
+            stopBefore();
             spinner(true, U.t('Asking your streaming server for the torrent’s files…'));
             var ep = /:(\d+):(\d+)$/.exec(ctx.id || ''), look = _fileLook = U.cancelToken();
             Stremio.torrentFile(ctx.stream, ep ? +ep[1] : 0, ep ? +ep[2] : 0, look).then(function (url) {
@@ -933,10 +1058,14 @@ var PlayerParts = {};
         return u;
     }
     function startAV(url, settle) {
+        if (away()) { return; }
         url = (S.ctx && S.ctx._relay && S.ctx._relayFor === url) ? S.ctx._relay : opened(url);   // (a live channel's sound repacked: see liveCheck)
+        _playsAt = (S.ctx && S.ctx._relay === url && S.ctx._relayTo) || '';
         var token = ++_playToken;
+        _relayWait = null;
         objEl.className = 'active';
-        S.playStarted = false; S.playing = false;
+        S.playStarted = false; S.playing = false; S.buffering = false;   // (the one before says no more that it's done buffering)
+        lagReset();   // (a live channel opens at the live edge: what it was behind is over)
         _lastTickMs = null; _playedMs = 0;
         _tick = null; _pausedOnce = false;   // (a new open: the jump watch starts over, see checkJump)
         subsBeforeOpen();   // a built-in subtitle track is selected again once this attempt plays
@@ -944,11 +1073,15 @@ var PlayerParts = {};
         try {
             avplay.close();
         } catch (e) {}
-        if (settle) {
-            setTimeout(function () { if (S.active && token === _playToken) { openAV(url, token); } }, typeof settle === 'number' ? settle : SETTLE_MS);
-            return;
+        function open() {
+            if (!S.active || token !== _playToken) { return; }
+            if (settle) {
+                setTimeout(function () { if (S.active && token === _playToken) { openAV(url, token); } }, typeof settle === 'number' ? settle : SETTLE_MS);
+                return;
+            }
+            openAV(url, token);
         }
-        openAV(url, token);
+        if (S.ctx && S.ctx._relay === url) { open(); } else { withAddress(S.ctx, open); }   // (a relay has its address already)
     }
     // A DRM channel (its playlist's #KODIPROP lines, see IPTV's drmInto): set once the stream is
     // open, before it's prepared (Samsung's order). PlayReady: the player asks its license server
@@ -1028,8 +1161,11 @@ var PlayerParts = {};
                 spinner(false);
                 U.log('player', 'Back from ' + name + (posMs >= 0 && durMs > 0 ? ' at ' + Math.floor(posMs / 1000) + ' s of ' + Math.floor(durMs / 1000) : ' (it didn’t say where it stopped)'));
                 if (posMs >= 0 && durMs > 0) {
-                    S.cur = posMs / 1000; S.dur = durMs / 1000; ctx._played = true;
-                    if (S.cur / S.dur >= FINISHED_END) { _creditsHandled = true; markFinished(true); }
+                    S.cur = posMs / 1000; S.dur = durMs / 1000; ctx._played = true; ctx.resumeSec = Math.floor(S.cur);   // (where it stopped, 0:00 too: see stuckAtStart)
+                    if (S.cur / S.dur >= FINISHED_END) {
+                        if (isNotice()) { onEnded(); return; }   // (its length is known only now)
+                        _creditsHandled = true; markFinished(true);
+                    }
                 } else { S.dur = 0; }   // (nothing known: the place saved stays as it was)
                 exit();
             });
@@ -1043,6 +1179,7 @@ var PlayerParts = {};
         return true;
     }
     function openAV(url, token) {
+        if (away()) { return; }
         var drm = S.ctx && S.ctx.stream && S.ctx.stream._drm;
         if (drm && !drm.ok && !(exoDrm() && drm.shaka)) {   // (ClearKey, or a license StremioK can't ask for; Android's ExoPlayer plays a ClearKey one)
             U.log('player', 'Not played: ' + drmName(drm) + (drm.sys === 'clearkey' ? '' : ' without a license server StremioK can use') + ' (' + where(url) + ')');
@@ -1052,6 +1189,8 @@ var PlayerParts = {};
         }
         if (externalPlay(url, token)) { return; }
         try {
+            if (redirected(url) !== url) { _playsAt = redirected(url); }
+            S.textSwitched = false;
             avplay.open(redirected(url));   // (an addon's redirect followed: its debrid link, resolveRedirect)
             // Best-effort per-stream HTTP headers (some IPTV channels need a UA / Referer).
             // Guarded: unsupported properties simply throw and are ignored.
@@ -1085,6 +1224,7 @@ var PlayerParts = {};
                     S.buffering = false; spinner(false);
                     if (_lag.bufFrom) { _lag.ms += Date.now() - _lag.bufFrom; _lag.bufFrom = 0; }
                     if (S.pendingSeek != null) { var pt = S.pendingSeek; S.pendingSeek = null; doAVSeek(pt, 0); }
+                    pauseAgain();
                     fastPreDone();
                 },
                 onstreamcompleted: function () {
@@ -1093,14 +1233,17 @@ var PlayerParts = {};
                 },
                 oncurrentplaytime: function (ms) {
                     if (!S.active || token !== _playToken) { return; }
+                    pauseMoved(ms);
                     if (checkJump(ms / 1000)) { return; }
                     S.cur = ms / 1000; onProgress();
+                    if (token !== _playToken) { return; }   // (a skip there opened it again)
                     // Played, not just opened: a file can open and then fail (or show nothing)
                     if (_lastTickMs !== null && ms > _lastTickMs && ms - _lastTickMs < 1500 * (S.speed || 1)) { _playedMs += ms - _lastTickMs; }
                     _lastTickMs = ms;
-                    if (!S.playing && _playedMs >= 1000) { S.playing = true; S.ctx._played = true; _reco.tries = 0; }   // (started: playing, not just opened; a reconnect's tries start over)
+                    if (!S.playing && _playedMs >= 1000) { S.playing = true; S.ctx._played = true; addressPlayed(S.ctx); hostServed(S.ctx); _reco.tries = 0; }   // (started: playing, not just opened; a reconnect's tries start over)
                     if (_playedMs >= 2000 && !isNotice()) { reportStart(true); }   // (a notice clip proves nothing about the format)
                     audioOnTick();
+                    if (token !== _playToken) { return; }   // (so did the sound's reload)
                     subsOnTick();
                 },
                 onsubtitlechange: function (duration, text) {
@@ -1116,12 +1259,13 @@ var PlayerParts = {};
                     // session that played successfully. Ignore callbacks after exit or
                     // after another quality/retry attempt has replaced this session.
                     if (!S.active || token !== _playToken) { return; }
+                    if (away()) { return; }
                     spinner(false);
                     // A seek can throw a transient error on some HLS streams. If we just
                     // sought, try to recover (resume) instead of ending playback.
                     if (Date.now() - S.lastSeekAt < 6000 && !_seekRecovering) {
                         _seekRecovering = true;
-                        try { avplay.play(); } catch (e) {}
+                        if (!held()) { try { avplay.play(); } catch (e) {} }
                         setTimeout(function () { _seekRecovering = false; }, 4000);
                         return;
                     }
@@ -1129,9 +1273,16 @@ var PlayerParts = {};
                     if (S.playing && liveReconnects()) { U.log('player', 'Playback error: ' + err + ' (' + where(S.ctx.url) + ')'); liveDropped('Connection lost'); return; }
                     // A reconnect's try that didn't play → the next try.
                     if (!S.playing && _reco.tries) { if (!relayFailed()) { liveDropped(U.t('Couldn’t reconnect')); } return; }
+                    // The address the service relays may have expired since: asked for again.
+                    if (ran() && S.ctx._relay && S.ctx._relayTo && S.ctx._relayTo !== S.ctx.url) {
+                        U.log('player', 'Playback error: ' + err + ' (' + where(S.ctx.url) + ')');
+                        if (!S.playing) { S.ctx._redirOld = true; }   // (only play time marks it otherwise, see addressPlayed)
+                        recoverStall(U.t('Stream stopped loading'));
+                        return;
+                    }
                     // Failed before it ever played (opened, maybe, but nothing shown) → through the
                     // service once (serviceRetry) / retry / step down / Auto.
-                    if (!S.playing && (pcmRetry() || relayFailed() || serviceRetry(failed))) { return; }
+                    if (!S.playing && (directRetry(true) || pcmRetry() || relayFailed() || serviceRetry(failed))) { return; }
                     failed();
                     function failed() {
                         if (!S.playing && tryFallback()) { return; }
@@ -1150,6 +1301,7 @@ var PlayerParts = {};
             setTimeout(startCheck, startMs() + 500);
             avplay.prepareAsync(function () {
                 if (!S.active || token !== _playToken) { return; }
+                if (away()) { ++_playToken; try { avplay.stop(); } catch (e6) {} try { avplay.close(); } catch (e7) {} return; }
                 spinner(false);
                 S.playStarted = true;
                 qualityOnStart();
@@ -1157,15 +1309,22 @@ var PlayerParts = {};
                 applyAspect(true); pipFit();
                 try { S.dur = avplay.getDuration() / 1000; } catch (e3) { S.dur = 0; }
                 markLiveFromDuration();
+                // (a jump made before the length was known, in this source or the one before: no further than the end)
+                if (!S.isLive && !isNotice()) {
+                    if ((_asked ? _asked.to : S.ctx._farJump ? S.ctx.resumeSec : 0) > lastPlace()) { askJump(lastPlace()); jumpPlace(); }
+                    S.ctx._farJump = false;
+                }
                 askSegments();
                 updateHint();
                 S.settleFrom = Date.now();   // (the start, or the resume jump just below: no other jump for a while, see player-audio's SETTLE_MS)
                 audioOnStart();   // the audio track is picked once playback is running…
                 var picked = audioOnReady();   // …or now, before it plays (Quick): the seek below loads its audio
-                if (!S.isLive && S.ctx.resumeSec > 5) { try { avplay.seekTo(S.ctx.resumeSec * 1000); } catch (e4) {} }
+                jumpSent(S.ctx.resumeSec || 0);   // (a jump made as it opened: it opens there)
+                if (!S.isLive && opensAhead()) { try { avplay.seekTo(S.ctx.resumeSec * 1000); } catch (e4) {} }
                 else if (picked) { try { avplay.seekTo(0); } catch (e5) {} }
                 avplay.play();
-                _pausedSince = 0;   // (it plays: a pause from before a reload, or pressed as it opened, is over)
+                _pausedSince = 0;   // (it plays, or is paused again below: a pause from before a reload is over)
+                if (_lag.from) { _lag.from = 0; updateHint(); }   // (nor is a live channel behind for it)
                 if ((S.speed || 1) !== 1) { applySpeed(true); }   // (a reload or another source: the speed it had)
                 S.settleFrom = Date.now();   // (counted again from here: on the 2017 TV the resume jump above takes seconds to return)
                 liveCheck();
@@ -1175,11 +1334,14 @@ var PlayerParts = {};
                 showOSD(false);
                 measureLive(token);
                 dtsCheckSoon(token);
+                if (held()) { pause_(); } else { _hold = false; }   // (paused before it was open)
             }, function (err) {
                 if (!S.active || token !== _playToken) { return; }
+                if (away()) { return; }
                 spinner(false);
                 if (relayFailed()) { return; }
                 if (_reco.tries) { liveDropped(U.t('Couldn’t reconnect')); return; }   // (a reconnect's try: the next one)
+                if (directRetry(true)) { return; }
                 // Prepare failed → through the service once (serviceRetry) / retry / step down / Auto.
                 if (pcmRetry() || serviceRetry(failed)) { return; }
                 failed();
@@ -1289,7 +1451,7 @@ var PlayerParts = {};
             if (!S.active || token !== _playToken) { return; }
             if (typeof shaka === 'undefined' || !shaka.Player.isBrowserSupported()) { throw new Error(U.t('this TV’s browser can’t play it')); }
             return shakaStop().then(function () {
-                if (!S.active || token !== _playToken) { return; }
+                if (!S.active || token !== _playToken || away()) { return; }
                 var pl = _shakaPl = new shaka.Player(), cfg = { streaming: { bufferingGoal: 10 } };
                 cfg.drm = drm.keys ? { clearKeys: drm.keys } : { servers: { 'org.w3.clearkey': drm.url } };
                 pl.configure(cfg);
@@ -1301,33 +1463,47 @@ var PlayerParts = {};
                     });
                 }
                 pl.addEventListener('error', function (ev) { if (token === _playToken) { fail(shakaWhy(ev.detail)); } });
-                return pl.attach(S.videoEl).then(function () { return token === _playToken ? pl.load(url) : null; }).then(function () {
-                    if (!S.active || token !== _playToken) { return; }
-                    var p = S.videoEl.play();
-                    if (p && p['catch']) { p['catch'](function () {}); }
+                return pl.attach(S.videoEl).then(function () {
+                    if (!S.active || token !== _playToken || away()) { return; }
+                    return pl.load(url).then(function () {
+                        if (!S.active || token !== _playToken) { return; }
+                        _pageAt = token;
+                        pagePlay();
+                    });
                 });
             });
         }).then(null, function (e) { if (S.active && token === _playToken) { fail(shakaWhy(e)); } });
     }
     function shakaWhy(e) { return e && e.code ? U.t('Shaka error {code}', { code: e.code }) : (e && e.message) || U.t('it didn’t start'); }
     var HTML5_START_MS = 20000;
+    var _pageAt = 0;   // the open (_playToken) whose file the page's video has
+    function pagePlay() {   // (open: it plays, unless it's held)
+        if (held()) { return; }
+        _hold = false;
+        if (_lag.from) { _lag.from = 0; updateHint(); }
+        var p = S.videoEl.play();
+        if (p && p['catch']) { p['catch'](function () {}); }
+    }
     function startHTML5(url) {
+        if (away()) { return; }
         url = opened(url);
-        var token = ++_playToken, loaded = false, drm = shakaDrm(S.ctx);
+        var token = ++_playToken, loaded = false, waited = false, drm = shakaDrm(S.ctx), startIn = drm ? SHAKA_START_MS : HTML5_START_MS;
         S.videoEl.className = 'active';
         if (!drm) { S.videoEl.src = url; }
-        setTimeout(function () {
+        setTimeout(function due() {
             if (loaded || !S.active || token !== _playToken) { return; }
+            if (held() || waited) { waited = held(); setTimeout(due, startIn); return; }   // (held, it may not load: its time to start, again after Play)
             reportStart(false, 'TIMEOUT');
             spinner(false);
             if (!drm) { U.log('player', 'Not played (the page’s video player): no start in ' + Math.round(HTML5_START_MS / 1000) + ' s (' + where(url) + ')'); }
             toast(U.t('This stream didn\'t start')); exitLater();
-        }, drm ? SHAKA_START_MS : HTML5_START_MS);
+        }, startIn);
         S.videoEl.onloadedmetadata = function () {
             if (!S.active || token !== _playToken) { return; }
             loaded = true;
             S.dur = S.videoEl.duration || 0;
             markLiveFromDuration();
+            if (_pageAt === token && S.videoEl.paused) { pagePlay(); }   // (held, and it turns out live)
             askSegments();
             updateHint();
             try { applyPreferredAudio(); } catch (eA) {}
@@ -1360,8 +1536,8 @@ var PlayerParts = {};
                 failedStart(U.t('This ClearKey channel didn’t play ({why})', { why: why }));
             });
         } else {
-            var p = S.videoEl.play();
-            if (p && p['catch']) { p['catch'](function () {}); }
+            _pageAt = token;
+            pagePlay();
         }
         applyAspect(true);
         startTicker();
@@ -1381,16 +1557,18 @@ var PlayerParts = {};
         }
         _ticker = setInterval(function () {
             if (inBackground()) { return; }   // (saved on the way there; nothing to watch until it's back)
-            if (useAV) { try { S.cur = avplay.getCurrentTime() / 1000; } catch (e) {} onProgress(); checkStall(); }
+            // (its address asked for, or the service's: nothing open yet, and the time could be the one's before)
+            if (useAV) { try { if (!_addrLook && !/IDLE|NONE/.test(state())) { S.cur = avplay.getCurrentTime() / 1000; } } catch (e) {} onProgress(); checkStall(); }
             saveProgress(true);
         }, 5000);
     }
 
     // A debrid service's "not ready yet" notice: a few seconds of video standing in for a
-    // file it's still downloading (Real-Debrid through AIOStreams…). A movie or an episode is
-    // never this short, so it isn't the title: not watched (nor on Trakt), not in Continue
-    // Watching, no next episode, nothing learned about the source's format.
-    var NOTICE_MAX_S = 120;
+    // file it's still downloading (Real-Debrid through AIOStreams…), or the clip of a request it
+    // refused, 2 minutes long (shown as 02:00, so up to 121 s: 125 leaves some room). A movie or
+    // an episode is never this short, so it isn't the title: not watched (nor on Trakt), not in
+    // Continue Watching, no next episode, nothing learned about the source's format.
+    var NOTICE_MAX_S = 125;
     function isNotice() {
         return !!S.ctx && !S.ctx.yt && !S.ctx.trailer && !S.isLive && (S.ctx.type === 'movie' || S.ctx.type === 'series') && S.dur > 0 && S.dur < NOTICE_MAX_S;
     }
@@ -1423,7 +1601,9 @@ var PlayerParts = {};
     // stop, watched; never during private viewing).
     function jfTell(ev) {
         if (!S.ctx || !S.ctx.stream || !S.ctx.stream._jf || typeof Jellyfin === 'undefined' || !Jellyfin.onPlayer) { return; }
-        try { Jellyfin.onPlayer(ev, S.ctx, S.cur, S.dur, ev === 'pause' || (ev === 'progress' && isPaused())); } catch (e) {}
+        if (ev !== 'stop' && notStarted()) { return; }
+        var at = ev === 'stop' || S.cur > 0 ? placeNow() : 0;   // (0: not playing yet, nothing told)
+        try { Jellyfin.onPlayer(ev, S.ctx, at, S.dur, ev === 'pause' || (ev === 'progress' && isPaused())); } catch (e) {}
     }
     function onProgress() {
         maybePrefetchNext();
@@ -1432,6 +1612,7 @@ var PlayerParts = {};
         // brings it up to date when it appears); hidden, it would just be wasted layout work.
         if (!osdHidden() || scrubbing()) { renderOSD(); }
         renderSubs();
+        if (stuckAtStart()) { return; }   // (what's at 0:00 isn't skipped: it isn't where you are)
         checkSegments();
         skipTick();   // (a skip counting down: on its own once it reaches zero)
         checkSponsor();
@@ -1555,7 +1736,7 @@ var PlayerParts = {};
 
     var FINISHED_SHARE = 0.85;   // (stopped past it, with Trakt: watched, see exit)
     function handleCredits() {
-        if (_creditsHandled || !S.ctx || S.ctx.trailer || isNotice()) { return; }
+        if (_creditsHandled || !S.ctx || notStarted() || S.ctx.trailer || isNotice()) { return; }
         _creditsHandled = true;
         if (S.ctx.private) { return; }   // (private viewing: not marked watched, nothing queued)
         // With Trakt: sent as a finish (Trakt's own way, which also clears a paused place it
@@ -1585,8 +1766,10 @@ var PlayerParts = {};
         return S.videoEl.paused ? 'PAUSED' : 'PLAYING';
     }
 
+    function nothingOpen() { return useAV ? !S.playStarted : _pageAt !== _playToken || S.videoEl.readyState < 1; }
     function isPaused() {
-        if (useAV) { return state() !== 'PLAYING'; }
+        if (nothingOpen()) { return held(); }   // (as it will open)
+        if (useAV) { return pausing() || state() !== 'PLAYING'; }
         return S.videoEl.paused;
     }
     // Paused by you (or on the way to the background), once open: not a start that failed, nor a stall.
@@ -1608,6 +1791,7 @@ var PlayerParts = {};
     // Where to play from after a long pause: longBack seconds before where it was paused (a
     // second buffering after another long wait counts from the same pause, not again further back).
     function fastBackTarget() {
+        jumpPlace();
         var back = +P.playerCfg().longBack || 0, p = _fastPre;
         var from = (p && p.tok === _playToken && p.to != null && Math.abs(S.cur - p.to) < 0.5) ? p.from : S.cur;
         return { from: from, to: Math.max(0, from - back), back: back };
@@ -1621,11 +1805,12 @@ var PlayerParts = {};
             if (wantPlay) { p.wantPlay = true; }
             return true;   // (under way, or done a moment ago)
         }
+        if (seekLocks()) { return false; }
         var bt = fastBackTarget();
         var job = _fastPre = { tok: _playToken, state: 'buffering', at: Date.now(), start: Date.now(), saw: false, wantPlay: !!wantPlay, from: bt.from, to: bt.to };
         U.log('player', 'Long pause: buffering at ' + U.fmtTime(bt.to) + (bt.back ? ' (' + bt.back + ' s back)' : '') + ' while paused');
+        askJump(bt.to);   // (a jump asked for: not taken back)
         S.cur = bt.to;
-        _asked = { to: bt.to, at: Date.now() };   // (a jump asked for: not taken back)
         renderOSD();
         var acked = false;
         function onAck() {
@@ -1634,6 +1819,7 @@ var PlayerParts = {};
             // (no buffering reported soon after: it has what it needs)
             setTimeout(function () { if (_fastPre === job && job.state === 'buffering' && !job.saw && !S.buffering) { fastPreDone(); } }, 1500);
         }
+        jumpSent(bt.to);
         try { avplay.seekTo(Math.floor(bt.to * 1000), onAck, onAck); } catch (e) { onAck(); }
         setTimeout(function () { if (_fastPre === job && job.state === 'buffering') { U.log('player', 'Long pause: still buffering after 20 s, going on'); fastPreDone(true); } }, 20000);
         return true;
@@ -1644,7 +1830,7 @@ var PlayerParts = {};
         if (!job || job.state !== 'buffering' || job.tok !== _playToken || (S.buffering && !force)) { return; }
         job.state = 'ready'; job.at = Date.now();
         U.log('player', 'Long pause: ready to play after ' + (Date.now() - job.start) + ' ms' + (job.saw ? '' : ' (nothing to buffer)'));
-        if (job.wantPlay) { job.wantPlay = false; if (S.active && isPaused()) { spinner(false); play_(); } }
+        if (job.wantPlay) { job.wantPlay = false; if (S.active && isPaused() && !held()) { spinner(false); play_(); } }
         else if (S.active && !S.buffering) { spinner(false); }
     }
     // From play_: 'wait' keeps it paused for now (it plays once ready: fastPreDone).
@@ -1656,31 +1842,37 @@ var PlayerParts = {};
                 if (p.wantPlay) { _fastPre = null; U.log('player', 'Long pause: played before it was ready (asked twice)'); return; }
             }
             if (fastPrebuffer(true, true)) { spinner(true, U.t('Buffering…')); return 'wait'; }
-            return;
+            if (!seekLocks()) { return; }   // (else as with 'same': opened again there)
         }
         var bt = fastBackTarget();
         if (mode === 'on' && !bt.back) { U.log('player', 'Long pause: playing straight on from ' + U.fmtTime(S.cur)); return; }
         if (mode !== 'on' && !bt.back) { doAVSeek(S.cur, 0); return; }   // (StremioK's own)
+        askJump(bt.to);   // (a jump asked for: not taken back)
         S.cur = bt.to;
-        _asked = { to: bt.to, at: Date.now() };   // (a jump asked for: not taken back)
         U.log('player', 'Long pause: ' + bt.back + ' s back to ' + U.fmtTime(bt.to));
         doAVSeek(bt.to, 0);
         renderOSD();
     }
     function play_() {
-        if (useAV) {
+        _hold = false;
+        if (_bg) { if (!appHidden()) { fromBackground(); } return; }   // (it plays on the way back)
+        if (nothingOpen()) {   // (it plays once it's open)
+            _pausedSince = 0;
+            lagResume();
+            if (!useAV && _pageAt === _playToken) { S.videoEl.play(); }
+        } else if (useAV) {
             if (!S.playing && userPaused()) { _openedAt = Date.now(); setTimeout(startCheck, startMs() + 500); }   // (paused before it had played a second: its time to start, again from here)
             if (_pausedSince && Date.now() - _pausedSince >= LONG_PAUSE_MS && !S.isLive && S.cur > 0) { if (fastLongPause() === 'wait') { return; } }
             _pausedSince = 0;
             lagResume();
-            try { avplay.play(); } catch (e) {}
-            if ((S.speed || 1) !== 1) { applySpeed(true); }   // (the TV's player can go back to 1× after a pause)
+            if (S.playStarted) { jumpHeld(); try { avplay.play(); } catch (e) {} }   // (not when it's being opened again: it plays then)
+            if (S.playStarted && (S.speed || 1) !== 1) { applySpeed(true); }   // (the TV's player can go back to 1× after a pause)
         } else { lagResume(); S.videoEl.play(); }
         screenSaver(false);
         renderPause();
         if (S.isLive) { updateHint(); }
     }
-    function pause_() { if (S.isLive && !_lag.from) { _lag.from = Date.now(); updateHint(); } _pausedOnce = true; _pausedSince = Date.now(); jfTell('pause'); if (useAV) { try { avplay.pause(); } catch (e) {} } else { S.videoEl.pause(); } screenSaver(true); setTimeout(renderPause, 50); }
+    function pause_() { _hold = true; if (S.isLive && !_lag.from) { _lag.from = Date.now(); updateHint(); } _pausedOnce = true; _pausedSince = Date.now(); if (S.playStarted && !S.playing) { _pausedAt = _playToken; } jfTell('pause'); if (useAV) { try { avplay.pause(); } catch (e) {} if (S.playStarted && state() === 'PLAYING') { askPause(); } } else { S.videoEl.pause(); } screenSaver(true); setTimeout(renderPause, 50); }
 
     // The TV's screensaver stays off while a video plays and is allowed again when it's
     // paused or stopped. No-op where the Samsung appcommon API isn't available.
@@ -1693,14 +1885,14 @@ var PlayerParts = {};
         } catch (e) {}
     }
 
+    // The last place a jump goes to: a small margin from the very end (seeking to EOF can error).
+    function lastPlace() { return S.dur ? Math.max(0, S.dur - 2) : 1e9; }
     function seekTo(sec) {
         if (S.isLive) { showOSD(false); toast(U.t('Live — seeking unavailable'), 1500); return; }
-        // keep a small margin from the very end (seeking to EOF can error)
-        var maxT = S.dur ? Math.max(0, S.dur - 2) : 1e9;
-        var target = Math.max(0, Math.min(maxT, sec));
-        if (P.subsOnJump) { P.subsOnJump(S.cur, target); }   // (After a jump back: player-subs)
+        var target = Math.max(0, Math.min(lastPlace(), sec));
+        if (P.subsOnJump) { P.subsOnJump(placeNow(), target); }   // (After a jump back: player-subs)
+        askJump(target);
         S.cur = target; _jumpBack = null;   // (a jump you asked for: not taken back)
-        _asked = { to: target, at: Date.now() };
         renderOSD();
         showOSD(false);
         if (useAV) {
@@ -1719,11 +1911,11 @@ var PlayerParts = {};
     var _jumpWait = null;
     function jumpSeek(ms, st) {
         var wait = +P.playerCfg().jumpWait || 0;
-        var resume = st === 'PLAYING' || !!(_jumpWait && _jumpWait.resume);
+        var resume = st === 'PLAYING' || !!(_jumpWait && _jumpWait.tok === _playToken && _jumpWait.resume);
         if (_jumpWait && _jumpWait.timer) { clearTimeout(_jumpWait.timer); }
         _jumpWait = null;
         if (!wait || !resume) { try { avplay.seekTo(ms); } catch (e) { /* non-fatal */ } return; }
-        var tok = _playToken, job = _jumpWait = { resume: true, timer: null, started: false };
+        var tok = _playToken, job = _jumpWait = { tok: tok, resume: true, timer: null, started: false };
         try { avplay.pause(); } catch (e0) {}
         function landed() {
             if (_jumpWait !== job || job.started) { return; }
@@ -1732,27 +1924,44 @@ var PlayerParts = {};
             job.timer = setTimeout(function () {
                 if (_jumpWait !== job) { return; }
                 _jumpWait = null;
-                if (S.active && tok === _playToken) { try { avplay.play(); } catch (e1) {} }
+                if (S.active && tok === _playToken && !held()) { try { avplay.play(); } catch (e1) {} }
             }, wait);
         }
         job.timer = setTimeout(landed, 6000);   // (the TV never said: played anyway)
         try { avplay.seekTo(ms, landed, landed); } catch (e2) { landed(); }
     }
 
+    // A Tizen 2 TV (2015–2016) never comes back from a seek in an open in which it took a built-in
+    // subtitle switch: the app is frozen till it's closed (measured, up to 8 s after the switch,
+    // paused or not). So the film is opened again at the place instead (the opening's own seek is
+    // made before any such switch).
+    function seekLocks() { return !!(S.textSwitched && P.tizen2()); }
+    function jumpReopen(to) {
+        P.moveJump(to);   // (one you didn't ask for isn't noted as yours: see checkJump)
+        S.cur = to; S.ctx.resumeSec = Math.floor(to);
+        _jumpBack = null; S.pendingSeek = null; S.lastSeekAt = 0;
+        if (away()) { return; }   // (on the way back)
+        ++_playToken; S.playStarted = false; S.playing = false; S.buffering = false;   // (the open left says no more, takes no jump)
+        try { avplay.stop(); } catch (e) {}
+        reopen(U.t('Opening stream…'));
+    }
+
     // Seek only when AVPlay is in a seekable state; retry briefly otherwise.
     function doAVSeek(targetSec, attempt) {
-        S.lastSeekAt = Date.now();
+        // (not open yet: it opens at the place noted; a retry: it opened there)
+        if (seekLocks()) { if (S.playStarted && !attempt) { jumpReopen(targetSec); } return; }
+        S.lastSeekAt = Date.now(); jumpSent(targetSec);
         var st = '';
         try { st = avplay.getState(); } catch (e) {}
         if (st === 'PLAYING' || st === 'PAUSED' || st === 'READY') {
             jumpSeek(Math.floor(targetSec * 1000), st);
         } else if (attempt < 4 && S.active) {
-            var tok = _playToken;
-            setTimeout(function () { if (S.active && tok === _playToken) { doAVSeek(targetSec, attempt + 1); } }, 350);   // (the same playback still)
+            var tok = _playToken, ask = _asked;
+            setTimeout(function () { if (S.active && tok === _playToken && ask === _asked) { doAVSeek(targetSec, attempt + 1); } }, 350);   // (the same playback still, and no newer jump)
         }
     }
 
-    function seekBy(delta) { seekTo(S.cur + delta); }
+    function seekBy(delta) { seekTo(reopenPlace() + delta); }
 
     // ---------- an MKV with dozens of subtitle tracks ----------
     // The 2017 TV's player breaks after a forward jump in one (the picture stutters and loses
@@ -1839,10 +2048,10 @@ var PlayerParts = {};
     // plays a file's first track whatever it flags, #40)
     function audioWanted(ctx) {
         var c = P.getAudioCfg ? P.getAudioCfg() : {};
-        // (a 2016 TV, Tizen 2.x: every https file goes through the service anyway, and its player names no
+        // (a 2016 TV, Tizen 2.x: an https file can go through the service (opened straight too, for this), and its player names no
         // track's language, so the pick can't be made by it once playing — the header read first, yours
         // put first: an idea sent in for 2016 TVs)
-        return !!(c.lang && c.lang !== 'default' && !ctx._audioOrder && useAV && maybeMkv(ctx) && (netSub2(ctx) || audioSvc(ctx) || (oldTls(ctx.url) && !S.isLive)));
+        return !!(c.lang && c.lang !== 'default' && !ctx._audioOrder && useAV && maybeMkv(ctx) && (netSub2(ctx) || audioSvc(ctx) || (oldHttps(ctx.url) && !S.isLive)));
     }
     function sub2Before(ctx, then) {
         if (!sub2Wanted(ctx) && !audioWanted(ctx)) { then(); return; }
@@ -1866,12 +2075,13 @@ var PlayerParts = {};
     // track, Russian, and a switch before it played was refused. Your language first now: opened
     // again once with it (not yet opened — the audio files read first, xaBefore —: taken as it opens).
     function lateOrder(ctx, m) {
-        if (S.ctx !== ctx || !S.active || ctx._audioOrder || ctx._lateOrder || ctx._dts || ctx._gaveUp || m.container !== 'mkv' || !(netSub2(ctx) || fileViaService(ctx))) { return; }
+        if (S.ctx !== ctx || !S.active || ctx._audioOrder || ctx._lateOrder || ctx._dts || ctx._gaveUp || m.container !== 'mkv' || !canOrder(ctx)) { return; }
         var ao = audioOrder(ctx, m);
         if (!ao.length || ao[0] === 0) { return; }
         ctx._lateOrder = true; ctx._audioOrder = ao;
         if (ctx._xaWaiting) { U.log('player', 'Audio: the file\'s track ' + (ao[0] + 1) + ' put first by StremioK\'s service (its tracks read late), so the TV starts on it'); return; }
         U.log('player', 'Audio: the file\'s tracks known only after it opened: opened again with its track ' + (ao[0] + 1) + ' first, so the TV starts on it');
+        if (!ctx.localFile && oldDirect(ctx.url)) { ctx._relay = null; ctx._relayFor = null; }   // (a relay asked for without that order: asked again)
         reopen(U.t('Opening stream…'));
     }
     // A share's or WebDAV folder's MKV with audio files beside it (#40): those read through before
@@ -1903,7 +2113,7 @@ var PlayerParts = {};
     function sub2Preset(ctx) {
         var job0 = fileInfoAsk(ctx, true), mi0 = job0 && _miSeen.get(job0.key);
         // (the audio order, for a file that goes through the service: yours first, when it isn't already)
-        if (mi0 && !ctx._audioOrder && mi0.container === 'mkv' && (netSub2(ctx) || fileViaService(ctx))) {
+        if (mi0 && !ctx._audioOrder && mi0.container === 'mkv' && canOrder(ctx)) {
             var ao = audioOrder(ctx, mi0);
             if (ao.length && ao[0] !== 0) { ctx._audioOrder = ao; U.log('player', 'Audio: the file\'s track ' + (ao[0] + 1) + ' put first by StremioK\'s service, so the TV starts on it'); }
         }
@@ -1936,8 +2146,10 @@ var PlayerParts = {};
             // (late, after it opened straight from the server: through the service now, where it is,
             // its other subtitle tracks left out — a slow host's header no longer means never)
             if (done && m && m.container && S.ctx === ctx && S.active && !ctx._gaveUp && !ctx._relay && !ctx._blank && blankFits(ctx, m)) {
-                U.log('player', 'The file\'s tracks came in late: playing on through StremioK\'s service from ' + U.fmtTime(S.cur) + ' (' + whyLate(ctx) + ')');
-                reopenBlank(ctx, m, S.cur);
+                if (oldDirect(ctx.url)) { ctx._blankChecked = false; return; }   // (a 2016 TV, opened straight: it plays on as it is; the first jump takes it through the service, blankFirst)
+                var here = reopenPlace();
+                U.log('player', 'The file\'s tracks came in late: playing on through StremioK\'s service from ' + U.fmtTime(here) + ' (' + whyLate(ctx) + ')');
+                reopenBlank(ctx, m, here);
             }
         }
         job.ask(look).then(function (m) { kept(m); on(m); }, function (e) { if (!done && stillOn(ctx)) { U.log('player', 'The file\'s tracks couldn\'t be read: ' + whyRead(ctx, e)); } kept(null); on(null); });
@@ -1957,7 +2169,7 @@ var PlayerParts = {};
         U.store.set(DELAY_KEY, all);
     }
     function canDelay(ctx) {
-        if (!ctx || !useAV || S.isLive || ctx.yt || ctx.trailer || ctx.localFile || (ctx.stream && ctx.stream._drm)) { return false; }
+        if (!ctx || !useAV || S.isLive || ctx.yt || ctx.trailer || ctx.localFile || ctx._svcOrderFailed || (ctx.stream && ctx.stream._drm)) { return false; }
         if (typeof YTPlay === 'undefined' || !YTPlay.fileOpen || YTPlay.installMode() === 'browser') { return false; }
         var url = '' + (ctx.url || '');
         return /^https?:\/\//i.test(url) && !/^http:\/\/(localhost|127\.0\.0\.1)[:\/]/i.test(url) && maybeMkv(ctx);
@@ -1972,10 +2184,11 @@ var PlayerParts = {};
         ms = Math.max(-DELAY_MAX, Math.min(DELAY_MAX, Math.round(ms / DELAY_STEP) * DELAY_STEP));
         saveDelay(ctx, ms);
         if ((ctx._delay || 0) === ms) { return true; }
+        picked();
         ctx._delay = ms;
         U.log('player', 'Audio delay: ' + (ms > 0 ? '+' : '') + ms + ' ms (the file through StremioK\'s service)');
         ctx._relay = null; ctx._relayFor = null;
-        ctx.resumeSec = Math.floor(S.cur); _stall.t = -1; _stall.since = 0; _stall.bufSince = 0;
+        ctx.resumeSec = Math.floor(reopenPlace()); _stall.t = -1; _stall.since = 0; _stall.bufSince = 0;
         clearStartNote(); spinner(true);
         startFileRelay(ctx, false);
         return true;
@@ -2048,7 +2261,7 @@ var PlayerParts = {};
         ctx._sub2 = i;
         U.log('player', 'Second subtitle: the file\'s subtitle track ' + (i + 1) + ', through StremioK\'s service (' + where(ctx.url) + ')');
         ctx._relay = null; ctx._relayFor = null;
-        ctx.resumeSec = Math.floor(S.cur); _stall.t = -1; _stall.since = 0; _stall.bufSince = 0;
+        ctx.resumeSec = Math.floor(reopenPlace()); _stall.t = -1; _stall.since = 0; _stall.bufSince = 0;
         clearStartNote(); spinner(true);
         startFileRelay(ctx, false);
         return true;
@@ -2060,17 +2273,20 @@ var PlayerParts = {};
         var ctx = S.ctx, mi = S.mi;
         if (!ctx || !useAV || S.isLive || !mi || mi.container !== 'mkv' || !mi.audio || mi.audio.length < 2) { return false; }
         var net = netSub2(ctx) || audioSvc(ctx), relay = !!(ctx._relay && ctx._relayFor === ctx.url && /\/live\/[0-9a-f]{32}\/f$/.test('' + ctx._relay));
-        if (!net && !relay && !dtsPicked(ctx, mi, index)) { return false; }
+        // (played straight, or its relay awaited: through the service too, unless that failed for it)
+        var direct = !relay && !ctx._svcOrderFailed && directCfg(ctx.url) && fileSvcOk(ctx);
+        if (!net && !relay && !direct && !dtsPicked(ctx, mi, index)) { return false; }
         var tracks = P.getAudioTracks ? P.getAudioTracks() : [], own = P.fileTracks ? P.fileTracks('audio', tracks) : null, k = -1;
         for (var i = 0; i < tracks.length; i++) { if (tracks[i].index === index) { k = i; break; } }
         var f = own && k >= 0 ? own[k] : null, fi = f ? mi.audio.indexOf(f) : -1;
         if (fi < 0) { return false; }
+        picked();
         ctx._audioOrder = [fi].concat((ctx._audioOrder || []).filter(function (x) { return x !== fi; }));
         dtsFor(ctx, mi, fi);   // (a DTS track converted on the TV, another not: dtsCheck)
         U.log('player', 'Audio: the file\'s track ' + (fi + 1) + ' first, the file opened again where it is (not switched in place)');
         if (net) { reopen(U.t('Changing the audio…')); return true; }
         ctx._relay = null; ctx._relayFor = null;
-        ctx.resumeSec = Math.floor(S.cur); _stall.t = -1; _stall.since = 0; _stall.bufSince = 0;
+        ctx.resumeSec = Math.floor(reopenPlace()); _stall.t = -1; _stall.since = 0; _stall.bufSince = 0;
         clearStartNote(); spinner(true, U.t('Changing the audio…'));
         startFileRelay(ctx, false);
         return true;
@@ -2198,12 +2414,13 @@ var PlayerParts = {};
     function dtsStart(ctx, token, mode, fi, net) {
         ctx._dts = mode; ctx._dtsTrack = fi;
         ctx._audioOrder = [fi].concat((ctx._audioOrder || []).filter(function (x) { return x !== fi; }));
-        dtsLog('Opening it again at ' + U.fmtTime(placeNow()) + ' with the file\'s audio track ' + (fi + 1) + ' converted to ' + dtsName(mode) + ' (' + (net ? 'a share\'s file' : where(ctx.url)) + ')');
+        var place = reopenPlace();
+        dtsLog('Opening it again at ' + U.fmtTime(place) + ' with the file\'s audio track ' + (fi + 1) + ' converted to ' + dtsName(mode) + ' (' + (net ? 'a share\'s file' : where(ctx.url)) + ')');
         var msg = U.t('DTS: converting the sound on the TV…');
         toast(dtsLabel(mode), 4000);
         if (net) { reopen(msg); return; }
         ctx._relay = null; ctx._relayFor = null;
-        ctx.resumeSec = Math.floor(placeNow()); _stall.t = -1; _stall.since = 0; _stall.bufSince = 0;
+        ctx.resumeSec = Math.floor(place); _stall.t = -1; _stall.since = 0; _stall.bufSince = 0;
         clearStartNote(); spinner(true, msg);
         startFileRelay(ctx, false);
     }
@@ -2324,18 +2541,23 @@ var PlayerParts = {};
     }
     // A jump: true when it's taken care of here (reopened through the relay, or once its tracks
     // are read); false: seek as usual. Asked once a playback.
+    // A jump waiting for that read (_blankAsk) goes with the open it was made in, no later one.
+    function blankLive(a) { return !!a && S.active && S.ctx === a.ctx && a.tok === _playToken; }
     function blankFirst(target) {
         var ctx = S.ctx;
-        if (!ctx || ctx._blank || ctx._blankChecked || P.playerCfg().blank === 'never' || !maybeMkv(ctx)) { return false; }
-        if (_blankAsk) { _blankAsk.target = target; return true; }
+        if (!ctx || ctx._blank || ctx._blankChecked || ctx._svcOrderFailed || P.playerCfg().blank === 'never' || !maybeMkv(ctx)) { return false; }
+        if (blankLive(_blankAsk)) { _blankAsk.target = target; return true; }
         var job = fileInfoAsk(ctx, true), mi = S.mi || (job && _miSeen.get(job.key)) || null;
         if (mi || !job) { ctx._blankChecked = true; if (mi && blankFits(ctx, mi)) { reopenBlank(ctx, mi, target); return true; } return false; }
-        var ask = _blankAsk = { target: target, done: false }, tok = _playToken, look = U.cancelToken();
+        var ask = _blankAsk = { target: target, done: false, ctx: ctx, tok: _playToken }, look = U.cancelToken();
         spinner(true, READING_HEADERS);   // (the jump waits for the file's tracks, not for buffering)
         function finish(m) {
             if (ask.done) { return; }
-            ask.done = true; _blankAsk = null; ctx._blankChecked = true;
-            if (!S.active || S.ctx !== ctx || tok !== _playToken) { return; }
+            ask.done = true;
+            if (_blankAsk === ask) { _blankAsk = null; }
+            if (!blankLive(ask)) { return; }   // (opened again meanwhile: the next jump asks for itself)
+            if (_asked) { ask.target = _asked.to; }   // (a later jump, made as it buffered)
+            ctx._blankChecked = true;
             if (m && blankFits(ctx, m)) { spinner(true, U.t('Opening stream…')); reopenBlank(ctx, m, ask.target); return; }
             spinner(false); doAVSeek(ask.target, 0);
         }
@@ -2371,21 +2593,28 @@ var PlayerParts = {};
             if (pos <= jb.to + JUMP_SLACK_SECS + 2 || now - jb.at > JUMP_BACK_MS) { _jumpBack = null; }
             else if (!S.buffering && S.pendingSeek == null && now - S.lastSeekAt > 1500) {
                 if (jb.tries >= 2) { _jumpBack = null; U.log('player', 'Playback jumped ahead and didn\'t go back to ' + U.fmtTime(jb.to) + ': left at ' + U.fmtTime(pos)); }
-                else { jb.tries++; _tick = { pos: jb.to, wall: now }; S.cur = jb.to; doAVSeek(jb.to, 0); return true; }
+                else { jb.tries++; _tick = { pos: jb.to, wall: now }; S.cur = jb.to; jumpDropped(); doAVSeek(jb.to, 0); return true; }
             } else { return true; }   // (on its way back: that play time isn't shown)
         }
         _tick = { pos: pos, wall: now };
         // (a jump you asked for — a seek, Skip intro — lands a tick or two late, the TV still
-        // giving the old play time meanwhile: landing near where you asked is never taken back)
-        var ak = _asked;
+        // giving the old play time meanwhile: a play time near where you asked is never taken back)
+        var ak = _asked, near = JUMP_SLACK_SECS + 5;
         if (ak) {
-            var late = (now - ak.at) / 1000;
-            if (late * 1000 > ASKED_MS) { _asked = null; }
-            else if (pos >= ak.to - JUMP_SLACK_SECS - 5 && pos <= ak.to + late + JUMP_SLACK_SECS + 5) { _asked = null; _jumpUndone = null; return false; }
+            if (pos < 1 && !S.playing && opensAhead()) { return false; }   // (0:00 before it has played: nothing about a jump, see placeNow)
+            var late = ak.sent ? now - ak.sent : 0;
+            if (late > ASKED_MS) { _asked = null; }
+            else if (late < ASK_SETTLE_MS) { _jumpUndone = null; return false; }
+            else if (pos >= ak.to - near && pos <= ak.to + late / 1000 * (S.speed || 1) + near) {
+                _asked = null; _jumpUndone = null; return false;
+            }
         }
-        if (!t || !_pausedOnce || S.isLive || !useAV || scrubbing() || S.pendingSeek != null || S.lastSeekAt >= t.wall) { return false; }
+        if (!t || !_pausedOnce || S.isLive || !useAV || scrubbing() || S.pendingSeek != null || S.lastSeekAt >= t.wall || (t.pos < 1 && !S.playing && opensAhead())) { return false; }
         var ahead = (pos - t.pos) - (now - t.wall) / 1000 * (S.speed || 1);   // (at 1.5×, 1.5 s a second isn't a jump)
         if (ahead <= JUMP_SLACK_SECS) { return false; }
+        // (near where the page's own last seek goes, one you didn't ask for too — after a long
+        // pause, the sound's reload — or one landing after a long buffering: that seek, not a jump of the TV's)
+        if (_sent !== null && pos >= _sent - near && pos <= _sent + JUMP_SLACK_SECS) { return false; }
         if (_jumpUndone !== null && Math.abs(_jumpUndone - t.pos) < 3) {   // (the same one again)
             U.log('player', 'Playback jumped ahead ' + Math.round(ahead) + ' s again from ' + U.fmtTime(t.pos) + ': let through (a gap in the file?)');
             _jumpUndone = null;
@@ -2398,6 +2627,7 @@ var PlayerParts = {};
         _jumpBack = { to: t.pos, at: now, tries: 0 };
         // (it jumps as it buffers, when the TV ignores a seek: then asked once the buffering's done,
         // as any seek made then)
+        jumpDropped();
         if (S.buffering) { S.pendingSeek = t.pos; } else { doAVSeek(t.pos, 0); }
         return true;
     }
@@ -2472,6 +2702,7 @@ var PlayerParts = {};
             if (!S.active || S.ctx !== ctx || ctx.url !== url || S.playStarted || S.playing) { return; }
             var why = r.kind === 'error' ? U.t('The link doesn’t work ({host}: HTTP {code})', { host: host, code: r.status }) : U.t('The link leads to a web page, not a video ({host})', { host: host });
             ctx._gaveUp = true;   // (what was still under way for it, the tracks' read, the relay: not opened after all)
+            stopAddrLook();
             ++_playToken; _openedAt = 0;   // (what the player says about it from now on: not about this one)
             if (useAV) { try { avplay.stop(); } catch (e0) {} try { avplay.close(); } catch (e1) {} }
             else if (S.videoEl) { try { S.videoEl.pause(); S.videoEl.removeAttribute('src'); S.videoEl.load(); } catch (e2) {} }
@@ -2508,18 +2739,35 @@ var PlayerParts = {};
             fmp4Look(c, function (f) {
                 if (f) { finish({ kind: 'fmp4', service: '', tag: '', account: false, text: fmp4Text() }); return; }
                 if (!st || c.localFile || (S.isLive && !st._catchup) || !/^https?:\/\//i.test(st.url || '')) { finish(null); return; }
-                noticeOf(st, finish);
+                noticeOf(c, finish);
             });
             return;
         }
         if (!c || !st || c.yt || c.localFile || (S.isLive && !st._catchup) || !/^https?:\/\//i.test(st.url || '')) { finish(null); return; }
-        noticeOf(st, finish);
+        noticeOf(c, finish);
     }
     // Where a source's link leads (its first bytes, asked for): a notice video, by its name, or null.
-    var NOTICE_PATH = /\/(?:videos|static\/exceptions|static\/videos|exceptions)\/([a-z0-9_-]+?)(?:_v\d+)?\.mp4$/i, NOTICE_MAX = 20 * 1048576;
-    function noticeOf(st, cb) {
-        var done = false;
-        function end(n, status) { if (!done) { done = true; clearTimeout(t); cb(n, status || 0); } }
+    // (slate.mp4, in any folder: MediaFusion on ElfHosted, the debrid service refusing for a few seconds)
+    var NOTICE_PATH = /\/(?:(?:videos|static\/exceptions|static\/videos|exceptions)\/([a-z0-9_-]+?)(?:_v\d+)?|(slate))\.mp4$/i, NOTICE_MAX = 20 * 1048576;
+    function noticeName(url) {
+        var m = NOTICE_PATH.exec(('' + (url || '')).replace(/^https?:\/\/[^\/]+/i, '').split(/[?#]/)[0]);
+        return m ? (m[1] || m[2]).toLowerCase() : '';
+    }
+    // (an engine without XHR.responseURL, Tizen 2.4: the service says where, see whereLeads; 8 s in all)
+    function noticeOf(c, cb) {
+        var st = c.stream, done = false, asked = false, t0 = Date.now(), look = U.cancelToken();
+        function end(n, status) { if (!done) { done = true; clearTimeout(t); look.cancel(); cb(n, status || 0); } }
+        function named(at, total, status) {
+            var kind = noticeName(at);
+            end(kind && (!total || total < NOTICE_MAX) ? describeNotice(kind, st) : null, status);
+        }
+        // (its error comes as an answer without a status, then as onerror: asked once)
+        function askService(total, status) {
+            if (asked) { return; }
+            asked = true;
+            if (status >= 400 || S.ctx !== c || !S.active) { end(null, status); return; }
+            whereLeads(c, st.url, t0 + 8000 - Date.now(), look, function (to) { named(to, total, status); });
+        }
         var t = setTimeout(function () { end(null); }, 8000), x;
         try {
             x = new XMLHttpRequest();
@@ -2527,11 +2775,10 @@ var PlayerParts = {};
             x.setRequestHeader('Range', 'bytes=0-15');
             x.onreadystatechange = function () {
                 if (x.readyState !== 4) { return; }
-                var path = ('' + (x.responseURL || '')).replace(/^https?:\/\/[^\/]+/, '').split(/[?#]/)[0], m = NOTICE_PATH.exec(path);
                 var total = +((/\/(\d+)\s*$/.exec(x.getResponseHeader('Content-Range') || '') || [])[1] || 0);
-                end(m && (!total || total < NOTICE_MAX) ? describeNotice(m[1].toLowerCase(), st) : null, x.status);
+                if ('responseURL' in x) { named(x.responseURL, total, x.status); } else { askService(total, x.status); }
             };
-            x.onerror = function () { end(null); };   // (the real file on another host, often unreadable here: no notice)
+            x.onerror = function () { if ('responseURL' in x) { end(null); } else { askService(0, 0); } };   // (the real file on another host, often unreadable here: no notice)
             x.send();
         } catch (e) { end(null); }
     }
@@ -2544,6 +2791,7 @@ var PlayerParts = {};
         else if (/limit|too_many|exceeded/.test(kind)) { n.account = true; n.text = U.t('{service}: your limit is reached for now ({addon})', w); }
         else if (/infring|blocked|dmca|removed/.test(kind)) { n.text = U.t('{service} won’t give this file ({addon}): try another source', w); }
         else if (/download|caching|queued/.test(kind)) { n.text = U.t('Still downloading on {service} ({addon}): try again later', w); }
+        else if (kind === 'slate') { n.text = U.t('{service} refused this file for now ({addon}): try again shortly, or another source', w); }
         else { n.text = U.t('{service} couldn’t give this file ({addon}: “{what}”)', w); }
         return n;
     }
@@ -2561,9 +2809,11 @@ var PlayerParts = {};
         return (st && st._torrent && typeof Stremio !== 'undefined' && Stremio.server) ? Stremio.server().wait * 1000 : AV_START_MS;
     }
     function startCheck() {
+        if (_bg) { return; }   // (again on the way back)
         if (!S.active || S.playing || !useAV || !_openedAt || Date.now() - _openedAt < startMs()) { return; }
         if (userPaused()) { return; }   // (first: a pause doesn't move on to the next source)
         if (_reco.tries) { liveDropped(U.t('Couldn’t reconnect')); return; }   // (a reconnect's try: the next one)
+        if (!(S.playStarted && isPaused()) && directRetry()) { return; }   // (opened straight: the service before another source)
         if (nextSourceOnFail()) { return; }
         if (S.playStarted && isPaused()) { return; }
         U.log('player', 'Didn’t start: nothing played in ' + (startMs() / 1000) + ' s (' + where(S.ctx && S.ctx.url) + ')');
@@ -2677,7 +2927,82 @@ var PlayerParts = {};
     // Tizen 2.4 probe 4), so every https source goes through the service, which carries its own
     // list of trusted certificates (service/cacert.pem).
     var OLD_TLS = typeof navigator !== 'undefined' && /Tizen 2\./.test(navigator.userAgent || '');
-    function oldTls(url) { return OLD_TLS && /^https:\/\//i.test('' + (url || '')); }
+    // Settings › Playback › Seeking & buffering › Secure (https) sources on this TV at Straight to
+    // the player (playerCfg().tls 'direct'): an https source goes straight to the TV's player,
+    // without the service's copy of every byte (one busy core at 45 Mbit/s). Only a host that
+    // failed to open this way (_noDirect, until StremioK closes: directRetry) goes through the
+    // service.
+    var _noDirect = {};
+    // (the host the player really opens: where an addon's link led, kept when a reload drops that address)
+    function directKey(url) { var c = S.ctx; return c && c._redirFor === url && c._redirHost ? c._redirHost : hostOf(url); }
+    function oldHttps(url) { return OLD_TLS && /^https:\/\//i.test('' + (url || '')); }
+    function oldDirect(url) { return oldHttps(url) && !oldTls(url); }   // (a 2016 TV's https source, opened straight)
+    function directCfg(url) { return oldHttps(url) && P.playerCfg().tls === 'direct'; }   // (…or kept on the service: _noDirect)
+    function oldTls(url) {
+        if (!oldHttps(url)) { return false; }
+        return P.playerCfg().tls !== 'direct' || !!_noDirect[directKey(url)];
+    }
+    // An https file opened straight that hasn't played yet, its current attempt failed (an error, a
+    // timeout or a stall alike): one step on. Straight: once through the service. Through the
+    // service: straight again, in the file's own order (svcGone). After that: false, the next
+    // source. err: the TV said it failed (its host is then kept on the service: hostServed).
+    // (HLS: serviceRetry does it; a live channel's repacked sound or captions: relayFailed.)
+    // One that has played: only when its reload opened the address behind the addon's link
+    // (redirected). Then the link itself, through the service if it can, and no host kept there: one
+    // that played wasn't refused.
+    function directRetry(err) {
+        var c = S.ctx, svc = !!(c && c._relay);
+        var again = !!(c && c._played && !svc && redirected(c.url) !== c.url);
+        if (!c || S.playing || (c._played && !again) || _reco.tries) { return false; }
+        var old = oldDirect(c.url) && !c._svcOrderFailed;
+        if (again) {
+            old = old && !c._directTried && fileSvcOk(c);
+            if (c._redirPlayed === c._redirTo) { c._redirPlayed = ''; }
+            c._redirTo = ''; c._redirHost = '';
+            if (!old) {
+                U.log('player', 'The address behind the addon\'s link didn\'t open again: the link itself (' + where(c.url) + ')');
+                _stall.t = -1; _stall.since = 0; _stall.bufSince = 0;
+                clearStartNote(); spinner(true, U.t('Opening stream…'));
+                if (fileViaService(c)) { startFileRelay(c, false); } else { startAV(c.url); }
+                return true;
+            }
+        }
+        if (!old) { return false; }
+        if (svc) {
+            if (c._relayFor !== c.url || c._svcRetry || c._relayFix || c._relayCc || !fileSvcOk(c)) { return false; }
+            c._relay = null; c._relayFor = null;
+            svcGone(c);
+        } else {
+            if (c._directTried) { return false; }
+            c._directTried = err && !again ? 2 : 1; c._directHost = directKey(c.url);
+            if (!fileViaService(c)) { return false; }
+            if (!again) { c._redirOld = true; }   // (its address failed: the service is given the one asked for again)
+        }
+        U.log('player', svc ? 'Didn’t start through StremioK’s service: straight to the player (' + where(c.url) + ')' : 'Didn’t open straight: through StremioK’s service from here on (' + where(c.url) + ')');
+        _stall.t = -1; _stall.since = 0; _stall.bufSince = 0;
+        clearStartNote(); spinner(true, svc ? U.t('Opening stream…') : U.t('Trying it through StremioK’s service…'));
+        if (!svc && !again) { startFileRelay(c, false); return true; }   // (it silences and stops the failed session: not one that has played)
+        ++_playToken;   // (the failed session's second error callback says nothing more: see reopen)
+        S.playStarted = false;
+        if (useAV) { try { avplay.stop(); } catch (e0) {} }   // (timed out, not failed: still opening)
+        if (again) { startFileRelay(c, false); } else { startAV(c.url); }
+        return true;
+    }
+    // It plays: its host kept on the service for this session, when the TV refused it straight (an
+    // error: a refused certificate gives one within seconds; a slow start proves nothing). Playing
+    // straight after the service failed: forgotten, so a later relay (Audio delay) doesn't keep it.
+    function hostServed(ctx) {
+        if (!ctx._directTried) { return; }
+        if (!(ctx._relay && ctx._relayFor === ctx.url)) { ctx._directTried = 0; return; }
+        if (ctx._directTried === 2) { _noDirect[ctx._directHost || directKey(ctx.url)] = true; }
+    }
+    // The service didn't serve this file: it plays as it is, its tracks in the file's own order.
+    // (Only a 2016 TV's https source, with Secure (https) sources on this TV at Straight to the player.)
+    function svcGone(ctx) {
+        ctx._relayTo = '';   // (a reload is not one of a relay: see reopen)
+        if (!directCfg(ctx.url)) { return; }
+        ctx._audioOrder = null; ctx._audioServed = false; ctx._audioPlays = null; ctx._svcOrderFailed = true;
+    }
     function hlsServiceOk(ctx) {
         if (!useAV || !ctx || ctx.yt || ctx.trailer || ctx.localFile || (ctx.stream && ctx.stream._drm)) { return false; }
         if (typeof YTPlay === 'undefined' || !YTPlay.liveOpen || YTPlay.installMode() === 'browser') { return false; }
@@ -2752,68 +3077,207 @@ var PlayerParts = {};
     // opened, so the TV's player talks to the debrid server itself, not the addon, on every jump
     // (Settings › Playback › Seeking & buffering › Addon links that redirect; from GingerJones'
     // StremioK Fast, MIT). Not asked, or no answer in time: the addon's link, as before.
+    // An engine without XHR.responseURL (Tizen 2.4) can't say where it ended: the service is asked
+    // instead (/live/where), if it's running. Once it has played, a reload asks again.
+    // Asked too for a file that goes through the service (relayAddress): following the link itself,
+    // it would land on a notice's clip as well. Not for HLS there: its lists have their own relay.
     var REDIRECT_LINK = /\/resolve\/|\/playback\//i;
     function redirectable(ctx) {
-        return !!(ctx && P.playerCfg().redirect !== 'as' && !ctx.viaService && !ctx.localFile && !ctx.yt && !ctx.trailer && !S.isLive &&
+        return !!(ctx && P.playerCfg().redirect !== 'as' && !(ctx.viaService && !fileSvcOk(ctx)) && !ctx.localFile && !ctx.yt && !ctx.trailer && !S.isLive &&
             /^https?:\/\//i.test('' + (ctx.url || '')) && REDIRECT_LINK.test('' + (ctx.url || '')));
     }
-    function resolveRedirect(ctx) {
-        var url = ctx.url;
-        if (ctx._redirFor === url) { return Promise.resolve(); }   // (asked already for this link: a reopen)
+    // The address is asked for once; a notice clip there (noticeName) instead of the film, for a
+    // source not marked as still to be downloaded, is a refusal that passes: seen to last up to 7 s
+    // on MediaFusion (a question every 2 s, a second or so each). So it's asked again ASK_AGAIN_MS
+    // after each such answer, none later than ASK_FOR_MS (past the longest seen), over by ASK_END_MS.
+    // Then, or with no answer: the address that played last (_redirPlayed), else the addon's link,
+    // so the notice is told as before (noticeOf).
+    var ASK_AGAIN_MS = 1500, ASK_FOR_MS = 9000, ASK_END_MS = 11000;
+    // _addrLook: the question under way (a cancel token; first: for the source's first opening).
+    // Stopped by another question, another source or the player closing: nothing opens after it.
+    var _addrLook = null;
+    function stopAddrLook() { if (_addrLook) { var look = _addrLook; _addrLook = null; look.cancel(); } }
+    function resolveRedirect(ctx, first) {
+        var url = ctx.url, t0 = Date.now(), refused = false, look;
+        if (ctx._redirFor === url && !ctx._redirOld) { return Promise.resolve(); }   // (asked already for this link: a reopen)
+        stopAddrLook();
+        look = _addrLook = U.cancelToken(); look.first = !!first;
         return new Promise(function (resolve) {
-            var xhr = null, done = false;
             function finish(to) {
-                if (done) { return; }
-                done = true;
-                try { if (xhr) { xhr.abort(); } } catch (e) {}
-                ctx._redirFor = url; ctx._redirTo = '';
-                // (a notice clip where the file should be — the debrid service refusing it —: the
-                // addon's link kept, so the notice is told as before: noticeOf)
-                var notice = to && NOTICE_PATH.test(('' + to).replace(/^https?:\/\/[^\/]+/, '').split(/[?#]/)[0]);
-                if (to && to !== url && !notice && /^https?:\/\//i.test(to)) {
-                    ctx._redirTo = to;
-                    U.log('player', 'The addon\'s link led to ' + (ctx.private ? 'the source' : hostOf(to)) + ': opened directly');
+                _addrLook = null;
+                if (!to && ctx._redirPlayed) {
+                    to = ctx._redirPlayed;
+                    U.log('player', 'The addon\'s link didn\'t give the file: the address that played, again');
+                }
+                ctx._redirFor = url; ctx._redirOld = false; ctx._redirTo = ''; ctx._redirHost = '';
+                if (to && to !== url) {
+                    ctx._redirTo = to; ctx._redirHost = hostOf(to);
+                    U.log('player', 'The addon\'s link led to ' + (ctx.private ? 'the source' : hostOf(to)) + (fileViaService(ctx) ? '' : ': opened directly'));
                 }
                 resolve();
             }
-            try {
-                xhr = new XMLHttpRequest();
-                xhr.open('GET', url, true);
-                xhr.timeout = 8000;
-                xhr.onreadystatechange = function () {   // (headers in: where the redirects ended)
-                    if (xhr.readyState >= 2) { finish(xhr.status > 0 && xhr.status < 400 ? xhr.responseURL : null); }
-                };
-                xhr.onerror = function () { finish(null); };
-                xhr.ontimeout = function () { finish(null); };
-                xhr.send();
-            } catch (e) { finish(null); }
+            function ask() {
+                if (look.cancelled) { return; }
+                whereLeads(ctx, url, Math.min(8000, t0 + ASK_END_MS - Date.now()), look, function (to) {
+                    var notice = noticeName(to);
+                    if (notice && !refused) {
+                        refused = true;
+                        U.log('player', 'The addon\'s link led to a notice instead of the file (' + notice + ')');
+                    }
+                    if ((notice || (refused && !to)) && !notReady(ctx) && Date.now() + ASK_AGAIN_MS - t0 <= ASK_FOR_MS) { setTimeout(ask, ASK_AGAIN_MS); return; }
+                    finish(notice ? '' : to);
+                });
+            }
+            ask();
         });
     }
+    // Marked as still to be downloaded: its notice is true, and each question may start work there.
+    function notReady(ctx) {
+        var info = ctx.formatInfo || (ctx.stream && typeof Stremio !== 'undefined' && Stremio.streamInfo ? Stremio.streamInfo(ctx.stream) : null);
+        return !!info && info.cache === -1;
+    }
+    // One question: cb with where the link leads, '' when that isn't known in time; never once look is cancelled.
+    function whereLeads(ctx, url, ms, look, cb) {
+        var xhr = null, done = false, svc = U.cancelToken(), timer = setTimeout(function () { finish(''); }, ms);
+        var off = look.onCancel(stop);
+        function stop() {
+            done = true; clearTimeout(timer);
+            svc.cancel();
+            try { if (xhr) { xhr.abort(); } } catch (e) {}
+        }
+        function finish(to) {
+            if (done) { return; }
+            off(); stop();
+            cb(/^https?:\/\//i.test('' + (to || '')) ? to : '');
+        }
+        try {
+            xhr = new XMLHttpRequest();
+            if (!('responseURL' in xhr)) { askService(); return; }
+            xhr.open('GET', url, true);
+            xhr.onreadystatechange = function () { if (xhr.readyState >= 2) { finish(xhr.status > 0 && xhr.status < 400 ? xhr.responseURL : ''); } };
+            xhr.onerror = function () { finish(''); };
+            xhr.send();
+        } catch (e) { finish(''); }
+        function askService() {
+            xhr = null;   // (never sent)
+            if (typeof YTPlay === 'undefined' || YTPlay.installMode() === 'browser') { finish(''); return; }
+            var lan = typeof Stremio !== 'undefined' && Stremio.getPrefs ? !!Stremio.getPrefs().allowLocal : false;
+            YTPlay.linkWhere(url, U.sanitizeHeaders(ctx._headers), lan, svc).then(function (r) { finish(r && r.url); }, function () { finish(''); });
+        }
+    }
+    // `open` once the source's address is known: at once, unless the one known has played (it may
+    // have expired since, so a reload asks again).
+    function withAddress(ctx, open) {
+        if (!redirectable(ctx) || (ctx._redirFor === ctx.url && !ctx._redirOld)) { open(); return; }
+        _openedAt = 0;   // (nothing opening to time out meanwhile, see startCheck)
+        resolveRedirect(ctx).then(open);
+    }
+    // It plays: its address is kept for a reload the addon's link refuses (not a notice's clip), and
+    // asked for again by the next one. (Not the one known last: a film plays on while another relay
+    // is awaited, whose address is learned meanwhile)
+    function addressPlayed(ctx) {
+        if (_playsAt && _playsAt !== ctx.url && !isNotice()) { ctx._redirPlayed = _playsAt; }
+        ctx._redirOld = true;
+    }
     function redirected(url) { var c = S.ctx; return c && c._redirFor === url && c._redirTo ? c._redirTo : url; }
-    function fileViaService(ctx) {
-        if (!ctx || ctx._relay || ctx.yt || ctx.trailer || ctx.localFile || (ctx.stream && ctx.stream._drm)) { return false; }
+    // May the service be given `at`, the address found behind the link `from`? It takes what it's
+    // given as the file's own host and checks only the redirects after it, so its rule (fileHopOk
+    // in service/index.js) is applied here: anywhere with lan or from a link in the home network,
+    // else only to an address that can be read and is outside it. A link that can't be read counts
+    // as outside, as does one on *.localdomain (the service's rule doesn't know that name).
+    function hopOk(from, at, lan) {
+        function host(u) { var p = U.parseUrl(('' + u).replace(/^(https?:\/\/)[^\/?#\\]*@/i, '$1')); return p ? p.host : ''; }   // (without its sign-in, which parseUrl refuses)
+        function home(h) { return U.isPrivateHost(h) || /\.home$/.test(h) || !/[.:]/.test(h); }   // (a name without a dot; an IPv6 address has colons)
+        var own = host(from), to = host(at);
+        return lan || (!!own && home(own) && !/\.localdomain$/.test(own)) || (!!to && !home(to));
+    }
+    // What the service is given: that address, as it would follow the addon's link again on every
+    // request of the player's. The link itself for one over 2000 characters, which it refuses, or
+    // one it wouldn't follow the link to (hopOk).
+    function relayAddress(ctx, lan) {
+        var at = redirected(ctx.url);
+        return at.length <= 2000 && hopOk(ctx.url, at, lan) ? at : ctx.url;
+    }
+    // (whether the service can serve this file at all)
+    function fileSvcOk(ctx) {
+        if (!ctx || ctx.yt || ctx.trailer || ctx.localFile || (ctx.stream && ctx.stream._drm)) { return false; }
         if (typeof YTPlay === 'undefined' || !YTPlay.fileOpen || YTPlay.installMode() === 'browser') { return false; }
         var url = ctx.url || '';
         if (!/^https?:\/\//i.test(url) || /^http:\/\/(localhost|127\.0\.0\.1)[:\/]/i.test(url)) { return false; }
-        if (HLS_LINK.test(url) || (ctx.formatInfo && ctx.formatInfo.container === 'hls') || /\.mpd(?:[?#]|$)/i.test(url)) { return false; }
+        return !(HLS_LINK.test(url) || (ctx.formatInfo && ctx.formatInfo.container === 'hls') || /\.mpd(?:[?#]|$)/i.test(url));
+    }
+    // (whether the service can put your audio language first: opened straight counts too — the order
+    // then sends it through the service)
+    function canOrder(ctx) { return netSub2(ctx) || (!ctx._svcOrderFailed && (fileViaService(ctx) || (oldDirect(ctx.url) && !S.isLive && fileSvcOk(ctx)))); }
+    function fileViaService(ctx) {
+        if (!ctx || ctx._relay || !fileSvcOk(ctx)) { return false; }
+        var url = ctx.url || '';
         if (oldTls(url)) { return true; }   // (a 2016 TV: its player can't open a Let's Encrypt site)
+        if (oldDirect(url)) {
+            if (ctx._svcOrderFailed) { return false; }
+            if (ctx._directTried || (ctx._audioOrder && ctx._audioOrder.length)) { return true; }   // (didn't open straight; or the TV starts on a file's first track)
+        }
         if (ctx.viaService || ctx._blank || ctx._delay || ctx._sub2 >= 0 || ctx._dts) { return true; }   // (…its DTS converted on the TV: dtsCheck)   // (its other subtitle tracks blanked: blankFits; its sound moved: Audio delay; a built-in second subtitle: P.sub2Open)
         var h = U.sanitizeHeaders(ctx._headers);
         return !!h && (!useAV || !!(h.origin || h.accept || h.lang));
     }
+    // The service not answering, for a file that can play straight: gone on without it after 60 s.
+    // The time the service takes to start doesn't count (on a 2016 TV some 14 s after a cold launch,
+    // up to 131 s right after the TV starts), but 200 s in all is the most. Looked at every 5 s.
+    var FILE_RELAY_WAIT_MS = 60000, FILE_RELAY_MAX_MS = 200000, FILE_RELAY_STEP_MS = 5000;
+    // (whether the service hasn't answered yet: only its answer or that limit moves this file on)
+    function relayPending() { return !!S.ctx && _relayWait === S.ctx; }
     function startFileRelay(ctx, settle) {
         var lan = typeof Stremio !== 'undefined' && Stremio.getPrefs ? !!Stremio.getPrefs().allowLocal : false;
+        // (one that hasn't played is over: stopped, it says nothing more. A film that has played
+        // plays on until the answer, and is heard: its end, its errors, its place)
+        var once = directCfg(ctx.url);
+        if (once && !ctx._played && !S.playing) {
+            ++_playToken;
+            S.playStarted = false;
+            if (useAV) { try { avplay.stop(); } catch (e) {} }
+        }
+        var gen = ++_relayGen, token = _playToken, done = false, left = FILE_RELAY_WAIT_MS, t0 = Date.now();
+        // (a later relay since: this one says nothing. Nor after another open of the player; on other TVs, as before)
+        function stale() { return gen !== _relayGen || (once && (done || token !== _playToken)) || S.ctx !== ctx || !S.active || ctx._gaveUp; }
         function go() {
-            if (S.ctx !== ctx || !S.active || ctx._gaveUp) { return; }
+            if (stale()) { return; }
+            done = true; _relayWait = null;
+            var ok = !!(ctx._relay && ctx._relayFor === ctx.url);
+            if (!ok) { svcGone(ctx); }
+            if (once) {
+                ctx._audioServed = ok && !!(ctx._audioOrder && ctx._audioOrder.length);   // (the service puts them in that order: P.fileTracks follows it)
+                ctx._audioPlays = ctx._audioServed ? ctx._audioOrder.slice() : null;   // (…and goes on following it when another order is asked for, until that is answered)
+            }
+            // (it played on meanwhile: from where it is now, or from where a jump goes)
+            if (S.playing && S.cur >= 1) { ctx.resumeSec = Math.floor(reopenPlace()); }
+            // (not played yet: it opens where it was to, not where the sound's reload had just sent the old session)
+            else if (useAV && !S.isLive && opensAhead()) { S.cur = ctx.resumeSec; }
             if (useAV) { startLive(ctx, settle); } else { startHTML5(ctx._relay && ctx._relayFor === ctx.url ? ctx._relay : ctx.url); }
         }
-        ctx._audioServed = !!(ctx._audioOrder && ctx._audioOrder.length);   // (the service puts them in that order: P.fileTracks follows it)
-        YTPlay.fileOpen(ctx.url, U.sanitizeHeaders(ctx._headers), lan, ctx._blank || null, ctx._audioOrder || null, ctx._delay || 0, ctx._sub2 >= 0 ? ctx._sub2 : -1, ctx._dts || '', ctx._dts ? ctx._dtsTrack : -1).then(function (r) {
-            if (S.ctx === ctx && S.active && relayed(ctx, r, null, false)) {
-                U.log('player', ctx._blank ? 'Through StremioK\'s service: ' + ctx._blankOf + ' subtitle tracks, ' + ctx._blank.length + ' kept, the others left out (jumps stay clean; ' + where(ctx.url) + ')' : 'Through StremioK\'s service, with the source\'s headers (' + where(ctx.url) + ')');
-            }
-            go();
-        }, go);
+        function limit() {
+            if (stale()) { return; }
+            if (!(YTPlay.starting && YTPlay.starting())) { left -= FILE_RELAY_STEP_MS; }
+            if (left <= 0 || Date.now() - t0 >= FILE_RELAY_MAX_MS) { go(); return; }
+            setTimeout(limit, FILE_RELAY_STEP_MS);
+        }
+        // (_openedAt: nothing opening to time out meanwhile, see startCheck, checkStall. _audioServed
+        // is about the session that plays: here it changes with the answer, in go)
+        if (once) { _relayWait = ctx; _openedAt = 0; }
+        else { ctx._audioServed = !!(ctx._audioOrder && ctx._audioOrder.length); ctx._audioPlays = null; }
+        withAddress(ctx, function () {
+            if (stale()) { return; }
+            t0 = Date.now();
+            if (once) { setTimeout(limit, FILE_RELAY_STEP_MS); }
+            var to = relayAddress(ctx, lan);
+            YTPlay.fileOpen(to, U.sanitizeHeaders(ctx._headers), lan, ctx._blank || null, ctx._audioOrder || null, ctx._delay || 0, ctx._sub2 >= 0 ? ctx._sub2 : -1, ctx._dts || '', ctx._dts ? ctx._dtsTrack : -1).then(function (r) {
+                if (!stale() && relayed(ctx, r, null, false)) {
+                    ctx._relayTo = to;
+                    U.log('player', ctx._blank ? 'Through StremioK\'s service: ' + ctx._blankOf + ' subtitle tracks, ' + ctx._blank.length + ' kept, the others left out (jumps stay clean; ' + where(ctx.url) + ')' : 'Through StremioK\'s service, with the source\'s headers (' + where(ctx.url) + ')');
+                }
+                go();
+            }, go);
+        });
     }
     function startLive(ctx, settle) {
         if (!ctx._relay && viaService(ctx)) { startViaService(ctx, settle); return; }
@@ -2831,6 +3295,11 @@ var PlayerParts = {};
     // The look under way (_liveLook, a cancel token): stopped when another channel starts or the
     // player closes (stopLiveLook), the service's downloads for it with it.
     var _fileLook = null;   // (TorrServer's file list asked for: see play)
+    // The source before, silenced: sound and picture would go on under this one's wait.
+    function stopBefore() {
+        if (useAV) { try { avplay.stop(); } catch (e0) {} try { avplay.close(); } catch (e1) {} }
+        else if (S.videoEl) { try { S.videoEl.pause(); S.videoEl.removeAttribute('src'); } catch (e2) {} }
+    }
     function stopFileLook() { if (_fileLook) { _fileLook.cancel(); _fileLook = null; } }
     var _liveLook = null;
     function stopLiveLook() { if (_liveLook) { _liveLook.cancel(); _liveLook = null; } }
@@ -2852,7 +3321,7 @@ var PlayerParts = {};
             liveKeep(url, fix, cc, false, hls, !!r.raw);
             if (S.ctx !== ctx || !S.active || ctx.url !== url) { return; }
             if (cc && cc.length && !ctx._relayCc) { ctx._ccOffer = cc; }
-            if (cc && cc.length && ccWanted(ctx, cc)) { ccOn(ctx, U.t('Adding this channel’s captions…')); return; }
+            if (cc && cc.length && !subPickedHere() && ccWanted(ctx, cc)) { ccOn(ctx, U.t('Adding this channel’s captions…')); return; }
             // (the sound: restarted for on its first look only; a relay already that only passes it on
             // (HLS through StremioK's service, or serviceRetry): the look's, which repacks it, instead)
             if (known || !fix || (ctx._relay && (ctx._relayFix || ctx._relayCc)) || !relayed(ctx, r, null, true)) { return; }
@@ -2862,16 +3331,20 @@ var PlayerParts = {};
     }
     // The channel again through the relay with its closed captions as subtitle tracks (the sound
     // repacked too when it needs it); then: true once it's reopening. want: a caption track to
-    // select once it plays ({ ch, lang }).
+    // select once it plays ({ ch, lang }): yours, from the menu. A subtitle picked while the service
+    // answers: that one stays, the channel isn't opened again.
+    function subPicks() { return P.subPicks ? P.subPicks() : 0; }
+    function subPickedHere() { return !!(P.subPickedHere && P.subPickedHere()); }
     function ccOn(ctx, message, want) {
         var known = liveKnown(ctx.url), cc = ccOf(known) || ctx._ccOffer;
         if (!cc || !cc.length || !liveFixable(ctx)) { return Promise.resolve(false); }
+        var picks = subPicks();
         return YTPlay.liveOpen(ctx.url, ctx._headers, true, { fix: !!(known && known.fix), cc: cc }).then(function (r) {
-            if (S.ctx !== ctx || !S.active || !relayed(ctx, r, cc, !!(known && known.fix))) { return false; }
-            var w = want || cc.filter(function (c) { return ccWanted(ctx, [c]); })[0] || null;
+            if (S.ctx !== ctx || !S.active || subPicks() !== picks || !relayed(ctx, r, cc, !!(known && known.fix))) { return false; }
+            var w = want || (subPickedHere() ? null : cc.filter(function (c) { return ccWanted(ctx, [c]); })[0]) || null;
             U.log('player', 'Live captions through StremioK\'s service (' + cc.map(function (c) { return c.ch; }).join(', ') + ')');
             reopen(message);
-            if (w && P.wantEmbedded) { P.wantEmbedded({ nth: ccIndex(cc, w), lang: w.lang }); }   // (after the reopen: on its tracks)
+            if (w && P.wantEmbedded) { P.wantEmbedded({ nth: ccIndex(cc, w), lang: w.lang, picked: !!want }); }   // (after the reopen: on its tracks)
             return true;
         }, function () { return false; });
     }
@@ -2886,6 +3359,7 @@ var PlayerParts = {};
         }
         U.log('player', 'StremioK’s service relay didn’t start: playing the stream as it is');
         S.ctx._relay = null;
+        svcGone(S.ctx);
         startAV(S.ctx.url);
         return true;
     }
@@ -2901,7 +3375,7 @@ var PlayerParts = {};
     var STALL_SECS = 12, BUFFER_STALL_SECS = 30, STALL_MAX = 3, STALL_WINDOW_MS = 5 * 60 * 1000, LIVE_STALL_SECS = 6, LIVE_BUFFER_SECS = 10;
     function stallSecs(buffering) { return liveReconnects() ? (buffering ? LIVE_BUFFER_SECS : LIVE_STALL_SECS) : (buffering ? BUFFER_STALL_SECS : STALL_SECS); }
     function checkStall() {
-        if (!S.active || !S.playStarted || scrubbing()) { _stall.since = 0; _stall.bufSince = 0; return; }
+        if (!S.active || !S.playStarted || scrubbing() || relayPending() || _addrLook) { _stall.since = 0; _stall.bufSince = 0; return; }
         var now = Date.now();
         if (userPaused()) { _stall.bufSince = 0; _stall.t = S.cur; _stall.since = now; return; }   // (loading or not: a reload would play it, or lose it)
         if (S.buffering) {
@@ -2967,14 +3441,19 @@ var PlayerParts = {};
     P.streamTracksSummary = streamTracksSummary;
     function recoverStall(why) {
         if (S.pip) { pipEnd(true); return; }   // (a preview isn't reloaded: it stops)
+        // (opened straight and not playing: the service before a reload; a torrent has its reloads)
+        var c0 = S.ctx;
+        if (c0 && !(c0.stream && c0.stream._torrent) && directRetry()) { return; }
         if (liveReconnects()) { liveDropped(why); return; }
         var now = Date.now();
         _stall.recoveries = _stall.recoveries.filter(function (t) { return now - t < STALL_WINDOW_MS; });
         // (never played, and still nothing after a reload: a start that failed, so the next source. A
-        // torrent, given longer to start: only once its reloads are used up)
-        var c = S.ctx, reloads = c && c.stream && c.stream._torrent ? STALL_MAX : 1;
+        // torrent, given longer to start: only once its reloads are used up. One the service failed
+        // too, straight again: no reload, its attempts are used up)
+        var c = S.ctx, reloads = c && c.stream && c.stream._torrent ? STALL_MAX : c && c._svcOrderFailed && oldDirect(c.url) ? 0 : 1;
         if (c && !c._played && _stall.recoveries.length >= reloads && nextSourceOnFail()) { return; }
         if (_stall.recoveries.length >= STALL_MAX) {
+            if (ran() && !S.playing && (convertOnFail() || nextSourceOnFail())) { return; }   // (opened again paused, no play time in it: gives way as a start that failed does)
             spinner(false);
             toast(U.t('This source keeps stalling — try another one'), 4000);
             exit();
@@ -3099,19 +3578,33 @@ var PlayerParts = {};
     P.speeds = speeds; P.setSpeed = setSpeed; P.speedName = speedName; P.speed = function () { return S.speed || 1; };
 
     function reopen(message) {
+        if (away()) { return; }
+        // (the service not answered yet, or a direct open that failed: through the service, not
+        // straight. That silences the session itself, unless it has played: see startFileRelay.
+        // Never a YouTube video: its link, new below, makes no difference here)
+        if (_addrLook && _addrLook.first) { spinner(true, message); return; }   // (its first opening still waits for its address: that one opens it)
+        var ctx = S.ctx, relay = !ctx.localFile && !ctx._relay && (relayPending() || ((oldDirect(ctx.url) || ctx._relayTo) && fileViaService(ctx)));
+        // (a relay that has played: opened again with the address asked for again)
+        var anew = !!(ctx._relay && ctx._redirOld && ctx._relayTo && redirectable(ctx));
         // (the session being replaced says nothing more: its second error callback — the TV sends
         // onerror and prepare's failure for one refusal — came while the share's ticket was
         // asked again, before the new session's token, and took the PCM retry's refusal for
         // the conversion's own, #53)
-        ++_playToken;
+        if (!relay) { ++_playToken; }
         _stall.t = -1; _stall.since = 0; _stall.bufSince = 0;
-        S.ctx.resumeSec = S.isLive ? 0 : placeNow();
+        S.ctx.resumeSec = S.isLive ? 0 : reopenPlace();
         if (S.ctx.yt && typeof YTPlay !== 'undefined') { S.ctx.url = YTPlay.resolverUrl(S.ctx.yt, qualityHeight(), true, S.ctx.ytLang); }
         clearStartNote();
         spinner(true, message);
         // (a share's file, through the service: its ticket asked again first — back from hours in
         // the background, the service may have let the old one go, and the link said "not found")
-        var ctx = S.ctx, prep = ctx.localFile && typeof LocalMedia !== 'undefined' && LocalMedia.prepare && !/^file:/i.test(ctx.url || '') ? LocalMedia.prepare(ctx.url, true) : null;
+        if (anew) {
+            ctx._relay = null; ctx._relayFor = null;
+            S.playStarted = false; S.playing = false;
+            if (useAV) { try { avplay.stop(); } catch (e0) {} }
+        }
+        if (relay || anew) { startFileRelay(ctx, false); return; }
+        var prep = ctx.localFile && typeof LocalMedia !== 'undefined' && LocalMedia.prepare && !/^file:/i.test(ctx.url || '') ? LocalMedia.prepare(ctx.url, true) : null;
         var go = function () { if (S.ctx !== ctx || !S.active) { return; } if (useAV) { startAV(ctx.url); } else { startHTML5(ctx.url); } };
         if (prep) { prep.then(go, go); } else { go(); }
     }
@@ -3130,7 +3623,7 @@ var PlayerParts = {};
         if (!S.active || S.behind || !liveBehind() || liveLagMs() < LAG_MIN_MS) { return false; }
         U.log('player', 'Live channel: back to live (about ' + Math.round(liveLagMs() / 1000) + ' s behind)');
         lagReset();
-        _pausedSince = 0;
+        _hold = false; _pausedSince = 0;
         screenSaver(false);
         reopen(U.t('Back to live…'));
         updateHint();
@@ -3234,14 +3727,15 @@ var PlayerParts = {};
         if (S.pip) { pipClosed(_pipFailed); }
         _pipFailed = false;
         if (typeof Second !== 'undefined') { Second.close(); }   // (the small picture's channel: with the big one; full screen or not)
-        stopLiveLook(); stopFileLook();
+        stopLiveLook(); stopFileLook(); stopAddrLook();
         if (U.crumb) { U.crumb('player closed'); }
         if (P.sleepClear) { P.sleepClear(); }   // (the sleep timer: this playback's)
+        jumpPlace();
         saveProgress();
         jfTell('stop');
         // Record partial progress to Trakt (unfinished VOD) so it shows in Continue Watching. Past
         // 85% (Trakt connected): finished, Trakt's way (it marks it watched), and here as at the credits.
-        if (!S.isLive && !_creditsHandled && S.ctx && !S.ctx.trailer && !S.ctx.private && !isNotice() && S.cur > 60 && typeof Trakt !== 'undefined' && Trakt.onProgress) {
+        if (!S.isLive && !_creditsHandled && S.ctx && !notStarted() && !S.ctx.trailer && !S.ctx.private && !isNotice() && S.cur > 60 && typeof Trakt !== 'undefined' && Trakt.onProgress) {
             if (S.dur > 0 && S.cur / S.dur >= FINISHED_SHARE && Trakt.onStopped && Trakt.isConnected && Trakt.isConnected()) {
                 _creditsHandled = true;
                 markFinished(true);
@@ -3284,10 +3778,10 @@ var PlayerParts = {};
 
     // ----- for the other parts (and js/player.js) -----
     P.isPreview = isPreview; P.init = init; P.isActive = isActive; P.inUse = inUse; P.isBehind = isBehind; P.toBehind = toBehind; P.fromBehind = fromBehind; P.behindKey = behindKey; P.showOSD = showOSD; P.hideOSD = hideOSD; P.osdHidden = osdHidden; P.renderOSD = renderOSD; P.play = play; P.playLinked = playLinked; P.replaceSource = replaceSource;
-    P.updateHint = updateHint; P.startAV = startAV; P.startHTML5 = startHTML5;
+    P.updateHint = updateHint; P.startAV = function (url, settle) { picked(); startAV(url, settle); }; P.startHTML5 = function (url) { picked(); startHTML5(url); };
     P.handleCredits = handleCredits; P.isPaused = isPaused; P.play_ = play_; P.pause_ = pause_; P.toLive = toLive; P.liveLagMs = liveLagMs;
     P.sponsorHighlight = sponsorHighlight;
     P.chapters = chapters; P.chapterAt = chapterAt; P.chapterLabel = chapterLabel;
     P.openingSkipped = openingSkipped; P.seekTo = seekTo; P.doAVSeek = doAVSeek; P.seekBy = seekBy; P.exit = exit; P.isNotice = isNotice;
-    P.reload = function () { if (S.active && S.ctx) { reopen(S.isLive ? U.t('Reloading the channel…') : U.t('Reloading…')); } };   // (the menu's Reload)
+    P.reload = function () { if (S.active && S.ctx) { _hold = false; reopen(S.isLive ? U.t('Reloading the channel…') : U.t('Reloading…')); } };   // (the menu's Reload)
 })(PlayerParts);

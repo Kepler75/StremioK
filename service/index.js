@@ -2163,7 +2163,7 @@ function miHttpReader(url, who, lan, stops, seen) {
                 if (sc !== 200 && sc !== 206) { resp.resume(); end(upError('HTTP ' + sc, sc >= 400 && sc < 600 ? sc : 502)); return; }
                 var cr = /\/(\d+)\s*$/.exec(String(resp.headers['content-range'] || ''));
                 total = cr ? +cr[1] : sc === 200 ? +(resp.headers['content-length'] || 0) : 0;
-                if (seen) { seen.type = String(resp.headers['content-type'] || '').split(';')[0].trim().toLowerCase().slice(0, 100); seen.host = pu.hostname; }
+                if (seen) { seen.type = String(resp.headers['content-type'] || '').split(';')[0].trim().toLowerCase().slice(0, 100); seen.host = pu.hostname; seen.url = at; }
                 var exact = sc === 206 && +(resp.headers['content-length'] || 0) > 0 && +resp.headers['content-length'] <= len;   // (just what was asked: read to its end)
                 resp.on('data', function (c) { if (ended) { return; } chunks.push(c); got += c.length; if (got >= len && !exact) { end(null, total); } });
                 resp.on('end', function () { whole = true; end(null, total); });
@@ -2201,6 +2201,23 @@ function linkProbe(url, who, lan, cb) {
         var page = !sig && (/^text\/html|^application\/xhtml/.test(seen.type || '') || /^<(!doctype html|html|head|body|script|meta)\b/.test(head));
         cb(null, { kind: sig ? 'video' : page ? 'page' : 'unknown', type: seen.type || '', host: seen.host || hostOfUrl(url), size: total || 0 });
     }
+}
+// Where a link's redirects end, for a TV whose player page can't tell (Tizen 2.4's XHR has no
+// responseURL): one byte asked, { url }; '' on an error or no answer in time. Under the page's 8 s,
+// so it still gets the answer.
+var WHERE_MS = 7000;
+function linkWhere(url, who, lan, cb) {
+    cb = once(cb);
+    var stops = [], seen = {}, read = miHttpReader(url, who, lan, stops, seen);
+    var timer = setTimeout(function () { stop(); cb(null, { url: '' }); }, WHERE_MS);
+    function stop() { stops.forEach(function (f) { try { f(); } catch (e) {} }); }
+    read(0, 1, function (err) {
+        clearTimeout(timer); stop();
+        // (a Location's raw non-ASCII bytes are decoded by Node as latin1, or UTF-8 on an old one:
+        // such an address would be wrong, so none is given)
+        var to = err ? '' : seen.url || '';
+        cb(null, { url: /^[\x21-\x7e]*$/.test(to) ? to : '' });
+    });
 }
 function hostOfUrl(u) { try { return urllib.parse(u).hostname || ''; } catch (e) { return ''; } }
 // Settings › Diagnostics › Speed test: how fast the TV downloads (/live/speed). Cloudflare's speed
@@ -3122,7 +3139,7 @@ function handle(req, res) {
         var ytaPostReq = req.method === 'POST' && path === '/ytacct';   // (your YouTube account: see ytaControl)
         var haPost = req.method === 'POST' && path === '/ha';   // (Home Assistant over MQTT: see haControl)
         if (req.method !== 'GET' && !epgPost && !drmPost && !dlcPost && !givePost && !plugPost && !bakPost && !delPost && !logPost && !ytaPostReq && !haPost) { send(res, 405, 'text/plain', 'GET only'); return; }   // (before any work)
-        if (req.url.length > (/^\/(epg\/|iptv\/m3u$)/.test(path) ? 32768 : /^\/(fsdl\/add|live\/(open|master)|dav\/(list|walk|sub|mi|open)|smb\/[a-z]+|dlna\/[a-z]+)$/.test(path) ? 8192 : 2048)) { send(res, 414, 'text/plain', 'request too long'); return; }   // (a download's link can be long; a guide's channels, a bitset)
+        if (req.url.length > (/^\/(epg\/|iptv\/m3u$)/.test(path) ? 32768 : /^\/(fsdl\/add|live\/(open|master|where)|dav\/(list|walk|sub|mi|open)|smb\/[a-z]+|dlna\/[a-z]+)$/.test(path) ? 8192 : 2048)) { send(res, 414, 'text/plain', 'request too long'); return; }   // (a download's link can be long; a guide's channels, a bitset)
         // (StremioK gave up on it — a screen left, the player closed: what it still waits for is
         // dropped; 'close' before the response finished means that on every Node)
         var leaving = [];
@@ -5412,6 +5429,13 @@ function liveControl(req, res, path, query, leaving) {
         var pu0 = q.u || '';
         if (!/^https?:\/\/[^\s]+$/i.test(pu0) || pu0.length > 2000) { send(res, 400, 'text/plain', 'bad link'); return; }
         linkProbe(pu0, liveWho(q), q.lan === '1', function (err, r) { send(res, 200, 'application/json', JSON.stringify(r)); });
+        return;
+    }
+    if (path === '/live/where') {   // where a link's redirects end (see linkWhere)
+        if (!entryAllowed(req, query)) { send(res, 403, 'text/plain', 'not allowed (token)'); return; }
+        var wu = q.u || '';
+        if (!/^https?:\/\/[^\s]+$/i.test(wu) || wu.length > 2000) { send(res, 400, 'text/plain', 'bad link'); return; }
+        linkWhere(wu, liveWho(q), q.lan === '1', function (err, r) { send(res, 200, 'application/json', JSON.stringify(r)); });
         return;
     }
     if (path === '/live/file') {   // a file through the relay (see liveFile)

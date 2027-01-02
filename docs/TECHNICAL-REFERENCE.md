@@ -230,8 +230,19 @@ data](PRIVACY.md); for working on the code, the [developer guide](DEVELOPER-GUID
   buffering, to where it would be had it never paused. A jump ahead you didn't ask for (more than
   the time that has passed) is taken back to where you were and noted in Diagnostics; the same
   jump twice in a row (a real gap in the file) is let through.
-- **In the background**, the TV's player is suspended and restored when you come back; if it
-  can't be restored, the stream opens again where it was.
+- **A jump after a built-in subtitle switch, on Tizen 2.x,** opens the film again at that place:
+  that TV's player never comes back from a seek once it has taken such a switch.
+- **A pause while nothing is open yet** (the address looked up, the file opening, another source
+  tried) counts: what opens next opens paused. Play ends it, and so do *Reload*, another title, and
+  a quality or audio track you pick; a source or quality the player changes itself keeps the pause.
+  A live channel isn't held: it reconnects and plays.
+  Just after a stream starts, the TV's player takes a pause without an error and plays on for about
+  0.3 s, so the pause is asked again until the player says it's paused. After 2 s of play with no
+  pause, Diagnostics notes it and the video plays on.
+- **In the background**, a movie or an episode is paused (not one already playing in the page's
+  `<video>`), and the TV's player is suspended and restored when you come back; if it can't be, the
+  stream opens again where it was. Nothing opens meanwhile: what had to is opened on the way back,
+  the film that was paused still paused, another title, the next episode or a live channel playing.
 - **A live channel whose stream ends** is counted like a stall: if it keeps ending, it stops and
   says so.
 - **An HLS source refused before it plays** (not through the service yet) is tried once through
@@ -283,9 +294,9 @@ data](PRIVACY.md); for working on the code, the [developer guide](DEVELOPER-GUID
 
 - **Its source:** the addon's binge group first, then the same addon, resolution and release
   group; remembered per series. One with no air date counts as out.
-- **Not-ready notices:** a movie or episode source shorter than 2 minutes isn't marked watched
+- **Not-ready notices:** a movie or episode source shorter than 125 seconds isn't marked watched
   (nor sent to Trakt), put in Continue Watching, followed by the next episode or counted as the
-  format working.
+  format working. (The clip of a request the debrid service refused lasts 2 minutes.)
 
 ## Subtitles
 
@@ -988,6 +999,7 @@ Each endpoint's parameters are described at the top of `service/index.js`.
 | DRM | `/drm/license` (a POST) | Posts a Widevine channel's license request to its license server | + token or the guide ticket |
 | File details | `/live/mi`, `/fsmi`, `/dav/mi` | A video's header: codecs, HDR, tracks | + token or header |
 | Link check | `/live/probe` | Whether a source's link leads to a video, an error or a web page | + token or header |
+| Redirect's end | `/live/where` | The address a link's redirects end on, for a TV whose XHR can't tell (before it opens; a notice after a failed start; a file's details) | + token or header |
 | Live relay | `/live/open`, then `/live/<id>/…` | Checks a channel's sound and captions; relays it repacked, captions as subtitles | open: + token or header |
 | File relay | `/live/file`, then `/live/<id>/f`, `cues`, `dts` | A file with its headers; an MKV's subtitle tracks left out, audio reordered or delayed, second subtitle's text, DTS converted | file: + token or header |
 
@@ -1133,10 +1145,41 @@ it is.
 
 **File details** (`/live/mi`, `/fsmi`, `/dav/mi`): the playing source's header only (MKV, MP4),
 in byte ranges: 16 MB, 10 reads, 20 s at most, two at once; redirects as the file relay's.
+Read at the address an addon's redirect led to (*Redirect's end*), once that is known; at the
+link itself without one, or when the address answers HTTP 4xx.
+At the link, a file under 20 MB (or of no stated size) can be a notice's clip: where the link
+leads is asked once, and a clip's details are never kept. Not asked for *Addon links that
+redirect: As the addon gives them* or a source still to be downloaded: such a file's details
+aren't kept.
 
 **Link check** (`/live/probe`): a source's first KB, asked as the player would (its headers,
 redirects), 8 s at most: an HTTP error or a web page ends that source's start at once.
 A web page sent to the file relay instead of the file is refused there too.
+
+**Redirect's end** (`/live/where`): for an addon's redirect link on a TV without
+`XHR.responseURL` (Tizen 2.4): one byte asked through the redirects, 7 s at most, `{ url }`
+(empty on an error, or for an address with characters outside printable ASCII). Only when the
+service is already running. Other TVs read the address themselves; the rules below are the same
+there.
+
+- **What it's for:** the player opens that address, or gives it to the file relay, also for a
+  file that goes through the service from the start (not HLS). Once the film has played, a
+  reload asks again.
+- **An address that expires** while the service relays the film (the TV reports an error
+  mid-film) is asked for again, and the film goes on from there: three times in 5 minutes at most.
+- **After a start that failed,** the same question tells whether the link led to a notice, and
+  which: 8 s at most.
+- **A notice's clip for an answer** (`slate.mp4`: the debrid service refusing for a few seconds)
+  is asked again 1.5 s after each, up to 9 s from the first question, over by 11 s; not for a
+  source marked as still to be downloaded.
+- **With no address then:** the last one that played, else the addon's link. If the address of a
+  reload fails, the addon's link itself is opened; if it's https opened straight (`tls` below), it
+  goes through the service once, and no host is remembered for it.
+
+**Secure (https) sources on this TV** (`tls`, a Tizen 2.x TV only): `service` (the default), every
+https source goes through the service, which has its own certificate list (an addon's redirect
+link: the address it leads to, asked for first, as above); `direct`, the TV's player opens an https
+source itself, and a host it refuses goes through the service until StremioK closes.
 
 **The service at launch** (a Tizen 2.x TV, the sideloaded app): started 8 s after StremioK opens,
 as it can take about 2 minutes there. A play that needs it meanwhile waits for that same start.

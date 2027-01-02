@@ -242,6 +242,7 @@ Variants (*Spanish (Latin America)*, *English (UK)*…), here and in Audio: thei
 | *Leave out other subtitle tracks* | Always, More than 5 (**2017–18 TVs**), After a jump, **Never** | MKVs with many can stutter: through the service, your languages' only (none: the first). |
 | *Addon links that redirect* | **Open the link they lead to**, As the addon gives them | Torrentio's: straight to the debrid service. |
 | *HLS through StremioK's service* | Off, **Sources that need headers**, All HLS sources | The service sends headers the player can't. |
+| *Secure (https) sources on this TV* | **Through StremioK's service**, Straight to the player | 2016 TVs only. Straight: less work for the TV; a site its player refuses still goes through the service. |
 | *USB files through StremioK's service* | Always (**2017–18 TVs**), **Over 2 GB only**, Never | Older TVs can jam resuming a file straight from the drive. |
 
 ### Player screen

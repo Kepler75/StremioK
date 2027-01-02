@@ -212,6 +212,18 @@ var YTPlay = (function () {
             return U.getJSON(PROXY + '/live/probe?u=' + encodeURIComponent(url) + headerQuery(h) + (lan ? '&lan=1' : '') + a.q, 12000, 16384, cancel, a.h, null, true);
         });
     }
+    // Where a link's redirects end, for a TV whose XHR can't tell: the service's /live/where,
+    // { url } ('' when it couldn't). h, lan: as fileOpen. The service isn't started for this: a
+    // start takes longer than the player waits, so not running (or still starting) rejects.
+    function linkWhere(url, h, lan, cancel) {
+        if (MODE === 'browser') { return Promise.reject(new Error('no service')); }
+        return isRunning().then(function (up) {
+            if (!up) { throw new Error('service-down'); }
+            return entryAuth();
+        }).then(function (a) {
+            return U.getJSON(PROXY + '/live/where?u=' + encodeURIComponent(url) + headerQuery(h) + (lan ? '&lan=1' : '') + a.q, 8000, 16384, cancel, a.h, null, true);
+        });
+    }
     // Settings › Diagnostics › Speed test: the service downloads for 10 s; { bytes, ms, firstMs } or { error }.
     function speedTest() {
         if (MODE === 'browser') { return Promise.reject(new Error('no service')); }
@@ -455,6 +467,7 @@ var YTPlay = (function () {
         p.then(done, done);
         return p;
     }
+    function starting() { return !!_starting; }   // (it is being started: js/player-core.js waits longer)
     function startService() {
         return new Promise(function (resolve, reject) {
             function poll(left) {
@@ -516,6 +529,6 @@ var YTPlay = (function () {
         return MODE === 'tizenbrew' ? U.t('TizenBrew module') : MODE === 'wgt' ? U.t('Sideloaded app (.wgt)') : U.t('Browser (development)');
     }
 
-    return { updAsk: updAsk, haAsk: haAsk, ensureService: ensureService, resolverUrl: resolverUrl, infoUrl: infoUrl, canPlay: canPlay, liveOpen: liveOpen, fileOpen: fileOpen, mediaInfo: mediaInfo, linkProbe: linkProbe, speedTest: speedTest, pluginNet: pluginNet, hlsMaster: hlsMaster, aiomAddons: aiomAddons, stalkerList: stalkerList, stalkerVod: stalkerVod, drmLicense: drmLicense, dlcAsk: dlcAsk, stalkerPlayUrl: stalkerPlayUrl, stalkerArchiveUrl: stalkerArchiveUrl, stalkerGenres: stalkerGenres, stalkerLink: stalkerLink, xtvodAsk: xtvodAsk, iptvRead: iptvRead, iptvText: iptvText, iptvForget: iptvForget, epgLoad: epgLoad, epgGet: epgGet, epgFiles: epgFiles, epgClear: epgClear, entryOpen: entryOpen, imageBytes: imageBytes, entryGive: entryGive, bakWrite: bakWrite, bakRead: bakRead, fsDelete: fsDelete, netLog: netLog, ytAccount: ytAccount, ytAppOpen: ytAppOpen, entrySeen: entrySeen, entryPoll: entryPoll, entryClose: entryClose, subsUrl: subsUrl, audioLang: audioLang, setAudioLang: setAudioLang, installMode: function () { return MODE; },
+    return { updAsk: updAsk, haAsk: haAsk, ensureService: ensureService, starting: starting, resolverUrl: resolverUrl, infoUrl: infoUrl, canPlay: canPlay, liveOpen: liveOpen, fileOpen: fileOpen, mediaInfo: mediaInfo, linkProbe: linkProbe, linkWhere: linkWhere, speedTest: speedTest, pluginNet: pluginNet, hlsMaster: hlsMaster, aiomAddons: aiomAddons, stalkerList: stalkerList, stalkerVod: stalkerVod, drmLicense: drmLicense, dlcAsk: dlcAsk, stalkerPlayUrl: stalkerPlayUrl, stalkerArchiveUrl: stalkerArchiveUrl, stalkerGenres: stalkerGenres, stalkerLink: stalkerLink, xtvodAsk: xtvodAsk, iptvRead: iptvRead, iptvText: iptvText, iptvForget: iptvForget, epgLoad: epgLoad, epgGet: epgGet, epgFiles: epgFiles, epgClear: epgClear, entryOpen: entryOpen, imageBytes: imageBytes, entryGive: entryGive, bakWrite: bakWrite, bakRead: bakRead, fsDelete: fsDelete, netLog: netLog, ytAccount: ytAccount, ytAppOpen: ytAppOpen, entrySeen: entrySeen, entryPoll: entryPoll, entryClose: entryClose, subsUrl: subsUrl, audioLang: audioLang, setAudioLang: setAudioLang, installMode: function () { return MODE; },
         installLabel: installLabel, unavailableMessage: unavailableMessage, isRunning: isRunning, port: PORT };
 })();
